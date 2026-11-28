@@ -220,6 +220,40 @@ fn run_up(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
+    // 安装器装好了管这个家目录的用户服务时，交给服务去起：自己另起一个不归服务管的进程，
+    // 升级后服务起的新版本拿不到锁，机器上就一直跑着旧版本。
+    if upstream_url.is_none()
+        && explicit_fabric.is_none()
+        && let Some(how) = start_user_service(&qz_home)
+    {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if let Some(client) = IpcClient::connect_from_home(&qz_home)?
+                && let Ok(IpcResponse::Status(st)) = client.call(&IpcRequest::Status)
+            {
+                println!(
+                    "quetzalcoatld ready via {how} (pid={}, agent={}, ipc={})",
+                    st.pid, st.agent_id, st.ipc_http_addr
+                );
+                println!(
+                    "打开你的宿主，他在了。还没接上的话执行 `qz connect`；治理面用 `qz open`。"
+                );
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        return Err(QuetzalcoatlError::StorageError {
+            detail: format!(
+                "{how} 已启动，但 30 秒内守护进程没有就绪；查看：{}",
+                if cfg!(target_os = "macos") {
+                    "launchctl print gui/$(id -u)/beer.plutokeating.quetzalcoatl"
+                } else {
+                    "journalctl --user -u quetzalcoatld"
+                }
+            ),
+        });
+    }
+
     let run_dir = qz_home.join("run");
     fs::create_dir_all(&run_dir).map_err(|e| QuetzalcoatlError::StorageError {
         detail: format!("创建 run 目录失败: {e}"),
@@ -290,6 +324,72 @@ fn run_up(args: &[String]) -> Result<()> {
     Err(QuetzalcoatlError::StorageError {
         detail: String::from("等待 quetzalcoatld 就绪超时 (6s)"),
     })
+}
+
+/// 安装器写下的 systemd 单元里管的是不是这个家目录。
+fn systemd_unit_manages(unit: &str, qz_home: &Path) -> bool {
+    let want = format!("Environment=QUETZALCOATL_HOME={}", qz_home.display());
+    unit.lines().any(|line| line.trim() == want)
+}
+
+/// 安装器写下的 launchd 用户代理里管的是不是这个家目录。
+fn launchd_plist_manages(plist: &str, qz_home: &Path) -> bool {
+    let want = format!(
+        "<key>QUETZALCOATL_HOME</key><string>{}</string>",
+        qz_home.display()
+    );
+    plist.contains(&want)
+}
+
+const LAUNCHD_LABEL: &str = "beer.plutokeating.quetzalcoatl";
+
+/// 有管这个家目录的用户服务就让服务起守护进程，返回用的是哪一个；没有或起不来时返回 `None`。
+fn start_user_service(qz_home: &Path) -> Option<&'static str> {
+    if std::env::var("QZ_NO_USER_SERVICE").ok().as_deref() == Some("1") {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    if cfg!(target_os = "linux") {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| home.join(".config"), PathBuf::from);
+        let unit = fs::read_to_string(config.join("systemd/user/quetzalcoatld.service")).ok()?;
+        if !systemd_unit_manages(&unit, qz_home) {
+            return None;
+        }
+        let started = Command::new("systemctl")
+            .args(["--user", "start", "quetzalcoatld.service"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        return started.then_some("systemd user service");
+    }
+    if cfg!(target_os = "macos") {
+        let plist_path = home.join(format!("Library/LaunchAgents/{LAUNCHD_LABEL}.plist"));
+        let plist = fs::read_to_string(&plist_path).ok()?;
+        if !launchd_plist_manages(&plist, qz_home) {
+            return None;
+        }
+        let uid = Command::new("id").arg("-u").output().ok()?;
+        let uid = String::from_utf8_lossy(&uid.stdout).trim().to_owned();
+        let target = format!("gui/{uid}/{LAUNCHD_LABEL}");
+        let quiet = |args: &[&str]| {
+            Command::new("launchctl")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        // 没加载过就先加载（RunAtLoad 会顺带起来），已加载就踢一下。
+        let started =
+            quiet(&["kickstart", &target]) || quiet(&["load", &plist_path.to_string_lossy()]);
+        return started.then_some("launchd agent");
+    }
+    None
 }
 
 fn console_url(addr: std::net::SocketAddr) -> String {
@@ -3385,6 +3485,34 @@ fn main() -> ExitCode {
             eprintln!("qz error [{}]: {err}", err.code());
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod user_service_tests {
+    use super::*;
+
+    #[test]
+    fn systemd_unit_is_used_only_for_the_home_it_manages() {
+        let unit = "[Service]\nExecStart=/p/bin/quetzalcoatld\nEnvironment=QUETZALCOATL_HOME=/h/.quetzalcoatl\n";
+        assert!(systemd_unit_manages(unit, Path::new("/h/.quetzalcoatl")));
+        // 测试与临时家目录绝不能把用户真实的服务拉起来。
+        assert!(!systemd_unit_manages(unit, Path::new("/tmp/qz-test")));
+        assert!(!systemd_unit_manages(
+            unit,
+            Path::new("/h/.quetzalcoatl/sub")
+        ));
+    }
+
+    #[test]
+    fn launchd_plist_is_used_only_for_the_home_it_manages() {
+        let plist =
+            "<dict><key>QUETZALCOATL_HOME</key><string>/Users/u/.quetzalcoatl</string></dict>";
+        assert!(launchd_plist_manages(
+            plist,
+            Path::new("/Users/u/.quetzalcoatl")
+        ));
+        assert!(!launchd_plist_manages(plist, Path::new("/Users/u/other")));
     }
 }
 

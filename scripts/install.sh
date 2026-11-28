@@ -533,6 +533,12 @@ remove_installed_binaries() {
   rmdir "$PREFIX/bin" 2>/dev/null || true
 }
 
+# A daemon started outside the service (an older `qz up`) keeps the spine lock, so the
+# service's new binary cannot start and the old version keeps running. Ask it to stop first.
+stop_stray_daemon() {
+  QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" down >>"$LOG" 2>&1 || true
+}
+
 write_service_linux() {
   local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
   mkdir -p "$(dirname "$unit")" || return 1
@@ -556,6 +562,7 @@ write_service_linux() {
     return 0
   fi
   if have systemctl && systemctl --user daemon-reload >>"$LOG" 2>&1; then
+    stop_stray_daemon
     systemctl --user enable quetzalcoatld.service >>"$LOG" 2>&1 && systemctl --user restart quetzalcoatld.service >>"$LOG" 2>&1 \
       || warn "could not start quetzalcoatld.service; run: systemctl --user enable --now quetzalcoatld"
   else
@@ -588,6 +595,7 @@ PLIST
   fi
   if have launchctl; then
     launchctl unload "$plist" >>"$LOG" 2>&1 || true
+    stop_stray_daemon
     launchctl load "$plist" >>"$LOG" 2>&1 || warn "could not load the launchd agent; run: launchctl load $plist"
   fi
 }
