@@ -341,6 +341,49 @@ check "the running binary was replaced, not left in place" bash -c "head -c 2 '$
 kill "$BUSY_PID" 2>/dev/null || true
 wait "$BUSY_PID" 2>/dev/null || true
 
+# ---------------------------------------------------------------- 10c3. a dropped download resumes
+# 慢网络上下载常被中途掐断：第一次只给一半就断开，安装器必须用 Range 续上剩下的部分，而不是整个放弃。
+cat >"$WORK/flaky.py" <<'PY'
+import http.server, os, sys
+root, log = sys.argv[2], sys.argv[3]
+class H(http.server.BaseHTTPRequestHandler):
+    cut = True
+    def log_message(self, *a): pass
+    def do_GET(self):
+        path = os.path.join(root, self.path.lstrip("/"))
+        if not os.path.isfile(path):
+            self.send_error(404); return
+        data = open(path, "rb").read()
+        rng = self.headers.get("Range")
+        with open(log, "a") as f: f.write("%s %s\n" % (os.path.basename(path), rng or "-"))
+        if rng and rng.startswith("bytes="):
+            start = int(rng[6:].split("-")[0])
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data) - 1, len(data)))
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers(); self.wfile.write(data[start:]); return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if path.endswith(".tar.gz") and H.cut:
+            H.cut = False
+            self.wfile.write(data[: len(data) // 2]); self.wfile.flush()
+            self.close_connection = True
+            return
+        self.wfile.write(data)
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+FLAKY_PORT=$(( 20000 + ($$ + 4242) % 20000 ))
+python3 "$WORK/flaky.py" "$FLAKY_PORT" "$SRV/v1.0.0" "$WORK/flaky.log" >/dev/null 2>&1 &
+FLAKY_PID=$!
+for _ in $(seq 50); do curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$FLAKY_PORT/SHA256SUMS" 2>/dev/null && break; sleep 0.1; done
+C13="$WORK/c13"
+mkdir -p "$C13"
+check "a download cut off halfway resumes and installs" run_installer "$C13" resume "http://127.0.0.1:$FLAKY_PORT" --version 1.0.0 --no-desktop
+check "the second request asked only for the missing bytes" expect_contains "$WORK/flaky.log" "tar.gz bytes="
+kill "$FLAKY_PID" 2>/dev/null || true
+wait "$FLAKY_PID" 2>/dev/null || true
+
 # ---------------------------------------------------------------- 10d. test key override needs its gate
 C11="$WORK/c11"
 mkdir -p "$C11"

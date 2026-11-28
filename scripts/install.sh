@@ -189,6 +189,29 @@ fetch_file() { # url dest [timeout]
   elif have wget; then wget -q -T "$t" -O "$dest" "$url" 2>>"${LOG:-/dev/null}"
   else return 1; fi
 }
+# The release archive is tens of megabytes. A fixed wall-clock cap fails slow but
+# healthy links (tens of KB/s is common behind some networks), so give up only when
+# the transfer stalls, and resume what already arrived on the next attempt.
+fetch_large() { # url dest
+  local url=$1 dest=$2 try rc
+  for try in 1 2 3 4 5 6; do
+    if have curl; then
+      curl -fsSL -C - --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
+        -o "$dest" "$url" 2>>"${LOG:-/dev/null}" && return 0
+      rc=$?
+      # 33: the source ignores byte ranges; 36: the partial file cannot be resumed.
+      if [ "$rc" = 33 ] || [ "$rc" = 36 ]; then rm -f "$dest"; fi
+      # 22: an HTTP error (404 and the like) will not get better by retrying.
+      [ "$rc" = 22 ] && return 1
+    elif have wget; then
+      wget -q -c -T 60 -O "$dest" "$url" 2>>"${LOG:-/dev/null}" && return 0
+    else
+      return 1
+    fi
+    note "download interrupted, resuming (attempt $((try + 1)))"
+  done
+  return 1
+}
 fetch_ok() { # url [timeout]
   local url=$1 t=${2:-6}
   if have curl; then curl -fsSL -m "$t" -o /dev/null "$url" 2>/dev/null
@@ -438,7 +461,7 @@ fetch_release() {
       warn "$base/SHA256SUMS has no signed entry for $ASSET at $TAG"
       continue
     fi
-    if ! fetch_file "$base/$ASSET" "$TMP/$ASSET" 900; then
+    if ! fetch_large "$base/$ASSET" "$TMP/$ASSET"; then
       warn "could not download $ASSET from $base"
       continue
     fi
