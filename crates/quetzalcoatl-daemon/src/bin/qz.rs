@@ -38,7 +38,7 @@ Usage:
 
 Commands:
   up          Start local quetzalcoatld daemon and wait until it is ready
-  connect     Attach to the hosts on this machine (Claude Code, Codex); --undo detaches cleanly
+  connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness); --undo detaches cleanly
   doctor      Check, host by host, that his core, memories and signals get through
   down        Gracefully shut down running quetzalcoatld
   open        Open the local governance surface (prints the URL when no desktop is available)
@@ -58,7 +58,7 @@ Commands:
               --quiet-hours 23-8 keeps both out of those hours (off to clear)
   import-v1   Idempotently migrate legacy V1 soul repo and SQLite sessions
   login       Sign in to the official Hub (or --hub <url>); the first sign-in registers this agent
-  pair        Quantum-safe X-Wing device pairing (start | join | approve)
+  pair        Quantum-safe X-Wing device pairing (start | join | approve | revoke)
   nodes       List fabric peers, path kind, Router holder and witness_epoch
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
@@ -101,6 +101,9 @@ fn locate_quetzalcoatld_binary() -> PathBuf {
     }
     PathBuf::from("quetzalcoatld")
 }
+
+/// `qz up` 等守护进程就绪的上限。
+const UP_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn run_up(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
@@ -226,7 +229,7 @@ fn run_up(args: &[String]) -> Result<()> {
         && explicit_fabric.is_none()
         && let Some(how) = start_user_service(&qz_home)
     {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + UP_READY_TIMEOUT;
         while Instant::now() < deadline {
             if let Some(client) = IpcClient::connect_from_home(&qz_home)?
                 && let Ok(IpcResponse::Status(st)) = client.call(&IpcRequest::Status)
@@ -244,7 +247,8 @@ fn run_up(args: &[String]) -> Result<()> {
         }
         return Err(QuetzalcoatlError::StorageError {
             detail: format!(
-                "{how} 已启动，但 30 秒内守护进程没有就绪；查看：{}",
+                "{how} 已启动，但 {} 秒内守护进程没有就绪；查看：{}",
+                UP_READY_TIMEOUT.as_secs(),
                 if cfg!(target_os = "macos") {
                     "launchctl print gui/$(id -u)/beer.plutokeating.quetzalcoatl"
                 } else {
@@ -300,7 +304,8 @@ fn run_up(args: &[String]) -> Result<()> {
         ),
     })?;
 
-    let deadline = Instant::now() + Duration::from_secs(6);
+    // 接了 Hub 的守护进程要先起组网节点、连上中继才开本地接口，真实网络上要好几秒。
+    let deadline = Instant::now() + UP_READY_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(client) = IpcClient::connect_from_home(&qz_home)?
             && let Ok(IpcResponse::Status(st)) = client.call(&IpcRequest::Status)
@@ -322,7 +327,11 @@ fn run_up(args: &[String]) -> Result<()> {
     }
 
     Err(QuetzalcoatlError::StorageError {
-        detail: String::from("等待 quetzalcoatld 就绪超时 (6s)"),
+        detail: format!(
+            "等待 quetzalcoatld 就绪超时 ({}s)；日志在 {}",
+            UP_READY_TIMEOUT.as_secs(),
+            log_file_path.display()
+        ),
     })
 }
 
