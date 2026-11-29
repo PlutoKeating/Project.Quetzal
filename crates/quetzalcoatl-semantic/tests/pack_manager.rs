@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 
-use quetzalcoatl_types::QuetzalcoatlError;
-use quetzalcoatl_voice_ai::ort_loader::{
+use quetzalcoatl_semantic::ort_loader::{
     AiPackKind, OnDemandAiPackManager, PackFileEntry, PackManifest, PackSource,
 };
+use quetzalcoatl_types::QuetzalcoatlError;
 
 struct MemorySource {
     payloads: BTreeMap<String, Vec<u8>>,
@@ -32,7 +32,7 @@ impl PackSource for MemorySource {
 
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "qz-voice-pack-{tag}-{}-{}",
+        "qz-semantic-pack-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -261,7 +261,7 @@ fn verification_cache_avoids_rehash_and_invalidates_on_tamper() {
 fn installing_embedding_pack_enqueues_documents_for_reembed() {
     use std::sync::Mutex;
 
-    use quetzalcoatl_voice_ai::hybrid_search::{EmbeddingVersion, HybridIndex, SharedHybridIndex};
+    use quetzalcoatl_semantic::hybrid_search::{EmbeddingVersion, HybridIndex, SharedHybridIndex};
 
     let home = temp_home("embed-sink");
     let key = SigningKey::from_bytes(&[0x77; 32]);

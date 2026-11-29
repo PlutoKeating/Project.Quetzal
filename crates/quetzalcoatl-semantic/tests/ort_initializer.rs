@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::rc::Rc;
 
-use quetzalcoatl_types::QuetzalcoatlError;
-use quetzalcoatl_voice_ai::ort_loader::{
+use quetzalcoatl_semantic::ort_loader::{
     ORT_DISABLE_TELEMETRY, OrtInitializer, OrtRuntimeBridge, TelemetryStatus,
 };
+use quetzalcoatl_types::QuetzalcoatlError;
 
 const CHILD_MODE_ENV: &str = "QZ_ORT_INIT_CHILD_MODE";
 const LIBRARY: &str = "/fake/libonnxruntime.so";

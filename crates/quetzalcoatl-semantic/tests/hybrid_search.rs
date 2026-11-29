@@ -3,7 +3,7 @@
 
 //! 混合检索（嵌入 + 词法）与嵌入模型版本升级的确定性 `reembed()` 队列。
 
-use quetzalcoatl_voice_ai::hybrid_search::{EmbeddingVersion, HybridIndex};
+use quetzalcoatl_semantic::hybrid_search::{EmbeddingVersion, HybridIndex};
 
 fn version(id: &str, dims: usize) -> EmbeddingVersion {
     EmbeddingVersion::new(id, dims)
@@ -83,7 +83,7 @@ fn upsert_rejects_dimension_mismatch() {
 /// 异源模型/维度向量必须被拒绝；同模型但旧 pack 版本必须重新入队。
 #[test]
 fn upsert_rejects_foreign_identity_and_requeues_stale_pack_version() {
-    use quetzalcoatl_voice_ai::hybrid_search::UpsertOutcome;
+    use quetzalcoatl_semantic::hybrid_search::UpsertOutcome;
 
     let mut index = HybridIndex::new(version("embed-a", 4).with_pack_version("1.0.0"));
     let fresh = index
@@ -124,7 +124,7 @@ fn upsert_rejects_foreign_identity_and_requeues_stale_pack_version() {
 fn installing_new_embedding_pack_enqueues_documents_via_sink() {
     use std::sync::{Arc, Mutex};
 
-    use quetzalcoatl_voice_ai::hybrid_search::SharedHybridIndex;
+    use quetzalcoatl_semantic::hybrid_search::SharedHybridIndex;
 
     let index = Arc::new(Mutex::new(HybridIndex::new(
         version("embed-a", 4).with_pack_version("1.0.0"),
@@ -142,7 +142,7 @@ fn installing_new_embedding_pack_enqueues_documents_via_sink() {
 
     let sink = SharedHybridIndex::new(Arc::clone(&index));
     let queued =
-        quetzalcoatl_voice_ai::hybrid_search::EmbeddingVersionSink::on_embedding_pack_installed(
+        quetzalcoatl_semantic::hybrid_search::EmbeddingVersionSink::on_embedding_pack_installed(
             &sink,
             "embed-a",
             "2.0.0",

@@ -168,7 +168,6 @@ pub(crate) fn build_common_sandbox_env(ctx: &HarnessLaunchContext) -> BTreeMap<S
         String::from("OPENCODE_CONFIG_PROJECT_DISABLE"),
         String::from("1"),
     );
-    env.insert(String::from("ORT_DISABLE_TELEMETRY"), String::from("1"));
     env.insert(String::from(MANAGED_RUN_ENV), String::from("1"));
 
     if let Some(spec) = &ctx.sandbox_spec_path {

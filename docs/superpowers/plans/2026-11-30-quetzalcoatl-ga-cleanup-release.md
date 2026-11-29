@@ -64,12 +64,12 @@
 - Removes: `IpcRequest::VoiceFrame`、`IpcResponse::VoiceActivity`、`QUETZALCOATL_VOICE_AI`、daemon voice 状态/初始化/分发。
 - Preserves: 语义向量与端侧推理实验，可在独立 crate 编译测试。
 
-- [ ] **Step 1: 新增静态消失测试**
+- [x] **Step 1: 新增静态消失测试**
   - `git grep` 断言生产代码无 `voice_frame`、`VoiceActivity`、`QUETZALCOATL_VOICE_AI`、`energy_periodicity_vad_16k.onnx`。
-- [ ] **Step 2: 运行确认红灯**
-- [ ] **Step 3: 拆分语义实验并删除语音生产链**
-- [ ] **Step 4: 运行 `cargo fmt`、`cargo clippy -p quetzalcoatl-daemon -p quetzalcoatl-semantic --all-targets -- -D warnings` 与对应测试**
-- [ ] **Step 5: 提交**
+- [x] **Step 2: 运行确认红灯**
+- [x] **Step 3: 拆分语义实验并删除语音生产链**
+- [x] **Step 4: 运行 `cargo fmt`、`cargo clippy -p quetzalcoatl-daemon -p quetzalcoatl-semantic --all-targets -- -D warnings` 与对应测试**
+- [x] **Step 5: 提交**
 
 ### Task 3: 删除废弃 IPC/CLI 并迁移安全测试
 

@@ -447,3 +447,64 @@ fn quetzalcoatl_error_is_deserialize_owned_and_roundtrips_across_ipc() -> TestRe
 
     Ok(())
 }
+
+#[test]
+fn frozen_voice_surface_is_absent_from_production() -> TestResult {
+    let root = repo_root()?;
+    for removed in [
+        "crates/quetzalcoatl-voice-ai",
+        "crates/quetzalcoatl-daemon/src/voice.rs",
+        "crates/quetzalcoatl-daemon/tests/voice_ai_opt_in.rs",
+    ] {
+        assert!(
+            !root.join(removed).exists(),
+            "冻结语音路径仍存在: {removed}"
+        );
+    }
+
+    let workspace = fs::read_to_string(root.join("Cargo.toml"))?;
+    assert!(!workspace.contains("quetzalcoatl-voice-ai"));
+    let daemon_manifest = fs::read_to_string(root.join("crates/quetzalcoatl-daemon/Cargo.toml"))?;
+    assert!(!daemon_manifest.contains("quetzalcoatl-voice-ai"));
+
+    let checks: &[(&str, &[&str])] = &[
+        (
+            "crates/quetzalcoatl-daemon/src/local_ipc.rs",
+            &["VoiceFrame", "VoiceActivity"],
+        ),
+        (
+            "crates/quetzalcoatl-daemon/src/daemon.rs",
+            &["voice_ai", "crate::voice", "QUETZALCOATL_VOICE_AI"],
+        ),
+        (
+            "crates/quetzalcoatl-daemon/src/lib.rs",
+            &[
+                "VoiceActivityRuntime",
+                "VoiceActivitySessions",
+                "VOICE_AI_ENV",
+            ],
+        ),
+        (
+            "crates/quetzalcoatl-harness/src/drivers/mod.rs",
+            &["ORT_DISABLE_TELEMETRY"],
+        ),
+        (
+            "crates/quetzalcoatl-sandbox/src/lib.rs",
+            &["ORT_DISABLE_TELEMETRY"],
+        ),
+        (
+            "surfaces/web/e2e/global-setup.ts",
+            &["QUETZALCOATL_VOICE_AI"],
+        ),
+    ];
+    for (relative, forbidden) in checks {
+        let source = fs::read_to_string(root.join(relative))?;
+        for needle in *forbidden {
+            assert!(
+                !source.contains(needle),
+                "冻结语音符号仍存在于 {relative}: {needle}"
+            );
+        }
+    }
+    Ok(())
+}

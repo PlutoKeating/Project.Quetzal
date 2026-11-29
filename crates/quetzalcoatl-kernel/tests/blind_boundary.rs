@@ -180,7 +180,7 @@ fn cargo_metadata_proves_zero_upper_layer_and_vendor_dependencies() -> TestResul
         "quetzalcoatl-daemon",
         "quetzalcoatl-fabric",
         "quetzalcoatl-group",
-        "quetzalcoatl-voice-ai",
+        "quetzalcoatl-semantic",
         "quetzalcoatl-nse-ffi",
         "reqwest",
         "hyper",

@@ -1,6 +1,6 @@
 [package]
-name = "quetzalcoatl-voice-ai"
-description = "Quetzalcoatl V2 纯 Rust 声学回声消除/16kHz VAD 与按需零遥测本地模型管线"
+name = "quetzalcoatl-semantic"
+description = "Quetzalcoatl 语义检索与按需零遥测端侧模型实验"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,16 +17,12 @@ default = []
 dynamic-ort = ["dep:ort"]
 
 [dependencies]
-blake3 = { workspace = true }
-ed25519-dalek = { workspace = true }
-rand_core = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sonora-aec3 = "0.3.0"
-quetzalcoatl-types = { workspace = true }
+blake3.workspace = true
+ed25519-dalek.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+quetzalcoatl-types.workspace = true
 ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, features = [
     "load-dynamic",
 ] }
-
-[dev-dependencies]
-tract-onnx = { version = "0.23.10", default-features = false }

@@ -68,7 +68,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     ...process.env,
     PATH: `${toolchain}:${process.env.PATH ?? ""}`,
     QUETZALCOATL_WEB_DIR: DIST,
-    QUETZALCOATL_VOICE_AI: "0",
   };
   const binary =
     process.env.QUETZALCOATL_DAEMON_BIN ?? join(REPO_ROOT, "target/debug/quetzalcoatld");

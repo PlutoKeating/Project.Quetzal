@@ -101,8 +101,6 @@ pub struct DaemonConfig {
     pub discovery_search_paths: Option<Vec<PathBuf>>,
     /// 可选 `quetzalcoatl-fabric` 接入（默认 `None` 即完全关闭，不建节点、不写文件、零网络动作）。
     pub fabric: Option<DaemonFabricConfig>,
-    /// 可选声学语音门（默认关闭；`QUETZALCOATL_VOICE_AI=1` 时启用）。
-    pub voice_ai: crate::voice::VoiceAiConfig,
     /// 同源 Web 控制台静态资源目录（`QUETZALCOATL_WEB_DIR` 或可执行文件旁 `web/`）。
     pub web_dir: Option<PathBuf>,
     /// 要你拍板时发桌面通知（默认关；常驻的 `quetzalcoatld` 打开，`QUETZALCOATL_NOTIFY=0` 关掉）。
@@ -128,7 +126,6 @@ impl DaemonConfig {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
         let fabric = DaemonFabricConfig::resolve(&quetzalcoatl_home);
-        let voice_ai = crate::voice::VoiceAiConfig::from_process_env();
         let web_dir = resolve_web_console_dir();
 
         Self {
@@ -144,7 +141,6 @@ impl DaemonConfig {
                 .filter(|token| !token.trim().is_empty()),
             discovery_search_paths: None,
             fabric,
-            voice_ai,
             web_dir,
             desktop_notifications: false,
         }
@@ -1093,8 +1089,6 @@ pub(crate) struct DaemonMutableState {
     pub(crate) arbiter: ConscienceArbiter,
     pub(crate) persisted: PersistedSovereignState,
     pub(crate) group: crate::group::GroupRoomRuntime,
-    /// opt-in 声学语音门；`None` 时零 AEC/VAD 状态、零副作用。
-    pub(crate) voice: Option<crate::voice::VoiceActivitySessions>,
     pub(crate) channels: crate::channels::ChannelRuntime,
     /// 领域包运行时：默认 `personal-companion`，切换留痕并持久化。
     pub(crate) domains: crate::domains::DomainRuntime,
@@ -2528,91 +2522,6 @@ impl SharedDaemonCore {
                     Err(err) => ipc_error_response(err),
                 }
             }
-            IpcRequest::VoiceFrame {
-                stream_id,
-                frame_seq,
-                render_b64,
-                capture_b64,
-                assistant_speaking,
-            } => {
-                let render = match crate::voice::decode_audio_frame(&render_b64) {
-                    Ok(frame) => frame,
-                    Err(error) => return ipc_error_response(error),
-                };
-                let capture = match crate::voice::decode_audio_frame(&capture_b64) {
-                    Ok(frame) => frame,
-                    Err(error) => return ipc_error_response(error),
-                };
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_lock_error();
-                };
-                let DaemonMutableState {
-                    ref mut voice,
-                    ref mut kernel,
-                    ..
-                } = *guard;
-                let Some(sessions) = voice.as_mut() else {
-                    return (
-                        IpcResponse::Error {
-                            code: String::from("VOICE_AI_DISABLED"),
-                            detail: String::from(
-                                "声学语音门未启用：设置 QUETZALCOATL_VOICE_AI=1 后重启 quetzalcoatld",
-                            ),
-                        },
-                        false,
-                    );
-                };
-                let outcome = sessions.ingest_and_publish(
-                    &stream_id,
-                    frame_seq,
-                    &render,
-                    &capture,
-                    assistant_speaking,
-                    |payload| {
-                        // 与群组审计/良知事件同源：语音起止与打断进入签名脊柱活动链；
-                        // 脊柱写入失败必须上抛，绝不静默丢弃活动事件。
-                        kernel
-                            .spine_mut()
-                            .append_event(PackCompartment::Core, payload, now_unix_ms())
-                            .map(|_| ())
-                    },
-                );
-                match outcome {
-                    Ok(report) => (
-                        IpcResponse::VoiceActivity {
-                            stream_id,
-                            frame_index: report.frame_index,
-                            frame_seq,
-                            speech: report.speech,
-                            vad_probability: report.vad_probability,
-                            barge_in: report.barge_in,
-                            interrupting_frame_offset_ms: report.interrupting_frame_offset_ms,
-                        },
-                        false,
-                    ),
-                    Err(crate::voice::VoiceStreamError::NonContiguousFrameSeq {
-                        expected,
-                        actual,
-                    }) => (
-                        IpcResponse::Error {
-                            code: String::from("VOICE_STREAM_SEQUENCE"),
-                            detail: format!("语音流帧序号不连续：期望 {expected} 实际 {actual}"),
-                        },
-                        false,
-                    ),
-                    Err(crate::voice::VoiceStreamError::InvalidStreamId { detail }) => (
-                        IpcResponse::Error {
-                            code: String::from("VOICE_STREAM_ID"),
-                            detail,
-                        },
-                        false,
-                    ),
-                    Err(crate::voice::VoiceStreamError::Frame(error))
-                    | Err(crate::voice::VoiceStreamError::Spine(error)) => {
-                        ipc_error_response(error)
-                    }
-                }
-            }
             IpcRequest::ChannelList => {
                 let (witness_epoch, lease_holder) = self.channel_lease_anchor();
                 let Ok(mut guard) = self.state.lock() else {
@@ -3329,7 +3238,6 @@ impl QuetzalcoatlDaemon {
         };
 
         let qz_home = config.quetzalcoatl_home.clone();
-        let voice_runtime = crate::voice::VoiceActivitySessions::from_config(config.voice_ai)?;
         let channel_runtime = crate::channels::ChannelRuntime::load(&config.quetzalcoatl_home)?;
         let domain_runtime =
             crate::domains::DomainRuntime::load_or_init(&qz_home, agent_id, kernel.spine_mut())?;
@@ -3350,7 +3258,6 @@ impl QuetzalcoatlDaemon {
                 arbiter,
                 persisted,
                 group: group_runtime,
-                voice: voice_runtime,
                 channels: channel_runtime,
                 domains: domain_runtime,
             }),
