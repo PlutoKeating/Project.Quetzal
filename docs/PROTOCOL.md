@@ -132,6 +132,7 @@ max_hlc, min_hlc, padded_len, uncompressed_blake3, v
 | `GET` | `/v1/auth/slots/{agent_id}` | 列出密钥槽 |
 | `POST` | `/v1/auth/devices` | 登记设备 |
 | `GET` | `/v1/auth/devices/{agent_id}` | 列出设备 |
+| `POST` | `/v1/auth/devices/revoke` | 吊销设备：带根私钥对 `revoke_device` 成员变更的签名；此后该设备拿不到、续不了租约，传不上数据包，也登录不了 |
 | `POST` | `/v1/lease/acquire` | 获取写租约与 `witness_epoch` |
 | `POST` | `/v1/lease/renew` | 续租 |
 | `POST` | `/v1/lease/release` | 释放 |
@@ -239,6 +240,8 @@ Hub 端 `POST /v1/groups/{group_id}/commits` 请求体：
    CODE)`），有尝试次数上限，超限 `429 CREDENTIAL_REJECTED`。
 7. **纪元轮换**：设备吊销、成员移除或群成员变更后，立即生成 `EpochKey[e+1]` 并以剩余设备公钥
    重新包裹；旧纪元密文不再可解。
+8. **吊销要让 Hub 知道**：本机吊销后立刻把签过名的吊销交给 Hub（`POST /v1/auth/devices/revoke`）；
+   当时没联网就在之后每次同步时补交，直到 Hub 确认（已确认的记在 `fabric/revocations_on_hub.json`）。
 
 ### 9.1 封存钥匙通道
 

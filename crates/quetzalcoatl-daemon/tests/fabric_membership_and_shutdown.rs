@@ -1648,6 +1648,51 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
         }
         thread::sleep(Duration::from_millis(500));
     }
+
+    // A 吊销 B：之后 B 记下的东西不能再经 Hub 流到 A（Hub 拒收被吊销设备的数据包）。
+    let b_status = qz_env(&["status", "--json"], &home_b, &hub, &ca_pem)?;
+    let b_status: serde_json::Value = serde_json::from_slice(&b_status.stdout)?;
+    let b_device = b_status["device_id"]
+        .as_str()
+        .ok_or("B device_id")?
+        .to_owned();
+    let revoke = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_qz")))
+        .env("QUETZALCOATL_HOME", &home_a)
+        .args(["pair", "revoke", "--device", &b_device])
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(
+        revoke.status.success(),
+        "吊销失败: {}",
+        String::from_utf8_lossy(&revoke.stderr)
+    );
+    let note_dir = tmp.path().join("notes-after-revoke");
+    fs::create_dir_all(&note_dir)?;
+    let after_text = "被吊销之后才写下的一句话：这台设备已经不该再写进来。";
+    fs::write(
+        note_dir.join("after.md"),
+        format!("# 吊销之后\n\n{after_text}\n"),
+    )?;
+    let bring = qz_env(
+        &["bring", &note_dir.to_string_lossy()],
+        &home_b,
+        &hub,
+        &ca_pem,
+    )?;
+    assert!(
+        bring.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bring.stderr)
+    );
+    // 给同步留足几个心跳。
+    thread::sleep(Duration::from_secs(20));
+    let leaked = memories_of(&home_a)?.iter().any(|m| {
+        m["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("被吊销之后才写下"))
+    });
+    assert!(!leaked, "被吊销的 B 写下的东西仍然流到了 A");
+
     // 真删：B 停下后，它的家目录里任何文件都找不到那段文字。
     let down = qz_env(&["down"], &home_b, &hub, &ca_pem)?;
     assert!(down.status.success());

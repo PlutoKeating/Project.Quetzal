@@ -2270,6 +2270,37 @@ impl HubClient {
         Ok(())
     }
 
+    /// 把根私钥签过的吊销交给 Hub。Hub 核对签名后把那台设备标成已吊销：
+    /// 它从此拿不到、续不了租约，传不上数据包，也登录不了。重复提交同一份是无害的。
+    pub async fn revoke_device_on_hub(
+        &self,
+        change: &quetzalcoatl_crypto::SignedMembershipChange,
+    ) -> Result<()> {
+        let tok = self.require_token()?;
+        let resp = self
+            .http
+            .post(format!("{}/v1/auth/devices/revoke", self.config.base_url))
+            .bearer_auth(tok)
+            .json(&serde_json::json!({
+                "agent_id": change.agent_id.to_string(),
+                "epoch": change.epoch.get(),
+                "device_id": change.device_id.to_string(),
+                "xwing_pubkey_blake3_hex": change.xwing_pubkey_blake3.to_hex(),
+                "root_signature_hex": hex_encode(&change.root_signature),
+            }))
+            .send()
+            .await
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: format!("revoke_device_on_hub 网络错误: {e}"),
+            })?;
+        let st = resp.status();
+        if !st.is_success() {
+            let raw = resp.bytes().await.unwrap_or_default();
+            return Err(Self::parse_hub_error(st, &raw));
+        }
+        Ok(())
+    }
+
     /// 取回应急恢复包；还没有交过时返回 `None`。
     pub async fn get_recovery_kit(
         &self,

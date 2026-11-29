@@ -1275,9 +1275,64 @@ impl DaemonFabricRuntime {
         if let Ok(client) = self.hub_client(Some(&token)) {
             let _ = core.upload_recovery_kit(&client, &self.rt);
         }
+        // 吊销过的设备，Hub 还不知道的补上（吊销那一刻没联网时）。
+        self.push_revocations(&token);
         self.last_sync_ok_ms.store(now_unix_ms(), Ordering::SeqCst);
         self.last_sync_failed.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// 把成员日志里每一次吊销交给 Hub，直到 Hub 确认；确认过的记在 `fabric/revocations_on_hub.json`。
+    /// 只有 Hub 知道了，被吊销的设备才真的拿不到租约、传不上数据。
+    fn push_revocations(&self, token: &str) {
+        let Some(core) = self.core() else {
+            return;
+        };
+        let changes: Vec<quetzalcoatl_crypto::SignedMembershipChange> =
+            match lock_or_storage(&core.state) {
+                Ok(state) => state
+                    .kernel
+                    .spine()
+                    .epoch_ring()
+                    .membership_log()
+                    .iter()
+                    .filter(|c| c.op == quetzalcoatl_crypto::MemberOperation::RevokeDevice)
+                    .cloned()
+                    .collect(),
+                Err(_) => return,
+            };
+        if changes.is_empty() {
+            return;
+        }
+        let ledger = core
+            .config
+            .quetzalcoatl_home
+            .join("fabric/revocations_on_hub.json");
+        let mut acked: BTreeSet<String> = fs::read(&ledger)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        let Ok(client) = self.hub_client(Some(token)) else {
+            return;
+        };
+        let mut changed = false;
+        for change in changes {
+            let id = change.device_id.to_string();
+            if acked.contains(&id) {
+                continue;
+            }
+            if self
+                .rt
+                .block_on(client.revoke_device_on_hub(&change))
+                .is_ok()
+            {
+                acked.insert(id);
+                changed = true;
+            }
+        }
+        if changed && let Ok(raw) = serde_json::to_vec(&acked) {
+            let _ = fs::write(&ledger, raw);
+        }
     }
 
     /// 立刻把恢复包交给 Hub（刚生成应急码时）。没登录 Hub 时返回假。
@@ -1815,6 +1870,10 @@ impl DaemonFabricRuntime {
         self.node.sync_membership(&ring_snapshot);
         self.rt
             .block_on(self.node.revoke_peer_and_disconnect(device_id));
+        // 告诉 Hub：没联网时这里不成功，下一次同步会补上。
+        if let Some(token) = self.session_token() {
+            self.push_revocations(&token);
+        }
         if let Ok(mut pool) = self.pool.lock() {
             pool.remove_device(device_id);
         }

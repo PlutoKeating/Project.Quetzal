@@ -146,6 +146,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/auth/slots/{agent_id}/hardware_local", s.handlePutHardwareSlot)
 	mux.HandleFunc("GET /v1/auth/slots/{agent_id}", s.handleListSlots)
 	mux.HandleFunc("POST /v1/auth/devices", s.handleAddDevice)
+	mux.HandleFunc("POST /v1/auth/devices/revoke", s.handleRevokeDevice)
 	mux.HandleFunc("GET /v1/auth/devices/{agent_id}", s.handleListDevices)
 }
 

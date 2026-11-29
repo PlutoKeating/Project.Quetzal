@@ -807,6 +807,67 @@ func (s *Service) handleAddDevice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleRevokeDevice marks a device revoked once the agent's root key has signed the
+// revoke_device membership change. From then on the device can no longer acquire or
+// renew the lease, upload packs or sign in, so a lost device stops writing for good.
+func (s *Service) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AgentID              string `json:"agent_id"`
+		Epoch                uint64 `json:"epoch"`
+		DeviceID             string `json:"device_id"`
+		XWingPubKeyBlake3Hex string `json:"xwing_pubkey_blake3_hex"`
+		RootSignatureHex     string `json:"root_signature_hex"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "SERIALIZATION_ERROR", err.Error())
+		return
+	}
+	_, ag, ok := s.requireAgentOwner(w, r, req.AgentID)
+	if !ok {
+		return
+	}
+	rootVK, err := decodeHexFixed32(ag.RootVerifyingKeyHex)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "STORAGE_ERROR", "invalid root key")
+		return
+	}
+	dev, err := s.store.GetDevice(r.Context(), req.AgentID, req.DeviceID)
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "device is not registered for agent")
+		return
+	}
+	devEd, err := decodeHexFixed32(dev.Ed25519PubKeyHex)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "STORAGE_ERROR", "invalid stored device key")
+		return
+	}
+	xwBytes, err := hex.DecodeString(dev.XWingPubKeyHex)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "STORAGE_ERROR", "invalid stored device key")
+		return
+	}
+	xwB3 := blake3.Sum256(xwBytes)
+	if strings.ToLower(req.XWingPubKeyBlake3Hex) != hex.EncodeToString(xwB3[:]) {
+		writeAPIError(w, http.StatusUnprocessableEntity, "INTEGRITY_VIOLATION", "xwing_pubkey_blake3 does not match the registered device")
+		return
+	}
+	sigBytes, err := hex.DecodeString(req.RootSignatureHex)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_ID", "invalid root_signature_hex")
+		return
+	}
+	if err := VerifyMembershipChange(rootVK, req.AgentID, req.Epoch, "revoke_device", req.DeviceID, devEd, req.XWingPubKeyBlake3Hex, sigBytes); err != nil {
+		writeAPIError(w, http.StatusUnprocessableEntity, "INTEGRITY_VIOLATION", err.Error())
+		return
+	}
+	dev.Revoked = true
+	if err := s.store.UpsertDevice(r.Context(), *dev); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "STORAGE_ERROR", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device_id": req.DeviceID, "revoked": true})
+}
+
 func (s *Service) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	agentID := r.PathValue("agent_id")
 	if _, _, ok := s.requireAgentOwner(w, r, agentID); !ok {

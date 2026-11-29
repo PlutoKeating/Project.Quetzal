@@ -893,6 +893,53 @@ func TestFiveSlotZeroKnowledgeHTTPFlowsAndCrossAccountIDOR(t *testing.T) {
 		t.Fatalf("Slot2 unwrap failed: err=%v", err)
 	}
 
+	// Revoking the paired device needs the root key's revoke_device signature:
+	// an add_device signature replayed as a revoke is refused, the real one marks it revoked.
+	resp, raw = doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/devices/revoke", tokenA, map[string]any{
+		"agent_id":                agentA,
+		"epoch":                   1,
+		"device_id":               devA2,
+		"xwing_pubkey_blake3_hex": xwingB3Hex,
+		"root_signature_hex":      hex.EncodeToString(memberSig[:]),
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("revoke with an add_device signature: status=%d body=%s", resp.StatusCode, raw)
+	}
+	revokeSig, revokeB3, err := auth.SignMembershipChange(canaryRootSeed, agentA, 2, "revoke_device", devA2, devA2PubArr, devA2XWingPK[:])
+	if err != nil {
+		t.Fatalf("SignMembershipChange revoke: %v", err)
+	}
+	resp, raw = doJSON(t, client, http.MethodPost, srv.URL+"/v1/auth/devices/revoke", tokenA, map[string]any{
+		"agent_id":                agentA,
+		"epoch":                   2,
+		"device_id":               devA2,
+		"xwing_pubkey_blake3_hex": revokeB3,
+		"root_signature_hex":      hex.EncodeToString(revokeSig[:]),
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke status=%d body=%s", resp.StatusCode, raw)
+	}
+	resp, raw = doJSON(t, client, http.MethodGet, srv.URL+"/v1/auth/devices/"+agentA, tokenA, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list devices status=%d body=%s", resp.StatusCode, raw)
+	}
+	var listed struct {
+		Devices []struct {
+			DeviceID string `json:"device_id"`
+			Revoked  bool   `json:"revoked"`
+		} `json:"devices"`
+	}
+	_ = json.Unmarshal(raw, &listed)
+	revokedSeen := false
+	for _, d := range listed.Devices {
+		if d.DeviceID == devA2 {
+			revokedSeen = d.Revoked
+		}
+	}
+	if !revokedSeen {
+		t.Fatalf("revoked device not marked revoked in listing: %s", raw)
+	}
+
 	// Test 5m TTL expiration on another pairing session
 	respExp, rawExp := doJSON(t, client, http.MethodPost, srv.URL+"/v1/pair/initiate", tokenA, map[string]any{"agent_id": agentA})
 	_ = respExp
