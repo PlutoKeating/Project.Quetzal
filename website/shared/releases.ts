@@ -45,22 +45,60 @@ export type Release = {
   assets?: unknown;
 };
 
-const numeric = (tag: string): number[] =>
-  tag
-    .replace(/^v/, "")
-    .split("-")[0]
-    ?.split(".")
-    .map((x) => Number(x) || 0) ?? [0, 0, 0];
+type ParsedVersion = {
+  core: number[];
+  prerelease: string[];
+};
 
-/** a 比 b 新为正；只比 主.次.修订（预发布后缀不参与，标签本身仍会保留）。 */
+const parseVersion = (tag: string): ParsedVersion => {
+  const withoutV = tag.replace(/^v/, "");
+  const separator = withoutV.indexOf("-");
+  const coreText = separator === -1 ? withoutV : withoutV.slice(0, separator);
+  const prereleaseText = separator === -1 ? "" : withoutV.slice(separator + 1);
+  return {
+    core: coreText.split(".").map((x) => Number(x) || 0),
+    prerelease: prereleaseText === "" ? [] : prereleaseText.split("."),
+  };
+};
+
+const compareNumericIdentifiers = (a: string, b: string): number => {
+  const normalizedA = a.replace(/^0+(?=\d)/, "") || "0";
+  const normalizedB = b.replace(/^0+(?=\d)/, "") || "0";
+  if (normalizedA.length !== normalizedB.length) {
+    return normalizedA.length < normalizedB.length ? -1 : 1;
+  }
+  return normalizedA === normalizedB ? 0 : normalizedA < normalizedB ? -1 : 1;
+};
+
+/** a 比 b 新为正；按 SemVer 比较核心版本与预发布标识。 */
 export function compareVersions(a: string, b: string): number {
-  const x = numeric(a);
-  const y = numeric(b);
+  const x = parseVersion(a);
+  const y = parseVersion(b);
   for (let i = 0; i < 3; i++) {
-    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    const d = (x.core[i] ?? 0) - (y.core[i] ?? 0);
     if (d !== 0) return d;
   }
-  return 0;
+
+  if (x.prerelease.length === 0 && y.prerelease.length === 0) return 0;
+  if (x.prerelease.length === 0) return 1;
+  if (y.prerelease.length === 0) return -1;
+
+  const sharedLength = Math.min(x.prerelease.length, y.prerelease.length);
+  for (let i = 0; i < sharedLength; i++) {
+    const left = x.prerelease[i]!;
+    const right = y.prerelease[i]!;
+    if (left === right) continue;
+    const leftNumeric = /^\d+$/.test(left);
+    const rightNumeric = /^\d+$/.test(right);
+    if (leftNumeric && rightNumeric) return compareNumericIdentifiers(left, right);
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+    return left < right ? -1 : 1;
+  }
+  return x.prerelease.length === y.prerelease.length
+    ? 0
+    : x.prerelease.length < y.prerelease.length
+      ? -1
+      : 1;
 }
 
 /**

@@ -40,18 +40,18 @@
 **Interfaces:**
 - Produces: `compareVersions(a: string, b: string): number` 按 SemVer 主/次/修订与预发布标识比较；`sortReleases`/`pickLatest` 行为正确。
 
-- [ ] **Step 1: 增加跨位数预发布失败测试**
+- [x] **Step 1: 增加跨位数预发布失败测试**
   - 断言 `sortReleases([alpha.9, alpha.10, alpha.13, alpha.14])` 顺序为 14、13、10、9。
   - 断言 `pickLatest` 选择 alpha.14；`alpha.2 < alpha.10`；`rc.1 > beta.11`；稳定版高于同核心预发布。
-- [ ] **Step 2: 运行测试确认红灯**
+- [x] **Step 2: 运行测试确认红灯**
   Run: `npm --prefix website test -- shared/releases.test.ts`
   Expected: FAIL，当前实现把 alpha.9 排在 alpha.13 前。
-- [ ] **Step 3: 实现 SemVer 预发布比较**
+- [x] **Step 3: 实现 SemVer 预发布比较**
   - 解析核心版本与 `.` 分隔预发布标识；数字标识按数值比较，数字标识小于非数字标识，前缀相同则短列表更小。
-- [ ] **Step 4: 运行测试确认绿灯**
+- [x] **Step 4: 运行测试确认绿灯**
   Run: `npm --prefix website test -- shared/releases.test.ts`
   Expected: PASS。
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ### Task 2: 移除冻结语音生产链，保留语义实验
 

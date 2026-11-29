@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   capReleases,
+  compareVersions,
   isBrandRelease,
   isInstallableRelease,
   isPrerelease,
@@ -81,6 +82,29 @@ describe("release selection", () => {
       signed("v2.0.1"),
     ]).map((r) => String(r.tag_name));
     expect(order).toEqual(["v2.0.1", "v2.0.0", "v2.0.0-alpha.2"]);
+  });
+
+  it("orders multi-digit prerelease identifiers numerically", () => {
+    const releases = [
+      signed("v2.0.0-alpha.9", true),
+      signed("v2.0.0-alpha.10", true),
+      signed("v2.0.0-alpha.13", true),
+      signed("v2.0.0-alpha.14", true),
+    ];
+    expect(sortReleases(releases).map((r) => String(r.tag_name))).toEqual([
+      "v2.0.0-alpha.14",
+      "v2.0.0-alpha.13",
+      "v2.0.0-alpha.10",
+      "v2.0.0-alpha.9",
+    ]);
+    expect(pickLatest(releases)?.tag_name).toBe("v2.0.0-alpha.14");
+  });
+
+  it("compares prerelease identifiers using SemVer rules", () => {
+    expect(compareVersions("v2.0.0-alpha.2", "v2.0.0-alpha.10")).toBeLessThan(0);
+    expect(compareVersions("v2.0.0-beta.11", "v2.0.0-rc.1")).toBeLessThan(0);
+    expect(compareVersions("v2.0.0-alpha.1", "v2.0.0-alpha.1.1")).toBeLessThan(0);
+    expect(compareVersions("v2.0.0", "v2.0.0-rc.1")).toBeGreaterThan(0);
   });
 
   it("does not cap when the npm package is missing", () => {
