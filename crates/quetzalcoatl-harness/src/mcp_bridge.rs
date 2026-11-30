@@ -460,7 +460,7 @@ fn execute_gated_mcp_tool<S: MaterializedStore>(
             let interpreter = arguments
                 .get("interpreter")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or("/bin/sh");
+                .unwrap_or_else(|| crate::platform::default_shell().0);
             let description = arguments
                 .get("description")
                 .and_then(serde_json::Value::as_str)

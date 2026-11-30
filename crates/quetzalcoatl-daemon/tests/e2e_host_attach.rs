@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
+// 整套用例用 `#!/bin/sh` 假宿主与 `sh -c` 钩子执行语义；Windows 需要 cmd/.cmd 夹具，
+// 本任务只保证 Windows 编译与可移植 crate 的单元测试，故整个集成测试文件留在 Unix 运行。
+#![cfg(unix)]
 
 //! 接上 Claude Code 的端到端验收。
 //!
@@ -89,7 +92,22 @@ fn write_fake_claude(dir: &Path) -> std::io::Result<PathBuf> {
     let dsh = dir.join("dsh");
     fs::write(
         &dsh,
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'DeepSeek Harness 0.2.1'; exit 0; fi\nexit 0\n",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'DeepSeek Harness 0.2.2'; exit 0; fi\n\
+         if [ \"$1\" = \"plugin\" ]; then\n\
+           profile=\"$3\"\n\
+           verb=\"$4\"\n\
+           dir=\"$DSH_HOME/profiles/$profile\"\n\
+           mkdir -p \"$dir\"\n\
+           if [ \"$verb\" = \"add\" ]; then\n\
+             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"@quetzalcoatl/dsh-bundle\"]}}}' > \"$dir/package.json\"\n\
+           else\n\
+             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\"]}}}' > \"$dir/package.json\"\n\
+           fi\n\
+           echo \"$*\" >> \"$DSH_HOME/dsh-calls.log\"\n\
+           exit 0\n\
+         fi\n\
+         exit 1\n",
     )?;
     #[cfg(unix)]
     {
@@ -1387,31 +1405,8 @@ fn opencode_gets_a_plugin_directory_that_brings_him_in_and_guards_the_shell() ->
 }
 
 /// 用 node 加载 dsh 会加载的那份插件，给它一个替身 Cordis 上下文，按 dsh 的顺序触发挂点。
-const DSH_DRIVER: &str = r#"
-const [pluginPath, prompt] = process.argv.slice(2);
-const plugin = await import(pluginPath);
-const on = new Map();
-const providers = {};
-const ctx = {
-  on: (name, cb) => { on.set(name, cb); return () => {}; },
-  systemPrompt: {
-    section: (s) => { providers.section = s; return () => {}; },
-    context: (c) => { providers.context = c; return () => {}; },
-  },
-};
-plugin.apply(ctx);
-const agent = { session: { id: "ds-1", cwd: process.cwd() } };
-const next = async () => ({ kind: "enter", messages: [] });
-await on.get("agent/pre-step")({ agent, messages: [{ content: [{ type: "text", text: prompt }], source: { kind: "user" } }], turn: 1, step: 1 }, next);
-const allowNext = async () => ({ kind: "allow" });
-const denied = await on.get("tools/pre-execute")({ name: "shell", arguments: { command: "qz hook --host dsh" }, agent }, allowNext);
-const allowed = await on.get("tools/pre-execute")({ name: "shell", arguments: { command: "ls" }, agent }, allowNext);
-await on.get("agent/turn-stopping")({ agent, turn: 1 });
-console.log(JSON.stringify({ name: plugin.name, inject: plugin.inject, core: providers.section.text(), recall: providers.context.text(), denied, allowed }));
-"#;
-
 #[test]
-fn deepseek_harness_gets_a_marked_patch_block_and_a_plugin_that_brings_him_in() -> TestResult {
+fn deepseek_harness_bundle_is_added_to_the_profile_and_removed_cleanly() -> TestResult {
     let rig = Rig::new("dsh")?;
     let mut daemon = start_daemon_with_fixture(&rig)?;
     let dsh_home = rig.root.join(".dsh");
@@ -1427,56 +1422,30 @@ fn deepseek_harness_gets_a_marked_patch_block_and_a_plugin_that_brings_him_in() 
         String::from_utf8_lossy(&connect.stderr)
     );
     assert!(said.contains("已接上 DeepSeek Harness"), "{said}");
-    let patch = fs::read_to_string(dsh_home.join("cordis.patch.yml"))?;
-    assert!(patch.starts_with(theirs), "用户自己的补丁原样保留: {patch}");
-    assert!(patch.contains("@deepseek-ai/dsh-mcp-client"), "{patch}");
-    let plugin = rig.qz_home.join("hosts/dsh/plugin/index.ts");
-    assert!(
-        patch.contains(&plugin.to_string_lossy().into_owned()),
-        "{patch}"
-    );
-    let source = fs::read_to_string(&plugin)?;
-    assert!(
-        !source.contains(daemon.ipc_token()),
-        "插件里不得出现守护进程令牌"
-    );
-
-    let driver = rig.root.join("dsh-driver.mjs");
-    fs::write(&driver, DSH_DRIVER)?;
-    let run = Command::new("node")
-        .arg(&driver)
-        .arg(&plugin)
-        .arg("数据库迁移方案是什么")
-        .env("QUETZALCOATL_HOME", &rig.qz_home)
-        .env("HOME", &rig.root)
-        .env_remove("QUETZALCOATL_MANAGED_RUN")
-        .current_dir(&rig.root)
-        .output()?;
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let out: Value = serde_json::from_slice(&run.stdout)?;
-    assert_eq!(out["inject"][0], "systemPrompt");
-    let core = out["core"].as_str().unwrap_or_default();
-    assert!(!core.is_empty(), "开场带入核心: {out}");
+    // 适配包进入了 profile 的 bundle 列表，用户自己的补丁一字未动。
+    let manifest = fs::read_to_string(dsh_home.join("profiles/web/package.json"))?;
+    assert!(manifest.contains("@quetzalcoatl/dsh-bundle"), "{manifest}");
     assert_eq!(
-        out["denied"]["kind"], "deny",
-        "模型在命令行里调 qz hook 要被拦下: {out}"
+        fs::read_to_string(dsh_home.join("cordis.patch.yml"))?,
+        theirs,
+        "用户自己的补丁一字不差"
     );
-    assert_eq!(out["allowed"]["kind"], "allow", "别的命令照常放行");
 
     daemon.shutdown()?;
     let doctor = rig.qz(&["doctor"], None, &[])?;
     assert!(String::from_utf8_lossy(&doctor.stdout).contains("DeepSeek Harness"));
     let undo = rig.qz(&["connect", "--undo"], None, &[])?;
-    assert!(undo.status.success());
+    assert!(
+        undo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&undo.stderr)
+    );
+    let manifest = fs::read_to_string(dsh_home.join("profiles/web/package.json"))?;
+    assert!(!manifest.contains("@quetzalcoatl/dsh-bundle"), "{manifest}");
     assert_eq!(
         fs::read_to_string(dsh_home.join("cordis.patch.yml"))?,
         theirs,
-        "撤下后用户自己的补丁一字不差"
+        "撤下后用户自己的补丁仍然一字不差"
     );
-    assert!(!plugin.exists(), "撤下后插件不留");
     Ok(())
 }

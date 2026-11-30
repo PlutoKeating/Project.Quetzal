@@ -147,6 +147,10 @@ pub(crate) fn build_common_sandbox_env(ctx: &HarnessLaunchContext) -> BTreeMap<S
     if let Ok(home) = std::env::var("HOME") {
         env.insert(String::from("HOME"), home);
     }
+    // Windows 的宿主程序与插件按 USERPROFILE 找家目录；HOME 与 USERPROFILE 都透传，互不覆盖。
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        env.insert(String::from("USERPROFILE"), profile);
+    }
     env.insert(String::from("LANG"), String::from("C.UTF-8"));
     env.insert(
         String::from("SHELL"),

@@ -1,0 +1,21 @@
+import type { DshContext } from "./dsh-types.js";
+import { type LocatedQz } from "./qz-locate.js";
+/** Cordis 插件名；也用于诊断。 */
+export declare const name = "quetzalcoatl";
+/** 依赖的宿主服务：提示词与 MCP 管理。 */
+export declare const inject: string[];
+/** 调用方可注入的选项（测试与诊断）。 */
+export interface ApplyOptions {
+    /** 每次钩子的时限。 */
+    readonly hookTimeoutMs?: number;
+    /** 定位 `qz`；默认 {@link locateQz}。 */
+    readonly locate?: () => LocatedQz | null;
+    /** 会话头没有 cwd 时的兜底目录。 */
+    readonly fallbackCwd?: string;
+}
+/**
+ * 挂上 Quetzalcoatl：登记 MCP、按会话注入核心与往事、守住 shell 冒充。
+ * @param ctx 插件上下文。
+ * @param options 可注入的时限与定位方式。
+ */
+export declare function apply(ctx: DshContext, options?: ApplyOptions): void;

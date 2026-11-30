@@ -1,0 +1,22 @@
+[package]
+name = "quetzalcoatl-install"
+description = "Quetzalcoatl 安装核心：SHA256SUMS 与 Ed25519 验签、按镜像顺序的校验下载、安装回执、目录布局与 Windows 自启任务登记"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+ed25519-dalek = { workspace = true }
+reqwest = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }

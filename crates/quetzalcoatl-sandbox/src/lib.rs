@@ -349,7 +349,23 @@ pub(crate) fn build_sanitized_env(
     );
     env_map.insert(String::from("ORT_DISABLE_TELEMETRY"), String::from("1"));
 
-    if !cfg!(windows) {
+    if cfg!(windows) {
+        // Windows 依赖这些系统变量才能启动进程与解析可执行文件；净化环境时必须原样补回。
+        for key in [
+            "SYSTEMROOT",
+            "USERPROFILE",
+            "TEMP",
+            "TMP",
+            "PATHEXT",
+            "COMSPEC",
+            "LOCALAPPDATA",
+            "APPDATA",
+        ] {
+            if let Ok(val) = std::env::var(key) {
+                env_map.insert(String::from(key), val);
+            }
+        }
+    } else {
         env_map.insert(String::from("TMPDIR"), String::from("/tmp"));
         env_map.insert(String::from("TMP"), String::from("/tmp"));
         env_map.insert(String::from("TEMP"), String::from("/tmp"));
@@ -954,6 +970,69 @@ impl SandboxManager {
             Err(QuetzalcoatlError::SandboxViolation {
                 detail: String::from("当前平台无可用桌面无容器沙箱后端"),
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use super::{NetworkPolicy, SandboxCommand, SandboxExecSpec, SandboxMode, build_sanitized_env};
+
+    fn sample_spec() -> SandboxExecSpec {
+        SandboxExecSpec {
+            quetzalcoatl_home: PathBuf::from("/nonexistent/quetzalcoatl"),
+            user_home: None,
+            workspace_dir: PathBuf::from("/nonexistent/workspace"),
+            mode: SandboxMode::WorkspaceWritable,
+            network_policy: NetworkPolicy::Isolated,
+            verifier_suite_dir: None,
+            broker_unix_socket: None,
+            extra_masked_paths: Vec::new(),
+            extra_ro_mounts: Vec::new(),
+            extra_env: BTreeMap::new(),
+            allowlisted_host_env: Vec::new(),
+        }
+    }
+
+    /// Windows 上净化环境必须保留启动进程所必需的系统变量；Unix 上则不应携带 Windows 专用项。
+    #[test]
+    fn sanitized_env_keeps_windows_essentials() {
+        let spec = sample_spec();
+        let command = SandboxCommand::new("sh", vec![String::from("echo hi")]);
+        let env = build_sanitized_env(&spec, &command);
+
+        #[cfg(windows)]
+        {
+            const ESSENTIALS: [&str; 8] = [
+                "SYSTEMROOT",
+                "USERPROFILE",
+                "TEMP",
+                "TMP",
+                "PATHEXT",
+                "COMSPEC",
+                "LOCALAPPDATA",
+                "APPDATA",
+            ];
+            for key in ESSENTIALS {
+                if std::env::var(key).is_ok() {
+                    assert!(
+                        env.contains_key(key),
+                        "净化后的沙箱环境必须保留宿主变量 {key}: {env:?}"
+                    );
+                }
+            }
+            // GitHub Windows 运行器必定设置这两项；断言它们真实存在，测试才有意义。
+            assert!(env.contains_key("SYSTEMROOT"), "缺少 SYSTEMROOT: {env:?}");
+            assert!(env.contains_key("USERPROFILE"), "缺少 USERPROFILE: {env:?}");
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(!env.contains_key("PATHEXT"));
+            assert!(!env.contains_key("SYSTEMROOT"));
+            assert_eq!(env.get("TMP").map(String::as_str), Some("/tmp"));
         }
     }
 }

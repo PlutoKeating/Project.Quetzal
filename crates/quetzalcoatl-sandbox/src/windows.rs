@@ -256,6 +256,8 @@ pub fn execute_windows(
             detail: format!("序列化 WindowsSandboxPlan 失败: {e}"),
         })?;
 
+    // `build_sanitized_env` 在 Windows 上已补回 env_clear 后必需的系统变量
+    // （SYSTEMROOT / USERPROFILE / TEMP / TMP / PATHEXT / COMSPEC / LOCALAPPDATA / APPDATA）。
     let env_map = build_sanitized_env(spec, command);
     let cwd = command.current_dir.as_ref().unwrap_or(&spec.workspace_dir);
     let mut cmd = Command::new(launcher_bin);

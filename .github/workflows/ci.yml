@@ -78,6 +78,72 @@ jobs:
       - name: Tests (workspace, headless X for the GTK4 crate)
         run: xvfb-run -a cargo test --workspace
 
+  windows-rust:
+    name: windows-rust / qz + daemon + sandbox-exec compile, portable unit tests
+    # Windows 上只验证「可编译 + 平台无关的单元测试」；OS 沙箱行为仍是 fail-closed，
+    # 需要外部启动器，不在本任务伪装可用。surfaces/linux（GTK4）不在此矩阵内。
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-windows-
+
+      - name: Build qz.exe, quetzalcoatld.exe and quetzalcoatl-sandbox-exec.exe
+        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec
+
+      - name: Portable crate unit tests
+        run: |
+          cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-install
+          # 守护进程的集成测试会拉起真实 Go Hub、git worktree 与 Unix 假宿主，属于 Linux 门禁；
+          # Windows 只跑 lib 单元测试，证明平台代码可编译且行为一致。
+          cargo test -p quetzalcoatl-daemon --lib
+
+      - name: Windows logon task really registers, queries and removes
+        run: cargo test -p quetzalcoatl-install --test windows_task -- --ignored windows_task
+
+  dsh-bundle:
+    name: dsh-bundle / build + node tests + pack whitelist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install, build and test
+        working-directory: packages/harness-enhancers/dsh-bundle
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Package whitelist and no install scripts
+        working-directory: packages/harness-enhancers/dsh-bundle
+        run: |
+          npm pack --dry-run
+          node -e 'const p=require("./package.json"); if (p.scripts && (p.scripts.install||p.scripts.postinstall||p.scripts.prepare)) { console.error("install-time scripts are forbidden"); process.exit(1); }'
+
   go:
     name: go / hub build + vet + race tests
     runs-on: ubuntu-24.04
@@ -142,7 +208,6 @@ jobs:
       - name: Host plugins (OpenCode, DeepSeek Harness) — strict typecheck
         run: |
           surfaces/web/node_modules/.bin/tsc -p packages/harness-enhancers/opencode-plugin/tsconfig.json
-          surfaces/web/node_modules/.bin/tsc -p packages/harness-enhancers/dsh-plugin/tsconfig.json
 
       - name: Website — install, typecheck, unit tests, prerender build
         working-directory: website

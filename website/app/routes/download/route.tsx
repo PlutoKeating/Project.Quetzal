@@ -4,10 +4,12 @@ import {
   GITHUB_RELEASES_API,
   findPlatformAsset,
   isInstallableRelease,
+  assetsOf,
   isPrerelease,
   pickLatest,
   type PlatformId,
   type Release,
+  type ReleaseAsset,
 } from "@shared/releases";
 import { Inline, Rail } from "~/components/Blocks";
 import { CommandBar } from "~/components/CommandBar";
@@ -21,8 +23,24 @@ export function meta({ location }: { location: { pathname: string } }) {
   return pageMeta(`${m.metaTitle} · Quetzalcoatl`, m.metaDescription);
 }
 
-const PACKAGED: Record<Os, PlatformId[]> = { linux: ["linux-x64", "linux-arm64"] };
-const ARCH_LABEL: Partial<Record<PlatformId, string>> = { "linux-x64": "Linux x64", "linux-arm64": "Linux arm64" };
+const PACKAGED: Record<Os, PlatformId[]> = {
+  linux: ["linux-x64", "linux-arm64"],
+  windows: ["windows-x64"],
+};
+const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
+  "linux-x64": "Linux x64",
+  "linux-arm64": "Linux arm64",
+  "windows-x64": "Windows x64",
+};
+
+/** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
+function windowsSetup(release: Release | undefined): ReleaseAsset | undefined {
+  if (!release) return undefined;
+  const version = String(release.tag_name ?? "").replace(/^v/, "");
+  if (!version) return undefined;
+  const wanted = `quetzalcoatl-${version}-windows-x64-Setup.exe`;
+  return assetsOf(release).find((asset) => String(asset.name ?? "") === wanted);
+}
 
 function formatBytes(size: unknown): string {
   const n = typeof size === "number" ? size : Number(size);
@@ -60,7 +78,7 @@ export default function Download() {
   const lang = useLang();
   const m = messages[lang];
   const [state, setState] = useState<State>({ status: "loading" });
-  const os: Os = "linux";
+  const [os, setOs] = useState<Os>("linux");
   const link = (path: string) => localized(lang, path);
 
   const load = useCallback(() => {
@@ -101,12 +119,40 @@ export default function Download() {
           <p className="qz-lead">{m.lead}</p>
 
           <div className="qz-action-stack">
-            <p className="qz-meta-line">
-              <span>{m.os.linux}</span>
-            </p>
             <div className="qz-action-row">
-              <CommandBar command={command} />
+              {(["linux", "windows"] as const).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  className="qz-btn-outline"
+                  aria-pressed={choice === os}
+                  onClick={() => setOs(choice)}
+                >
+                  {m.os[choice]}
+                </button>
+              ))}
             </div>
+            {os === "linux" ? (
+              <div className="qz-action-row">
+                <CommandBar command={command} />
+              </div>
+            ) : (
+              <div className="qz-action-stack">
+                <div className="qz-action-row">
+                  {(() => {
+                    const setup = windowsSetup(latest);
+                    return setup ? (
+                      <a href={String(setup.browser_download_url ?? "")} className="qz-btn-outline" rel="noreferrer noopener">
+                        {m.windows.installer}
+                      </a>
+                    ) : (
+                      <span className="qz-meta">{m.release.missing}</span>
+                    );
+                  })()}
+                </div>
+                <p className="qz-meta">{m.windows.note}</p>
+              </div>
+            )}
             <p className="qz-meta-line">
               {under.flatMap((item, i) => [
                 i > 0 ? (
@@ -131,7 +177,11 @@ export default function Download() {
             </div>
             <div className="qz-rail is-2">
               {packaged.map((platform) => {
-                const asset = latest ? findPlatformAsset(latest, platform) : undefined;
+                const asset = latest
+                  ? platform === "windows-x64"
+                    ? windowsSetup(latest) ?? findPlatformAsset(latest, platform)
+                    : findPlatformAsset(latest, platform)
+                  : undefined;
                 const url = asset ? String(asset.browser_download_url ?? "") : "";
                 const size = asset ? formatBytes(asset.size) : "";
                 return (

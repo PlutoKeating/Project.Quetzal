@@ -406,7 +406,8 @@ fn sanitize_static_path(path: &str) -> Option<PathBuf> {
     if relative.as_os_str().is_empty() {
         relative.push("index.html");
     }
-    Some(relative)
+    // 这个路径同时用于拼 URL 授权与本地文件打开；Windows 的反斜杠会让测试与 URL 语义分叉。
+    Some(PathBuf::from(relative.to_string_lossy().replace('\\', "/")))
 }
 
 fn content_type_for(path: &Path) -> &'static str {
