@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 把 Linux/macOS 安装脚本烘焙进 Worker 包：/install 由 Worker 以 text/plain 直接吐出，
+// 把 Linux 安装脚本烘焙进 Worker 包：/install 由 Worker 以 text/plain 直接吐出，
 // 内容在构建时从 scripts/install.sh 读入（不经过静态资源、不会 404、不需要额外托管）。
 // scripts/install.sh 是唯一真源：这里只做嵌入，不改一个字节。
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";

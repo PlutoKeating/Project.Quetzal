@@ -342,11 +342,12 @@ pub(crate) fn build_sanitized_env(
     env_map.insert(String::from("PATH"), host_path);
     env_map.insert(String::from("LANG"), String::from("C.UTF-8"));
     env_map.insert(String::from("QUETZALCOATL_SANDBOX"), String::from("1"));
-    // 防坑规范 #4：默认禁用项目内配置劫持。
+    // 防坑规范 #4 & #12：默认禁用项目内配置劫持与 ONNX POSIX 遥测。
     env_map.insert(
         String::from("OPENCODE_CONFIG_PROJECT_DISABLE"),
         String::from("1"),
     );
+    env_map.insert(String::from("ORT_DISABLE_TELEMETRY"), String::from("1"));
 
     if !cfg!(windows) {
         env_map.insert(String::from("TMPDIR"), String::from("/tmp"));

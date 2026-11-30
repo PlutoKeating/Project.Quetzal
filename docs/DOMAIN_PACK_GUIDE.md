@@ -50,7 +50,7 @@ packages/domains/<pack-id>/
 | --- | --- |
 | `schema` | 固定 `quetzalcoatl.domain-pack.v1` |
 | `roleToolWhitelist` | 下发给宿主的工具/能力 ID；不在白名单内的调用被内核拒绝 |
-| `requiredCapabilities` | 运行前必须存在的原生能力包（见 `packages/capabilities/`） |
+| `requiredCapabilities` | 运行前必须存在的原生能力 ID；2.0.0 GA 不再随仓分发未接入运行的能力包 |
 | `requiredSinks` | 必需确定性汇点分类（盲内核 `SinkClass`） |
 | `conscienceSeed.entries` | 种子良知，四档权威，见 §4 |
 | `verifierRules` | 可执行红线，见 §5 |

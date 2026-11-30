@@ -485,14 +485,6 @@ fn frozen_voice_surface_is_absent_from_production() -> TestResult {
             ],
         ),
         (
-            "crates/quetzalcoatl-harness/src/drivers/mod.rs",
-            &["ORT_DISABLE_TELEMETRY"],
-        ),
-        (
-            "crates/quetzalcoatl-sandbox/src/lib.rs",
-            &["ORT_DISABLE_TELEMETRY"],
-        ),
-        (
             "surfaces/web/e2e/global-setup.ts",
             &["QUETZALCOATL_VOICE_AI"],
         ),
@@ -545,7 +537,7 @@ fn deprecated_ipc_and_placeholder_capabilities_are_absent() -> TestResult {
         ),
         (
             "crates/quetzalcoatl-daemon/src/bin/qz.rs",
-            &["ExploreTick", "sayit ingest", "--hops"],
+            &["ExploreTick", "sayit ingest", "ingest --path", "--hops"],
         ),
     ];
     for (relative, forbidden) in checks {

@@ -17,7 +17,7 @@ Quetzalcoatl V2 与 V1 不是同一个产品线：数据模型、运行时与安
 | V1 的"仅学习研究、不牟利"限制 | **移除** | `Apache-2.0`（核心/客户端）+ `AGPL-3.0-only`（`hub/`）双层许可 |
 
 V1 的模型供应商适配、提示词模板与工具脚本**不会**自动迁移；它们需要按 V2 的
-`packages/harness-enhancers/` 与 `packages/capabilities/` 形态重写。
+`packages/harness-enhancers/`、通道包与领域包形态重写。未接入运行的旧能力包已从 GA 移除。
 
 ## 2. 迁移前准备
 

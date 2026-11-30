@@ -140,7 +140,7 @@ const newestFirst = (a: Release, b: Release): number => {
   return x < y ? 1 : x > y ? -1 : 0;
 };
 
-/** 按版本从新到旧排序（预发布与正式版混排时只比较主.次.修订，后缀作为同版本内的次序）。 */
+/** 按版本从新到旧排序：核心版本与预发布标识都参与比较。 */
 export function sortReleases(list: Release[]): Release[] {
   return [...list].sort(newestFirst);
 }
@@ -181,6 +181,7 @@ export function rewriteAssets(origin: string, release: Release): Release {
   return { ...release, prerelease: isPrerelease(release), assets };
 }
 
+/** 保留历史/未来资产的解析能力；2.0.0 GA 实际只发布 Linux。 */
 export const PLATFORMS = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"] as const;
 export type PlatformId = (typeof PLATFORMS)[number];
 

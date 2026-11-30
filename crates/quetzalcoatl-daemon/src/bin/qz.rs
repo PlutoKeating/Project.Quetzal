@@ -62,7 +62,7 @@ Commands:
   nodes       List fabric peers, path kind, Router holder and witness_epoch
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
-  sayit       SayIt: connect (personal token) | pull | disconnect; ingest --path <snapshot> | --batch <dir>
+  sayit       SayIt: connect (personal token) | pull | disconnect
   webhook     零知识 Webhook 入站：pull [--limit N] | status | register | rotate
   domain      五大首发领域包：list | show <id> | use <id>
               本版本仅完成领域包的声明、校验与切换审计；
