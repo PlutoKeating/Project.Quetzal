@@ -16,8 +16,8 @@ type GovernanceLabels = {
 
 const governance: Record<Lang, GovernanceLabels> = {
   zh: {
-    aria: "线框示意：治理面。左侧是六页——他、我、我们、往事、设备、记录。右侧是只读的内容；已签署的底线用冰蓝角标框出，新的一条等你亲手签署。整个界面没有输入框。",
-    pages: ["他", "我", "我们", "往事", "设备", "记录"],
+    aria: "线框示意：治理面。左侧是九页——总览、他、我、我们、往事、底线、宿主、设备、记录。右侧是只读的内容；已签署的底线用冰蓝角标框出，新的一条等你亲手签署。整个界面没有聊天框。",
+    pages: ["总览", "他", "我", "我们", "往事", "底线", "宿主", "设备", "记录"],
     lines: "底线",
     signed: "已签署",
     pending: "新的一条",
@@ -26,8 +26,8 @@ const governance: Record<Lang, GovernanceLabels> = {
     note: "只有看和签 · 没有输入框",
   },
   en: {
-    aria: "Wireframe: the governance view. Six pages on the left: Agent, Me, Us, Memories, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no input box anywhere.",
-    pages: ["Agent", "Me", "Us", "Memories", "Devices", "Records"],
+    aria: "Wireframe: the governance view. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no chat box anywhere.",
+    pages: ["Overview", "Agent", "Me", "Us", "Memories", "Bottom lines", "Hosts", "Devices", "Records"],
     lines: "Bottom lines",
     signed: "signed",
     pending: "A new one",
@@ -40,12 +40,12 @@ const governance: Record<Lang, GovernanceLabels> = {
 export function GovernanceWide({ lang }: { lang: Lang }) {
   const t = governance[lang];
   return (
-    <Canvas id="governance-wide" w={760} h={300} label={t.aria}>
-      <line x1="168.5" y1="0" x2="168.5" y2="300" stroke={line.edge} />
+    <Canvas id="governance-wide" w={760} h={360} label={t.aria}>
+      <line x1="168.5" y1="0" x2="168.5" y2="360" stroke={line.edge} />
       <rect x="12" y="24" width="144" height="30" fill={ink.white} fillOpacity="0.06" />
       <line x1="12.75" y1="24" x2="12.75" y2="54" stroke={ink.white} strokeWidth="1.5" />
       {t.pages.map((page, i) => (
-        <T key={page} x={28} y={44 + i * 38} size={14} weight={i === 0 ? 500 : undefined} fill={i === 0 ? ink.white : ink.secondary}>
+        <T key={page} x={28} y={38 + i * 26} size={12.5} weight={i === 0 ? 500 : undefined} fill={i === 0 ? ink.white : ink.secondary}>
           {page}
         </T>
       ))}
@@ -68,11 +68,11 @@ export function GovernanceWide({ lang }: { lang: Lang }) {
       <Node x={612} y={167} mark="amber" />
       <T x={624} y={172} size={12.5} fill={ink.amber}>{t.waiting}</T>
 
-      <Rule y={226.5} x1={200} x2={736} />
-      <Bar x={200} y={246} w={92} o={0.26} />
-      <Bar x={200} y={264} w={420} h={4} o={0.12} />
-      <Bar x={200} y={276} w={340} h={4} o={0.08} />
-      <T x={736} y={251} size={12.5} anchor="end" fill={ink.subtle} mono>{t.note}</T>
+      <Rule y={286.5} x1={200} x2={736} />
+      <Bar x={200} y={306} w={92} o={0.26} />
+      <Bar x={200} y={324} w={420} h={4} o={0.12} />
+      <Bar x={200} y={336} w={340} h={4} o={0.08} />
+      <T x={736} y={311} size={12.5} anchor="end" fill={ink.subtle} mono>{t.note}</T>
     </Canvas>
   );
 }
@@ -82,9 +82,9 @@ export function GovernanceCompact({ lang }: { lang: Lang }) {
   return (
     <Canvas id="governance-compact" w={360} h={410} label={t.aria}>
       <line x1="12.75" y1="20" x2="12.75" y2="46" stroke={ink.white} strokeWidth="1.5" />
-      <text x="22" y="38" fontFamily="var(--qz-font-sans)" fontSize="13">
+      <text x="22" y="38" fontFamily="var(--qz-font-sans)" fontSize="11.5">
         {t.pages.map((page, i) => (
-          <tspan key={page} dx={i === 0 ? 0 : 14} fill={i === 0 ? ink.white : ink.secondary} fontWeight={i === 0 ? 500 : undefined}>
+          <tspan key={page} dx={i === 0 ? 0 : 8} fill={i === 0 ? ink.white : ink.secondary} fontWeight={i === 0 ? 500 : undefined}>
             {page}
           </tspan>
         ))}

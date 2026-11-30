@@ -142,11 +142,7 @@ curl -fsSL https://quetzal.plutokeating.beer/install | bash
 curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- --prefix "$HOME/.local"
 ```
 
-Windows：
-
-```powershell
-irm https://quetzal.plutokeating.beer/install.ps1 | iex
-```
+官方一行安装目前只支持 Linux x64 / arm64。macOS 与 Windows 仅提供源码与最小治理外壳，不提供安装包。
 
 从源码构建（Linux 需 GTK4 >= 4.14、libadwaita >= 1.9、xvfb）：
 
@@ -158,6 +154,14 @@ CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub  # 在 hub/ 目录
 
 安装脚本的验签、回滚、镜像回退、幂等升级与卸载行为由
 `scripts/tests/install_verify_sig.test.sh` 覆盖；发布清单签名工具是 `scripts/gen-sums.sh`。
+
+### 2.0.0 的边界
+
+- GA 安装范围是 Linux x64/arm64 CLI、Linux x64 桌面治理面、Web 治理面与 Linux x64/arm64 Hub。
+- 四个宿主已接入，但验收深度不同：Claude Code 最完整，OpenCode 已真机跑通；Codex 首次需在宿主内信任钩子；DeepSeek Harness 的真实模型端到端需宿主登录后验收。
+- 召回仍是词法/全文匹配；完全换一种说法可能找不回来。
+- 群、通道、领域包是协议与审计底座，不是本次 GA 的完整用户产品。
+- iOS/Android、手机治理面、语音、本机语义向量、Windows/macOS 安装包、全受众无障碍认证与第三方安全审计不在本次 GA 范围。
 
 ## 5. `qz` 快速开始
 
@@ -173,10 +177,10 @@ qz reflect            # 让他现在就回想一次最近的相处
 qz export ./backup.zip
 qz import ./backup.zip
 qz pair start         # 抗量子 X-Wing 设备配对
-qz group list         # openmls 群房间
-qz channel list       # 七大通道族
-qz domain list        # 五大领域包
-qz sayit connect
+qz group list         # openmls 群协议底座（不是 GA 用户入口）
+qz channel list       # 七大通道协议底座（不是 GA 用户入口）
+qz domain list        # 五大领域包声明、校验与切换审计
+qz sayit connect      # 接上 SayIt 自动流入
 qz webhook status
 ```
 

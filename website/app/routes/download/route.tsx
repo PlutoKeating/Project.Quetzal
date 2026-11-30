@@ -12,7 +12,7 @@ import {
 import { Inline, Rail } from "~/components/Blocks";
 import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
-import { INSTALL_COMMAND, SOURCE_BUILD_COMMAND, langFromPath, localized, useLang } from "~/i18n/core";
+import { INSTALL_COMMAND, langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { type Os, messages } from "./i18n";
 
@@ -21,19 +21,8 @@ export function meta({ location }: { location: { pathname: string } }) {
   return pageMeta(`${m.metaTitle} · Quetzalcoatl`, m.metaDescription);
 }
 
-const OS_ORDER: Os[] = ["linux", "macos", "windows"];
-/** 目前只有 Linux 有安装包；另外两个平台从源码构建。 */
-const PACKAGED: Record<Os, PlatformId[]> = { linux: ["linux-x64", "linux-arm64"], macos: [], windows: [] };
+const PACKAGED: Record<Os, PlatformId[]> = { linux: ["linux-x64", "linux-arm64"] };
 const ARCH_LABEL: Partial<Record<PlatformId, string>> = { "linux-x64": "Linux x64", "linux-arm64": "Linux arm64" };
-
-function detectOs(): Os {
-  const hash = location.hash.slice(1);
-  if (OS_ORDER.includes(hash as Os)) return hash as Os;
-  const ua = navigator.userAgent;
-  if (/Windows/i.test(ua)) return "windows";
-  if (/Macintosh|Mac OS X/i.test(ua)) return "macos";
-  return "linux";
-}
 
 function formatBytes(size: unknown): string {
   const n = typeof size === "number" ? size : Number(size);
@@ -71,7 +60,7 @@ export default function Download() {
   const lang = useLang();
   const m = messages[lang];
   const [state, setState] = useState<State>({ status: "loading" });
-  const [os, setOs] = useState<Os>("linux");
+  const os: Os = "linux";
   const link = (path: string) => localized(lang, path);
 
   const load = useCallback(() => {
@@ -82,16 +71,14 @@ export default function Download() {
   }, []);
 
   useEffect(() => load(), [load]);
-  useEffect(() => setOs(detectOs()), []);
 
   const installable = state.status === "ready" ? state.releases.filter(isInstallableRelease) : [];
   const latest = pickLatest(installable) ?? installable[0];
   const version = latest ? String(latest.tag_name ?? "").replace(/^v/, "") : "";
   const published = latest ? String(latest.published_at ?? "").slice(0, 10) : "";
   const packaged = PACKAGED[os];
-  const fromSource = packaged.length === 0;
-  const command = fromSource ? SOURCE_BUILD_COMMAND : INSTALL_COMMAND;
-  const under = fromSource ? m.under.source : m.under.installer;
+  const command = INSTALL_COMMAND;
+  const under = m.under.installer;
 
   const releaseMeta = latest
     ? [m.release.signed, isPrerelease(latest) ? m.release.prerelease : "", published].filter(Boolean).join(" · ")
@@ -114,22 +101,9 @@ export default function Download() {
           <p className="qz-lead">{m.lead}</p>
 
           <div className="qz-action-stack">
-            <div className="qz-segmented" role="tablist" aria-label={m.choose}>
-              {OS_ORDER.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  id={`os-${id}`}
-                  aria-selected={os === id}
-                  aria-controls="os-panel"
-                  className={os === id ? "qz-segment is-active" : "qz-segment"}
-                  onClick={() => setOs(id)}
-                >
-                  {m.os[id]}
-                </button>
-              ))}
-            </div>
+            <p className="qz-meta-line">
+              <span>{m.os.linux}</span>
+            </p>
             <div className="qz-action-row">
               <CommandBar command={command} />
             </div>
@@ -145,67 +119,53 @@ export default function Download() {
             </p>
           </div>
 
-          <div className="qz-hero-stage site-panel" role="tabpanel" id="os-panel" aria-labelledby={`os-${os}`}>
-            {fromSource ? (
-              <Rail
-                cols={2}
-                head={{ name: version ? `v${version}` : m.os[os], meta: version ? m.os[os] : undefined }}
-                cells={[
-                  { title: m.release.noPackage.title, text: m.release.noPackage.text },
-                  { title: m.release.fromSource.title, text: m.release.fromSource.text, href: "/docs/start/install#source", line: { kind: "cmd", text: "qz connect" } },
-                ]}
-                lang={lang}
-              />
-            ) : (
-              <>
-                <div className="qz-rail-head">
-                  <span className="qz-caret" dir="ltr" aria-hidden="true">
-                    &gt;
-                  </span>
-                  <span dir="ltr" className="site-nowrap">
-                    {version ? `v${version}` : m.os[os]}
-                  </span>
-                  {releaseMeta ? <span className="qz-meta">{releaseMeta}</span> : null}
-                </div>
-                <div className="qz-rail is-2">
-                  {packaged.map((platform) => {
-                    const asset = latest ? findPlatformAsset(latest, platform) : undefined;
-                    const url = asset ? String(asset.browser_download_url ?? "") : "";
-                    const size = asset ? formatBytes(asset.size) : "";
-                    return (
-                      <div key={platform} className="qz-cell">
-                        <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
-                        <p>
-                          {state.status === "loading"
-                            ? m.release.loading
-                            : state.status === "error"
-                              ? m.release.failed
-                              : !latest
-                                ? m.release.none
-                                : asset
-                                  ? size
-                                    ? `${m.release.size} ${size}`
-                                    : m.release.signed
-                                  : m.release.missing}
-                        </p>
-                        {url ? (
-                          <div className="site-cell-action">
-                            <a href={url} className="qz-btn-outline" rel="noreferrer noopener">
-                              {m.release.archive}
-                            </a>
-                          </div>
-                        ) : null}
+          <div className="qz-hero-stage site-panel">
+            <div className="qz-rail-head">
+              <span className="qz-caret" dir="ltr" aria-hidden="true">
+                &gt;
+              </span>
+              <span dir="ltr" className="site-nowrap">
+                {version ? `v${version}` : m.os[os]}
+              </span>
+              {releaseMeta ? <span className="qz-meta">{releaseMeta}</span> : null}
+            </div>
+            <div className="qz-rail is-2">
+              {packaged.map((platform) => {
+                const asset = latest ? findPlatformAsset(latest, platform) : undefined;
+                const url = asset ? String(asset.browser_download_url ?? "") : "";
+                const size = asset ? formatBytes(asset.size) : "";
+                return (
+                  <div key={platform} className="qz-cell">
+                    <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
+                    <p>
+                      {state.status === "loading"
+                        ? m.release.loading
+                        : state.status === "error"
+                          ? m.release.failed
+                          : !latest
+                            ? m.release.none
+                            : asset
+                              ? size
+                                ? `${m.release.size} ${size}`
+                                : m.release.signed
+                              : m.release.missing}
+                    </p>
+                    {url ? (
+                      <div className="site-cell-action">
+                        <a href={url} className="qz-btn-outline" rel="noreferrer noopener">
+                          {m.release.archive}
+                        </a>
                       </div>
-                    );
-                  })}
-                </div>
-                {state.status === "error" ? (
-                  <button type="button" className="qz-btn-outline site-gap" onClick={load}>
-                    {m.release.retry}
-                  </button>
-                ) : null}
-              </>
-            )}
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            {state.status === "error" ? (
+              <button type="button" className="qz-btn-outline site-gap" onClick={load}>
+                {m.release.retry}
+              </button>
+            ) : null}
             <p className="qz-meta site-gap">{m.release.lead}</p>
           </div>
         </div>

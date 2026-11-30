@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quetzalcoatl one-line installer for Linux and macOS.
+# Quetzalcoatl one-line installer for Linux.
 #
 #   curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- [options]
 #
@@ -22,11 +22,10 @@
 #   QZ_RELEASE_BASE        whitespace-separated release bases to try, e.g. "http://127.0.0.1:8000/v1.0.0"
 #   QZ_TEST_RELEASE_PUBKEY raw-32-byte Ed25519 public key (base64url) replacing the embedded one
 #   QZ_VERIFIER            auto (default) | openssl | perl
-#   QZ_SKIP_SERVICE=1      write the unit/plist but do not call systemctl/launchctl
+#   QZ_SKIP_SERVICE=1      write the unit but do not call systemctl
 #   QZ_SKIP_CONNECT=1      do not attach to (or detach from) the hosts on this machine
-#   QZ_OS / QZ_ARCH        override platform detection (linux|macos, x64|arm64)
+#   QZ_OS / QZ_ARCH        override platform detection (linux, x64|arm64)
 #
-# Runs on macOS bash 3.2: no associative arrays, no ${var,,}, no mapfile.
 # The whole program lives in main() and is invoked on the last line, so an
 # interrupted download can only cause a syntax error, never a half-run install.
 
@@ -37,10 +36,9 @@ REPO="PlutoKeating/Project.Quetzal"
 SITE="${QZ_SITE:-https://quetzal.plutokeating.beer}"
 BRAND="quetzalcoatl"
 # Ed25519, raw 32 bytes, base64url. Same key as the release workflow secret
-# RELEASE_SIGNING_KEY. Rotating the key means updating this file, the Windows
-# installer and the docs page reference/release-signing in lockstep.
+# RELEASE_SIGNING_KEY. Rotating the key means updating this file and the docs
+# page reference/release-signing in lockstep.
 RELEASE_PUBKEY="QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
-LAUNCHD_LABEL="beer.plutokeating.quetzalcoatl"
 
 OS=""
 ARCH=""
@@ -152,8 +150,7 @@ detect_platform() {
   os=${QZ_OS:-$(uname -s 2>/dev/null || echo unknown)}
   case "$os" in
     Linux) OS=linux ;;
-    Darwin) OS=macos ;;
-    *) die "unsupported operating system: $os (this installer covers Linux and macOS; Windows uses install.ps1)" ;;
+    *) die "unsupported operating system: $os (official one-line install is Linux only; macOS and Windows build from source)" ;;
   esac
   arch=${QZ_ARCH:-$(uname -m 2>/dev/null || echo unknown)}
   case "$arch" in
@@ -570,53 +567,18 @@ write_service_linux() {
   fi
 }
 
-write_service_macos() {
-  local plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
-  mkdir -p "$(dirname "$plist")" || return 1
-  cat >"$plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LAUNCHD_LABEL</string>
-  <key>ProgramArguments</key>
-  <array><string>$PREFIX/bin/quetzalcoatld</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>QUETZALCOATL_HOME</key><string>$QZ_HOME</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-</dict>
-</plist>
-PLIST
-  say "  launchd user agent: $plist"
-  if [ "${QZ_SKIP_SERVICE:-0}" = 1 ]; then
-    note "QZ_SKIP_SERVICE=1: not calling launchctl"
-    return 0
-  fi
-  if have launchctl; then
-    launchctl unload "$plist" >>"$LOG" 2>&1 || true
-    stop_stray_daemon
-    launchctl load "$plist" >>"$LOG" 2>&1 || warn "could not load the launchd agent; run: launchctl load $plist"
-  fi
-}
-
 write_desktop_entry() {
   [ "$NO_DESKTOP" = 1 ] && { note "--no-desktop: no desktop entry"; return 0; }
   [ -x "$PREFIX/bin/quetzalcoatl-desktop" ] || return 0
-  case "$OS" in
-    linux)
-      local app="$HOME/.local/share/applications/quetzalcoatl.desktop"
-      mkdir -p "$(dirname "$app")" || return 1
-      {
-        printf '[Desktop Entry]\nType=Application\nName=Quetzalcoatl\n'
-        printf 'Comment=A sovereign, spine-backed agent body\n'
-        printf 'Exec=%s/bin/quetzalcoatl-desktop\n' "$PREFIX"
-        printf 'Terminal=false\nCategories=Utility;\n'
-      } >"$app" || return 1
-      say "  desktop entry: $app"
-      ;;
-    macos) : ;; # the app bundle carries its own Info.plist
-  esac
+  local app="$HOME/.local/share/applications/quetzalcoatl.desktop"
+  mkdir -p "$(dirname "$app")" || return 1
+  {
+    printf '[Desktop Entry]\nType=Application\nName=Quetzalcoatl\n'
+    printf 'Comment=A sovereign, spine-backed agent body\n'
+    printf 'Exec=%s/bin/quetzalcoatl-desktop\n' "$PREFIX"
+    printf 'Terminal=false\nCategories=Utility;\n'
+  } >"$app" || return 1
+  say "  desktop entry: $app"
 }
 
 health_check() {
@@ -708,10 +670,7 @@ do_install() {
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
   mkdir -p "$QZ_HOME" 2>/dev/null && chmod 700 "$QZ_HOME" 2>/dev/null || true
   printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version"
-  case "$OS" in
-    linux) write_service_linux ;;
-    macos) write_service_macos ;;
-  esac
+  write_service_linux
   write_desktop_entry
   connect_hosts
 
@@ -768,23 +727,17 @@ purge_guard() {
 
 do_uninstall() {
   local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
-  local plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
   say "Removing Quetzalcoatl"
 
-  if [ "${QZ_SKIP_SERVICE:-0}" != 1 ]; then
-    if [ "$OS" = linux ] && have systemctl; then
-      systemctl --user disable --now quetzalcoatld.service >>"${LOG:-/dev/null}" 2>&1 || true
-    fi
-    if [ "$OS" = macos ] && have launchctl; then
-      launchctl unload "$plist" >>"${LOG:-/dev/null}" 2>&1 || true
-    fi
+  if [ "${QZ_SKIP_SERVICE:-0}" != 1 ] && have systemctl; then
+    systemctl --user disable --now quetzalcoatld.service >>"${LOG:-/dev/null}" 2>&1 || true
   fi
   # Detach from the hosts first, while qz is still there to do it: nothing of ours may stay
   # behind in the user's host configuration.
   if [ "${QZ_SKIP_CONNECT:-0}" != 1 ] && [ -x "$PREFIX/bin/qz" ]; then
     QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" connect --undo >>"${LOG:-/dev/null}" 2>&1 || true
   fi
-  rm -f "$unit" "$plist" "$HOME/.local/share/applications/quetzalcoatl.desktop"
+  rm -f "$unit" "$HOME/.local/share/applications/quetzalcoatl.desktop"
   rm -f "$PREFIX/bin/qz" "$PREFIX/bin/quetzalcoatld" "$PREFIX/bin/quetzalcoatl-sandbox-exec" "$PREFIX/bin/quetzalcoatl-desktop"
   rm -rf "$PREFIX/bin/web"
   rm -rf "$STATE_DIR"

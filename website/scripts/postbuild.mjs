@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 构建后处理：
 //   1. 预渲染的 /404 与 /en/404 复制为 404.html 与 en/404.html（Workers 静态资源的 not_found_handling 取最近的一份）
-//   2. 把 scripts/install.sh 与 scripts/install.ps1 再放一份到站点根（/install、/install.ps1）；
-//      Worker 的 run_worker_first 会先接管这两个路径，静态副本只是边缘/直连兜底，内容同源同字节
+//   2. 把 scripts/install.sh 再放一份到站点根（/install）；
+//      Worker 的 run_worker_first 会先接管这个路径，静态副本只是边缘/直连兜底，内容同源同字节
 //   3. _headers：全站安全响应头（CSP 的 script-src 在下面逐页用 <meta> 收紧到 sha256）
 //   4. _redirects：已删除页面的旧地址 301 到新页面（清单在 app/lib/moved.json）
 //   5. 每个 HTML 的 <head> 最前面插入按页计算的内联脚本 CSP（含每个内联脚本的 sha256），
@@ -26,13 +26,10 @@ for (const dir of ["", "en"]) {
   copyFileSync(notFound, join(client, dir, "404.html"));
 }
 
-for (const [name, source] of [
-  ["install", "../../scripts/install.sh"],
-  ["install.ps1", "../../scripts/install.ps1"],
-]) {
-  const from = fileURLToPath(new URL(source, import.meta.url));
+{
+  const from = fileURLToPath(new URL("../../scripts/install.sh", import.meta.url));
   if (!existsSync(from)) throw new Error(`postbuild: missing ${from}`);
-  copyFileSync(from, join(client, name));
+  copyFileSync(from, join(client, "install"));
 }
 
 const CF_CSP = [
@@ -62,9 +59,6 @@ writeFileSync(
     "/*",
     ...securityHeaders.map((h) => `  ${h}`),
     "/install",
-    "  Content-Type: text/plain; charset=utf-8",
-    "  Cache-Control: public, max-age=300",
-    "/install.ps1",
     "  Content-Type: text/plain; charset=utf-8",
     "  Cache-Control: public, max-age=300",
     "",

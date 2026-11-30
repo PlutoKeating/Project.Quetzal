@@ -1,7 +1,7 @@
 import type { Lang } from "~/i18n/core";
 import type { RailCell } from "~/lib/content";
 
-export type Os = "linux" | "macos" | "windows";
+export type Os = "linux";
 
 export type DownloadMessages = {
   metaTitle: string;
@@ -9,10 +9,9 @@ export type DownloadMessages = {
   /** 标题里品牌名前后的文字；品牌名本身用光谱字标 */
   title: { before: string; after: string };
   lead: string;
-  choose: string;
   os: Record<Os, string>;
   /** 命令条下面的一行说明 */
-  under: { installer: string[]; source: string[] };
+  under: { installer: string[] };
   steps: { title: string; lead: string; cells: RailCell[]; verify: string };
   release: {
     lead: string;
@@ -25,8 +24,6 @@ export type DownloadMessages = {
     archive: string;
     size: string;
     missing: string;
-    noPackage: { title: string; text: string };
-    fromSource: { title: string; text: string };
   };
   close: { title: string; note: string; connect: string };
 };
@@ -36,11 +33,9 @@ const zh: DownloadMessages = {
   metaDescription: "一行命令安装 Quetzalcoatl。安装器先验证签名、再核对内容，最后一步自动接进本机已有的宿主。",
   title: { before: "下载 ", after: "" },
   lead: "一行命令。安装器先验证签名，再核对内容，最后一步把它接进本机已有的宿主。",
-  choose: "选择你的系统",
-  os: { linux: "Linux", macos: "macOS", windows: "Windows" },
+  os: { linux: "Linux" },
   under: {
     installer: ["x64 与 arm64 自动识别", "先验签，后安装"],
-    source: ["这个平台目前只有源码构建", "构建后运行 qz connect"],
   },
   steps: {
     title: "安装器做的三件事",
@@ -63,8 +58,6 @@ const zh: DownloadMessages = {
     archive: "下载压缩包",
     size: "大小",
     missing: "这个版本没有这个架构的安装包。",
-    noPackage: { title: "安装包", text: "这个平台目前没有安装包。" },
-    fromSource: { title: "从源码构建", text: "在本机构建出同样的命令行与后台服务，再把它接上宿主。" },
   },
   close: { title: "装好之后，打开你的宿主。", note: "状态栏上出现他的名字，就是接上了。", connect: "接上宿主" },
 };
@@ -74,11 +67,9 @@ const en: DownloadMessages = {
   metaDescription: "Install Quetzalcoatl with one command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
   title: { before: "Download ", after: "" },
   lead: "One command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
-  choose: "Choose your system",
-  os: { linux: "Linux", macos: "macOS", windows: "Windows" },
+  os: { linux: "Linux" },
   under: {
     installer: ["x64 and arm64 detected for you", "verified before it installs"],
-    source: ["this platform builds from source for now", "then run qz connect"],
   },
   steps: {
     title: "Three things the installer does",
@@ -101,8 +92,6 @@ const en: DownloadMessages = {
     archive: "Download the archive",
     size: "Size",
     missing: "This release has no package for this architecture.",
-    noPackage: { title: "Packages", text: "There is no package for this platform yet." },
-    fromSource: { title: "Build from source", text: "Build the same command line and background service on your machine, then connect it to a host." },
   },
   close: { title: "Once it is installed, open your host.", note: "When the name appears in the status bar, it is connected.", connect: "Connect a host" },
 };

@@ -113,11 +113,11 @@
 **Interfaces:**
 - Produces: GA Release 正文只描述 Linux/Web/Hub 与四宿主；不支持平台明确标为源码外壳。
 
-- [ ] **Step 1: 重写 `CHANGELOG.md` 的 `## 2.0.0` 小节，删除 WASM/三档/五端/移动端虚假宣称**
-- [ ] **Step 2: 删除无资产的 Windows 一行安装与官网入口；移除 macOS/Windows 下载宣称**
-- [ ] **Step 3: 更新架构、迁移、安全、无障碍、场景、Linux README、桌面描述与官网文案到当前九页治理面/四宿主**
-- [ ] **Step 4: 运行 `npm --prefix website run check`、`bash scripts/tests/docs_links.test.sh` 与安装器测试**
-- [ ] **Step 5: 提交**
+- [x] **Step 1: 重写 `CHANGELOG.md` 的 `## 2.0.0` 小节，删除 WASM/三档/五端/移动端虚假宣称**
+- [x] **Step 2: 删除无资产的 Windows 一行安装与官网入口；移除 macOS/Windows 下载宣称**
+- [x] **Step 3: 更新架构、迁移、安全、无障碍、场景、Linux README、桌面描述与官网文案到当前九页治理面/四宿主**
+- [x] **Step 4: 运行 `npm --prefix website run check`、`bash scripts/tests/docs_links.test.sh` 与安装器测试**
+- [x] **Step 5: 提交**
 
 ### Task 6: 核实并修正 MSRV 声明
 

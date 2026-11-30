@@ -14,20 +14,18 @@
 | 签名算法 | Ed25519（PKCS#8 PEM 私钥，`openssl pkeyutl -sign -rawin`） |
 | GitHub Secret | `RELEASE_SIGNING_KEY`（仓库 Settings → Secrets and variables → Actions） |
 | 内置公钥（安装器） | `QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8`（raw 32 字节 base64url） |
-| 公钥落点 | `scripts/install.sh`、`scripts/install.ps1`、官网 release-signing 文档 |
+| 公钥落点 | `scripts/install.sh`、官网 release-signing 文档 |
 
 - Secret 只注入 `sign` job；该 job 也是唯一拥有 `contents: write` 的 job。
 - `scripts/gen-sums.sh` 把 `RELEASE_SIGNING_KEY` 写入 `0600` 临时文件后使用，不打印私钥。
 - **发版前的信任根硬门禁**：`sign` job 先运行 `scripts/check-release-key.sh`，把 Secret 派生
-  的 raw-32 公钥与 `scripts/install.sh`、`scripts/install.ps1`、`scripts/install.src.ps1`
-  内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
+  的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
   才能证明「用户机器上的安装器认得这把钥匙」。
 - 签名完成后、上传前，`sign` job 还会用**未做任何 test-pubkey 覆盖**的
   `scripts/install.sh` 从本地静态服务安装 `dist/` 里的真实 `linux-x64` 包，并断言
   `qz --version` 精确等于发布版本。信任根分叉或资产布局漂移都会在这一步失败。
-- **轮换密钥**必须同一次变更内同步：Secret、`scripts/install.sh`、`scripts/install.ps1`、
-  `scripts/install.src.ps1`、官网文档，以及已发布 Release 的说明。旧公钥无法验证新签名，
-  混用会让所有安装失败。
+- **轮换密钥**必须同一次变更内同步：Secret、`scripts/install.sh`、官网文档，以及已发布
+  Release 的说明。旧公钥无法验证新签名，混用会让所有安装失败。
 - 私钥绝不入库；本地演练必须用一次性的 throwaway key（第 6 节）。
 
 ## 2. 发版前检查
@@ -89,8 +87,8 @@ git push origin v2.0.0                       # 需维护者显式授权
 
 - **Windows 不发二进制资产**：`surfaces/windows`（最小治理外壳）目前只有源码与 CI 构建证据，exe/msix 代码
   签名证书接入前不发布 Windows 安装包。Release 正文里会说明这一点。
-- **macOS 本轮也不发二进制资产**：SwiftPM 构建由 `macos-14` CI 验证，但 Developer ID 签名
-  与公证未接入；`v2.0.0-alpha.1` 的 Release 只有 Linux/Web/Hub 资产。
+- **macOS 本轮也不发二进制资产**：SwiftPM 构建由 `macos-15` CI 验证，但 Developer ID 签名
+  与公证未接入；Release 只有 Linux/Web/Hub 资产。
 - **Web 资产是治理面**：`quetzalcoatl-<version>-web.tar.gz` 是守护进程同源托管的治理面静态资源（`qz open` 打开）。
 - **不发布 npm**：V2 没有 npm 包；`release.yml` 不包含任何 npm publish 步骤。
   官网 Worker 的 npm 版本封顶在「包不存在」时视为**无上限**（`capReleases` 收到空版本即原样
@@ -222,9 +220,8 @@ HOME="$H" QZ_PREFIX="$H/prefix" QUETZALCOATL_HOME="$H/qzhome" \
 | `go` | ubuntu-24.04 | `CGO_ENABLED=0 go build`、`go vet`、`CGO_ENABLED=1 go test -race`（race 需要 cgo） | 阻断 |
 | `web` | ubuntu-24.04 | `surfaces/web`（typecheck + vitest + Playwright chromium）与 `website`（typecheck + vitest + prerender build）、文档链接、安装器与清单测试 | 阻断 |
 | `linux-desktop` | ubuntu-26.04 | GTK4 release 构建 + `dynamic_link_and_ui`（ELF 动态链接 LGPL-2.1 + 无头 UI 契约） | 阻断 |
-| `macos` | macos-14 | 最小治理外壳 `swift build` | 阻断 |
+| `macos` | macos-15 | 最小治理外壳 `swift build` | 阻断 |
 | `windows` | windows-2022 | 最小治理外壳 WinUI 3 App 构建；只容忍 runner 缺 Appx/PRI 任务这一已知缺口，C#/XAML/MSBuild 编译器错误一律阻断 | 阻断（窄例外） |
-| `mobile` | — | `if: false` 占位，不运行、不声称通过 | 不适用 |
 
 为什么 Rust 两个 job 用 ubuntu-26.04：`surfaces/linux` 的 `libadwaita` crate 开启了
 `v1_9` 特性（`AGENTS.md` §4.1 要求 libadwaita >= 1.9），Ubuntu 24.04 软件源只有 1.5，

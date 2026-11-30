@@ -132,7 +132,7 @@ flowchart LR
   无法进入 `Apache-2.0` 工作区。
 - Linux 桌面动态链接 `libadwaita-1` 属 `LGPL-2.1`，通过 ELF 动态链接合规单测约束，不做静态链接。
 - 发布：`scripts/gen-sums.sh` 生成 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig`；`scripts/install.sh`
-  与 `scripts/install.ps1` 在落盘前验签、验哈希，失败即中止并回滚。
+  在落盘前验签、验哈希，失败即中止并回滚。Windows/macOS 当前不提供安装包。
 - 验签与回滚行为由 `scripts/tests/install_verify_sig.test.sh` 与
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
 - 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。
@@ -149,9 +149,9 @@ flowchart LR
 ## 11. 已知限制与延后项
 
 - **无第三方安全审计**；不要把当前状态当作生产级安全认证。
-- iOS / Android 运行时（含后台推送扩展）未在 VM 上复验：`Deferred (VMs paused by owner)`。
-- macOS VoiceOver / Windows Narrator / Linux AT-SPI / 移动端 TalkBack 的实机无障碍走查未执行：
-  `Deferred (VMs paused by owner)`，清单见 [docs/ACCESSIBILITY_CHECKLIST.md](ACCESSIBILITY_CHECKLIST.md)。
+- iOS / Android 不在 2.0.0 GA 范围；没有移动端运行时或后台推送扩展。
+- Web 屏幕阅读器、Linux Orca/AT-SPI、macOS VoiceOver 与 Windows Narrator 的实机无障碍走查未执行：
+  `Deferred`，清单见 [docs/ACCESSIBILITY_CHECKLIST.md](ACCESSIBILITY_CHECKLIST.md)。
 - 可复现构建、SBOM 与透明度日志尚未落地，属计划 Task 5.4 范围。
 - Hub 的监护人恢复流程当前只覆盖"配置 + 批准 + 查询"，社交恢复的多方阈值策略仍以代码为准。
 

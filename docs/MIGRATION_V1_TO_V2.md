@@ -9,10 +9,10 @@ Quetzalcoatl V2 与 V1 不是同一个产品线：数据模型、运行时与安
 | V1 | 状态 | V2 替代 |
 | --- | --- | --- |
 | Git "灵魂仓库"（`SOUL_REPO_SPEC.md`、SSH 同步、提交历史） | **完全移除** | 单写者签名 HLC 事件脊柱 + E2EE Packfile；可读导出为 Markdown + `.quetzalcoatl-spine/` ZIP |
-| Flutter 跨平台 UI | **完全移除** | 五端纯原生：GTK4 / SwiftUI / WinUI 3 / TypeScript DOM / 移动原生 |
+| Flutter 跨平台 UI | **完全移除** | Linux GTK4 与 Web 治理面；macOS/Windows 仅源码外壳，移动端不在 GA 范围 |
 | Electron / Tauri / WebView 套壳 | **不再支持** | 同上；客户端不做浏览器内核嵌入 |
 | V1 Gateway JSON-RPC（Flutter ↔ runtime 的私有 RPC） | **完全移除** | `quetzalcoatld` 本地认证 IPC（UDS `0600` / `127.0.0.1` + 路径能力令牌） |
-| 单包内置 `HandsService` 无障碍服务 | **不再作为默认能力** | 能力包 `hands-desktop` 按需启用；Android 分 `store`（零 `AccessibilityService`）与 `full` 双包（Task 5.2） |
+| 单包内置 `HandsService` 无障碍服务 | **完全移除** | 2.0.0 不分发屏幕自动化能力；移动端不在 GA 范围 |
 | 明文 `quetzal.db` 作为唯一事实源 | **不再是事实源** | SQLite WAL 只是物化视图；事实源是签名事件链，可重放重建 |
 | V1 的"仅学习研究、不牟利"限制 | **移除** | `Apache-2.0`（核心/客户端）+ `AGPL-3.0-only`（`hub/`）双层许可 |
 
@@ -88,9 +88,8 @@ qz export ./readable-only.zip --no-sealed-spine
 
 ### 5.2 恢复
 
-- **V2 到 V2 恢复**：当前 `qz` **尚无**归档导入子命令；恢复逻辑已作为库 API
-  `import_zip_archive` 存在于 `crates/quetzalcoatl-spine`，会重新校验签名事件链与 Packfile AAD。
-  在 CLI 暴露之前，请通过自定义 Rust 程序或后续 Task 5.4 的发版工具完成恢复。
+- **V2 到 V2 恢复**：`qz import ./quetzalcoatl-backup.zip` 在空家目录里恢复，重新校验签名事件链与
+  Packfile AAD；已有海的目录会被拒绝。
 - **V1 到 V2**：使用 `qz import-v1`（见 §3），不要尝试把 V1 目录直接放进
   `QUETZALCOATL_HOME`。
 

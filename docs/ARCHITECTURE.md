@@ -3,8 +3,8 @@
 本文只描述当前仓库里真实存在的 crate、文件与协议，并说明它们之间的不变量。第一性原理蓝图见
 [docs/V2_GOAL.html](V2_GOAL.html)；逐行协议见 [docs/PROTOCOL.md](PROTOCOL.md)。
 
-> **转向进行中（2026-11-28）**：项目正按 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md` 从「自家对话端」
-> 转向「住进宿主」。本文中「一次对话」数据流、三档密度客户端与语音门描述的是将被拆除或冻结的部分。
+> **2.0.0 GA（2026-11-30）**：项目已住进宿主。本文描述当前真实存在的 crate、端点与数据流；
+> 旧对话端、语音门、三档密度、UniFFI/WASM 客户端与未接入能力包已从源码和发布面移除。
 
 ## 1. 设计原则
 
@@ -26,7 +26,7 @@
 | L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/quetzalcoatl-types`、`crates/quetzalcoatl-crypto`、`crates/quetzalcoatl-spine` |
 | L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/quetzalcoatl-ewave`、`crates/quetzalcoatl-kernel`、`crates/quetzalcoatl-sandbox` |
 | L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/quetzalcoatl-fabric`、`crates/quetzalcoatl-group`、`crates/quetzalcoatl-channels`、`crates/quetzalcoatl-domains`、`hub/` |
-| L3 宿主与表面 | 守护进程、Harness 宿主、五端客户端、绑定 | `crates/quetzalcoatl-daemon`、`crates/quetzalcoatl-harness`、`surfaces/`、`packages/harness-enhancers/` |
+| L3 宿主与表面 | 守护进程、Harness 宿主、Linux/Web 治理面、源码外壳 | `crates/quetzalcoatl-daemon`、`crates/quetzalcoatl-harness`、`surfaces/`、`packages/harness-enhancers/` |
 
 依赖方向严格自上而下：L0 不依赖 L1+；`quetzalcoatl-kernel` 的依赖白名单由
 `crates/quetzalcoatl-kernel/tests/blind_boundary.rs` 在测试中静态校验。
@@ -56,30 +56,25 @@ Go 服务端全部位于 `hub/`：入口 `hub/cmd/quetzalcoatl-hub`，内部包 
 
 ## 4. 数据流
 
-### 4.1 一次对话
+### 4.1 一次宿主会话
 
 ```mermaid
 sequenceDiagram
   participant U as 用户
-  participant C as 客户端
+  participant H as 用户自己的宿主
   participant D as quetzalcoatld
   participant E as eWave
-  participant K as 盲内核
-  participant S as 沙箱/宿主
   participant P as 脊柱
 
-  U->>C: 输入
-  C->>D: IPC Chat（路径能力令牌）
-  D->>E: 组装 PINNED + VOLATILE
+  U->>H: 正常对话
+  H->>D: qz hook（会话开始/提交前/回合结束）
+  D->>E: 组装 PINNED + 相关往事
   E->>P: 校验 ROOT/OPERATOR 摘要
-  D->>K: 创建 Run（权限/预算/租约）
-  K->>S: 沙箱内执行 Worker
-  S-->>K: 流式输出 + 工具结果
-  K->>D: 事件与产物
+  D-->>H: 注入核心或往事；失败即放行
+  H-->>D: 回合结束信号
   D->>E: Arbiter 评估写回提案
-  E->>P: 签名审计事件 + 物化视图
-  D-->>C: ViewPatch 差分
-  C-->>U: 三档视图 + 无障碍播报
+  E->>P: 签名事件 + 物化视图
+  Note over H,D: 对话与推理循环始终在宿主里；守护进程不调用模型
 ```
 
 ### 4.2 跨设备同步
@@ -260,5 +255,5 @@ docs/                   架构、协议、安全、领域包、迁移与基准�
 4. 未来时钟事件（> 本地可信时间 + 5 分钟）隔离拒收。
 5. 洁净室 `Verifier` 必须在 Worker 不可写的只读断网目录中运行。
 6. 群聊非主人消息只计 `S8`，绝不进入 `S1`/`S4`。
-7. 客户端不得注册外语回调；只允许拉模式流。
+7. 自有界面只有治理面；没有聊天输入框，没有自建 agent 循环。
 8. `Apache-2.0` 工作区不得出现 GPL/AGPL 强传染依赖。

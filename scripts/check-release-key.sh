@@ -5,7 +5,7 @@
 #
 # 为什么必须有这一步：`scripts/gen-sums.sh --check` 用同一把私钥导出公钥验签，
 # 只能证明「签名文件没坏」，不能证明「用户机器上的安装器认得这把钥匙」。若
-# RELEASE_SIGNING_KEY 与 scripts/install.sh / scripts/install.ps1 内置公钥分叉，
+# RELEASE_SIGNING_KEY 与 scripts/install.sh 内置公钥分叉，
 # 发版流水线会全绿，而所有用户的安装都会验签失败。本脚本把该分叉变成发版阻断错误。
 #
 # 私钥来源与 gen-sums.sh 完全一致（--key / RELEASE_SIGNING_KEY_FILE / RELEASE_SIGNING_KEY）；
@@ -104,8 +104,6 @@ if [ -n "$EXPECT_KEY" ]; then
   say "  expected key ok"
 else
   check_one "scripts/install.sh" "install.sh"
-  check_one "scripts/install.ps1" "install.ps1"
-  check_one "scripts/install.src.ps1" "install.src.ps1"
 fi
 
 say "release key matches the installer trust root (sha256 $FINGERPRINT)"

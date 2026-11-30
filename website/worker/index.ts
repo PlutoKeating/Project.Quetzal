@@ -5,10 +5,10 @@
 //                          小文件整体校验后发出；大文件边转发边算、扣住最后一块，不符就让流出错且不缓存。
 //   /api/releases[/latest] GitHub 发布接口的镜像：改写下载地址、按 npm 版本封顶、边缘缓存 5 分钟，
 //                          另存 7 天的陈旧副本供上游限流时顶上。
-//   /install /install.ps1  构建时从 scripts/ 烘焙进来的安装脚本，以 text/plain 直出。
+//   /install  构建时从 scripts/install.sh 烘焙进来的安装脚本，以 text/plain 直出。
 //
 // 没有账号、令牌写在这里；GITHUB_TOKEN 是可选的 Worker Secret。
-import { INSTALL_PS1, INSTALL_SH } from "./generated/installScripts";
+import { INSTALL_SH } from "./generated/installScripts";
 import { Sha256 } from "./sha256";
 import {
   GITHUB_RELEASES_API,
@@ -39,7 +39,6 @@ export interface Env {
   FETCH?: typeof fetch;
   /** 测试可以覆盖烘焙的脚本，生产不设置。 */
   INSTALL_SH?: string;
-  INSTALL_PS1?: string;
 }
 
 export interface Ctx {
@@ -97,9 +96,9 @@ export async function handle(request: Request, env: Env, ctx: Ctx): Promise<Resp
   const url = new URL(request.url);
   const method = request.method;
 
-  if (url.pathname === "/install" || url.pathname === "/install.ps1") {
+  if (url.pathname === "/install") {
     if (method !== "GET" && method !== "HEAD") return text(405, "only GET");
-    const body = url.pathname === "/install" ? (env.INSTALL_SH ?? INSTALL_SH) : (env.INSTALL_PS1 ?? INSTALL_PS1);
+    const body = env.INSTALL_SH ?? INSTALL_SH;
     const headers = security(cors(new Headers({
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "public, max-age=300",

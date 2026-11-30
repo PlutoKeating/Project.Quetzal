@@ -14,7 +14,7 @@ Quetzalcoatl 的官网与发布镜像。构建产物是静态 HTML + 一个 Clou
   - `site.css`：版面胶水（见下面「视觉语言」）。
 - `worker/`：Cloudflare Worker。`/dl/<tag>/<asset>` 在转发 GitHub 资产的同时计算 SHA-256，
   与发布 JSON 的 `digest` 不符就让流出错且不缓存；`/api/releases[/latest]` 镜像 GitHub 并按 npm 版本封顶；
-  `/install` 与 `/install.ps1` 来自构建时烘焙的 `../scripts/install.sh` / `install.ps1`。
+  `/install` 来自构建时烘焙的 `../scripts/install.sh`。
 - `scripts/gen-install-bundle.mjs`：把安装脚本嵌入 Worker（`worker/generated/`，已 gitignore）。
 - `scripts/postbuild.mjs`：404、`/install` 静态兜底、`_headers`、`_redirects`、逐页 CSP、canonical、sitemap，
   以及对每个产物页面的骨架断言。
@@ -79,8 +79,8 @@ SITE_ORIGIN=https://example.com npm run build
 
 ## 不变量
 
-- `wrangler.jsonc` 的 `run_worker_first` 必须列出 Worker 接管的每个路径（`/dl/*`、`/api/*`、`/install`、
-  `/install.ps1`）。新增类似路径时同时改这里与 `scripts/postbuild.mjs` 的静态兜底。
+- `wrangler.jsonc` 的 `run_worker_first` 必须列出 Worker 接管的每个路径（`/dl/*`、`/api/*`、`/install`）。
+  新增类似路径时同时改这里与 `scripts/postbuild.mjs` 的静态兜底。
 - 站点不加载任何第三方脚本、字体或 CDN；CSP 由 Worker 响应头与每页 `<meta>` 两层组成，
   每页内联脚本的 sha256 在 `postbuild` 里注入并断言，漏一个就让构建失败。
 - `/api/releases/latest` 只从同时带 `SHA256SUMS` 与 `SHA256SUMS.sig` 的发布里挑，

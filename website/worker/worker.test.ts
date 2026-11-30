@@ -311,21 +311,13 @@ describe("worker: install scripts and headers", () => {
     expect(body).toContain("RELEASE_PUBKEY=");
   });
 
-  it("serves the baked install.ps1 at /install.ps1", async () => {
-    const expected = readFileSync(fileURLToPath(new URL("../../scripts/install.ps1", import.meta.url)), "utf8");
-    const env = makeEnv(() => undefined);
-    const res = await run("/install.ps1", env);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe(expected);
-  });
-
   it("sets CSP, HSTS, nosniff, Referrer-Policy and Permissions-Policy on every route it owns", async () => {
     const env = makeEnv((url) => {
       if (url.includes("/releases?")) return textResponse("[]");
       if (url.includes("registry.npmjs.org")) return textResponse(JSON.stringify({ version: "1.0.0" }));
       return undefined;
     });
-    for (const path of ["/install", "/install.ps1", "/api/releases", "/docs", "/"]) {
+    for (const path of ["/install", "/api/releases", "/docs", "/"]) {
       const res = await run(path, env);
       expect(res.headers.get("Content-Security-Policy"), path).toContain("default-src 'self'");
       expect(res.headers.get("Strict-Transport-Security"), path).toContain("max-age=31536000");

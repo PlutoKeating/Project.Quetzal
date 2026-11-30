@@ -190,8 +190,8 @@ run_installer() { # home case-name release-base args...
 # ---------------------------------------------------------------- 1. platform detection
 check "platform detection: linux x64" bash -c \
   "QZ_OS=Linux QZ_ARCH=x86_64 bash '$INSTALLER' --print-platform | grep -qx 'linux x64'"
-check "platform detection: macOS Apple silicon" bash -c \
-  "QZ_OS=Darwin QZ_ARCH=arm64 bash '$INSTALLER' --print-platform | grep -qx 'macos arm64'"
+check "platform detection: macOS is rejected without an official package" bash -c \
+  "! QZ_OS=Darwin QZ_ARCH=arm64 bash '$INSTALLER' --print-platform >/dev/null 2>&1"
 check "platform detection: unknown CPU is rejected" bash -c \
   "! QZ_OS=Linux QZ_ARCH=riscv64 bash '$INSTALLER' --print-platform >/dev/null 2>&1"
 check "platform detection: unknown OS is rejected" bash -c \
