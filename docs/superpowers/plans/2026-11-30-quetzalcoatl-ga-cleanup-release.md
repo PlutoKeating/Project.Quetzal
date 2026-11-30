@@ -141,10 +141,10 @@
 - Produces: workspace 版本精确为 `2.0.0`。
 
 - [x] **Step 1: 提升版本到 `2.0.0`，补 GA 变更摘要**
-- [ ] **Step 2: 运行 `cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && xvfb-run -a cargo test --workspace`**
-- [ ] **Step 3: 运行 Go build/vet/race、Web vitest/Playwright、官网 check、文档/安装器/清单测试**
-- [ ] **Step 4: 确认 `git status -s` 仅包含预期源码/文档变更**
-- [ ] **Step 5: 提交**
+- [x] **Step 2: 运行 `cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && xvfb-run -a cargo test --workspace`**
+- [x] **Step 3: 运行 Go build/vet/race、Web vitest/Playwright、官网 check、文档/安装器/清单测试**
+- [x] **Step 4: 确认 `git status -s` 仅包含预期源码/文档变更**
+- [x] **Step 5: 提交**
 
 ### Task 8: 独立架构与发布评审
 
