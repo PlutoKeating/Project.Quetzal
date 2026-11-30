@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | L0 状态与密码脊柱 | 事件、HLC、密文包、根密钥、设备纪元 | `crates/quetzalcoatl-types`、`crates/quetzalcoatl-crypto`、`crates/quetzalcoatl-spine` |
 | L1 运行时与治理 | 良知、盲内核、沙箱、洁净室 | `crates/quetzalcoatl-ewave`、`crates/quetzalcoatl-kernel`、`crates/quetzalcoatl-sandbox` |
-| L2 连接与协同 | 打洞/同步/租约、群组、通道、桥接、领域包 | `crates/quetzalcoatl-fabric`、`crates/quetzalcoatl-group`、`crates/quetzalcoatl-channels`、`crates/quetzalcoatl-bridge`、`crates/quetzalcoatl-domains`、`hub/` |
+| L2 连接与协同 | 打洞/同步/租约、群组、通道、领域包 | `crates/quetzalcoatl-fabric`、`crates/quetzalcoatl-group`、`crates/quetzalcoatl-channels`、`crates/quetzalcoatl-domains`、`hub/` |
 | L3 宿主与表面 | 守护进程、Harness 宿主、五端客户端、绑定 | `crates/quetzalcoatl-daemon`、`crates/quetzalcoatl-harness`、`surfaces/`、`packages/harness-enhancers/` |
 
 依赖方向严格自上而下：L0 不依赖 L1+；`quetzalcoatl-kernel` 的依赖白名单由
@@ -45,7 +45,6 @@
 | `quetzalcoatl-fabric` | `crates/quetzalcoatl-fabric` | `iroh` 端点、密文同步 actor、两态租约 Router、远端 Worker 池 |
 | `quetzalcoatl-group` | `crates/quetzalcoatl-group` | `openmls` 房间、Facilitator、ANP-P9、提交屏障、Squad、Steward |
 | `quetzalcoatl-channels` | `crates/quetzalcoatl-channels` | 七通道描述符、入站规范化、出站分片、长连接监管 |
-| `quetzalcoatl-bridge` | `crates/quetzalcoatl-bridge` | Hermes / OpenClaw 兼容的只读脊柱桥接 |
 | `quetzalcoatl-semantic` | `crates/quetzalcoatl-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
 | `quetzalcoatl-harness` | `crates/quetzalcoatl-harness` | Coding Agent 发现、回环网关、MCP 桥、四层安全壳 |
 | `quetzalcoatl-daemon` | `crates/quetzalcoatl-daemon` | `quetzalcoatld` / `qz`、本地 IPC、Web 控制台、运行编排 |
@@ -201,8 +200,6 @@ sequenceDiagram
 - **七通道族**：`feishu`、`wecom`、`dingtalk`、`telegram`、`email`、`webhook`、`system-intents`，
   位于 `packages/channels/` 与 `crates/quetzalcoatl-channels/src/drivers`。
 - **能力包**：2.0.0 GA 不再分发未接入运行的占位能力包；旧 SayIt 快照入口已由自动拉取取代。
-- **桥接**：`packages/bridge/spine-bridge` 把 Hermes / OpenClaw 的只读记忆映射为 `Role::Bridge`
-  事件；不接受对 `ROOT`/`OPERATOR` 的写回。
 - **宿主插件**：`packages/harness-enhancers/` 下每个宿主一个插件包，钩子一律调用 `qz hook --host <宿主>`、
   工具一律经 `qz mcp`，插件里不写逻辑。受管运行不挂任何钩子：核心由回环网关在每次请求里钉在
   `system` 末尾，压缩也丢不了；沙箱里没有通往守护进程本地 IPC 的令牌与地址。

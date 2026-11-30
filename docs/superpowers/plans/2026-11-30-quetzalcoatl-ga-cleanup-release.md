@@ -99,10 +99,10 @@
 - Removes: bridge crate/package/依赖与 `if: false` mobile job。
 - Preserves: 群/通道/领域协议与 V1 迁移。
 
-- [ ] **Step 1: 静态断言 bridge 路径和 mobile job 不存在**
-- [ ] **Step 2: 删除 bridge、mobile job、过期 ignore 规则**
-- [ ] **Step 3: 运行 workspace hygiene、文档链接与 CI YAML 校验**
-- [ ] **Step 4: 提交**
+- [x] **Step 1: 静态断言 bridge 路径和 mobile job 不存在**
+- [x] **Step 2: 删除 bridge、mobile job、过期 ignore 规则**
+- [x] **Step 3: 运行 workspace hygiene、文档链接与 CI YAML 校验**
+- [x] **Step 4: 提交**
 
 ### Task 5: 对齐 GA 公开表面与文档
 

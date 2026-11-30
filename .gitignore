@@ -14,18 +14,13 @@ website/worker/generated/
 hub/quetzalcoatl-hub
 hub/cmd/quetzalcoatl-hub/quetzalcoatl-hub
 
-# 原生桌面与移动端构建缓存
+# 原生桌面构建缓存
 surfaces/macos/.build/
 surfaces/macos/DerivedData/
-surfaces/ios/DerivedData/
 surfaces/windows/**/bin/
 surfaces/windows/**/obj/
 surfaces/windows/**/TestResults/
 surfaces/windows/artifacts/
-surfaces/android/.gradle/
-surfaces/android/build/
-surfaces/android/app/build/
-surfaces/android/local.properties
 
 # 本地 Agent 协作与工作树目录（不入库）
 .superpowers/
@@ -41,15 +36,7 @@ surfaces/android/local.properties
 *.swp
 *.tmp
 
-# UniFFI C# 冒烟生成物（脚本默认写入 target/，此处为手动运行兜底）
-crates/bindings/quetzalcoatl-uniffi/tests/csharp_smoke/generated/
-crates/bindings/quetzalcoatl-uniffi/tests/csharp_smoke/bin/
-crates/bindings/quetzalcoatl-uniffi/tests/csharp_smoke/obj/
-
 # Web 端 E2E 产物（Playwright）
 surfaces/web/test-results/
 surfaces/web/playwright-report/
 surfaces/web/blob-report/
-
-# Web 端可选 WASM 缓存宿主（由 scripts/build-web-wasm.sh 本地生成）
-surfaces/web/public/wasm/

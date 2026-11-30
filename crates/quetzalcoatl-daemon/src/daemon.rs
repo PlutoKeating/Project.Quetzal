@@ -34,8 +34,8 @@ use quetzalcoatl_harness::{
 };
 use quetzalcoatl_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, LeasePosture,
-    PrincipalRole, ScopeChain, SinkClass, SleepPhase, VerificationMark,
+    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, LeasePosture, PrincipalRole,
+    ScopeChain, SinkClass, SleepPhase, VerificationMark,
 };
 use quetzalcoatl_sandbox::{
     NetworkPolicy, SandboxConfig, SandboxExecSpec, SandboxManager, SandboxMode, TicketRequest,

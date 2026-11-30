@@ -267,15 +267,3 @@ jobs:
           echo "::error::WinUI 3 App build failed with a real compiler/XAML/MSBuild error"
           printf "%s\n" "$real_error"
           exit "$rc"
-
-  mobile:
-    name: mobile (deferred — Task 5.1 / 5.2)
-    # 不伪造：iOS（SwiftAgent + FoundationModels）与 Android（Compose + Koog）源码
-    # 由 Task 5.1 / 5.2 交付，本仓库当前没有 surfaces/ios 与 surfaces/android。
-    # 在源码落地前，本 job 永远不运行，也不会被报告为通过。
-    if: false
-    runs-on: ubuntu-24.04
-    steps:
-      - run: |
-          echo "Deferred: mobile sources land in Tasks 5.1 (iOS) and 5.2 (Android)."
-          exit 1

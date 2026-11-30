@@ -559,3 +559,41 @@ fn deprecated_ipc_and_placeholder_capabilities_are_absent() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn unused_bridge_and_deferred_mobile_ci_are_absent() -> TestResult {
+    let root = repo_root()?;
+    for removed in ["crates/quetzalcoatl-bridge", "packages/bridge/spine-bridge"] {
+        assert!(
+            !root.join(removed).exists(),
+            "未接入生产的桥接仍存在: {removed}"
+        );
+    }
+    let workspace = fs::read_to_string(root.join("Cargo.toml"))?;
+    assert!(!workspace.contains("quetzalcoatl-bridge"));
+    let daemon_manifest = fs::read_to_string(root.join("crates/quetzalcoatl-daemon/Cargo.toml"))?;
+    assert!(!daemon_manifest.contains("quetzalcoatl-bridge"));
+
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    for forbidden in [
+        "mobile (deferred",
+        "if: false",
+        "surfaces/ios",
+        "surfaces/android",
+    ] {
+        assert!(!ci.contains(forbidden), "CI 仍保留移动端占位: {forbidden}");
+    }
+    let ignore = fs::read_to_string(root.join(".gitignore"))?;
+    for forbidden in [
+        "surfaces/ios/",
+        "surfaces/android/",
+        "crates/bindings/quetzalcoatl-uniffi",
+        "surfaces/web/public/wasm/",
+    ] {
+        assert!(
+            !ignore.contains(forbidden),
+            "忽略规则仍保留已删路径: {forbidden}"
+        );
+    }
+    Ok(())
+}

@@ -23,7 +23,6 @@ base64.workspace = true
 blake3.workspace = true
 hkdf.workspace = true
 quetzalcoatl-channels.workspace = true
-quetzalcoatl-bridge.workspace = true
 quetzalcoatl-crypto.workspace = true
 quetzalcoatl-domains.workspace = true
 quetzalcoatl-ewave.workspace = true
