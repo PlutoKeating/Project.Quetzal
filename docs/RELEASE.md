@@ -89,12 +89,13 @@ git push origin v2.0.0                       # 需维护者显式授权
 | `SHA256SUMS` | 每个资产一行 `<sha256>  <文件名>`，外加 `commit <40-hex> <tag>` | 安装器、镜像 Worker、人工复核 |
 | `SHA256SUMS.sig` | `SHA256SUMS` 的 Ed25519 签名（base64 文本） | 安装器、人工复核 |
 
-- **Windows 不发二进制资产**：`surfaces/windows`（最小治理外壳）目前只有源码与 CI 构建证据，exe/msix 代码
-  签名证书接入前不发布 Windows 安装包。Release 正文里会说明这一点。
+- **Windows 发布完整运行时与安装器**：x64 与 arm64 都产出便携 zip、Velopack `Setup.exe` 与
+  `full.nupkg`；未启用 Authenticode，下载页与 Release 正文写明 SmartScreen 可能提示。
 - **macOS 本轮也不发二进制资产**：SwiftPM 构建由 `macos-15` CI 验证，但 Developer ID 签名
-  与公证未接入；Release 只有 Linux/Web/Hub 资产。
+  与公证未接入；Release 只有 Linux/Web/Hub/Windows 资产。
 - **Web 资产是治理面**：`quetzalcoatl-<version>-web.tar.gz` 是守护进程同源托管的治理面静态资源（`qz open` 打开）。
-- **不发布 npm**：V2 没有 npm 包；`release.yml` 不包含任何 npm publish 步骤。
+- **不发布 npm**：`release.yml` 只把 dsh 适配包打成 `quetzalcoatl-<version>-dsh-bundle.tgz`
+  挂在 Release；npm 发布需要凭据，未包含在流水线里。
   官网 Worker 的 npm 版本封顶在「包不存在」时视为**无上限**（`capReleases` 收到空版本即原样
   返回），不会因为 npm 缺失而隐藏 GitHub 上已签名的版本。
 

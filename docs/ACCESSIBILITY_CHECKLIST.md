@@ -1,6 +1,6 @@
 # 治理面无障碍检查清单
 
-适用于 2.0.0 GA 的 Web 与 Linux 九页治理面。macOS/Windows 只有源码外壳，iOS/Android 不在 GA 范围。
+适用于 2.1.0 的 Web 与 Linux 九页治理面。Windows 提供完整运行时与安装器但未做无障碍认证；macOS 只有源码外壳，iOS/Android 不在范围。
 未执行的实机走查一律标记 `Deferred`，不伪造通过。
 
 ## 0. 总览

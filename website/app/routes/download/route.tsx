@@ -25,20 +25,21 @@ export function meta({ location }: { location: { pathname: string } }) {
 
 const PACKAGED: Record<Os, PlatformId[]> = {
   linux: ["linux-x64", "linux-arm64"],
-  windows: ["windows-x64"],
+  windows: ["windows-x64", "windows-arm64"],
 };
 const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
   "linux-x64": "Linux x64",
   "linux-arm64": "Linux arm64",
   "windows-x64": "Windows x64",
+  "windows-arm64": "Windows arm64",
 };
 
 /** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
-function windowsSetup(release: Release | undefined): ReleaseAsset | undefined {
+function windowsSetup(release: Release | undefined, platform: PlatformId = "windows-x64"): ReleaseAsset | undefined {
   if (!release) return undefined;
   const version = String(release.tag_name ?? "").replace(/^v/, "");
   if (!version) return undefined;
-  const wanted = `quetzalcoatl-${version}-windows-x64-Setup.exe`;
+  const wanted = `quetzalcoatl-${version}-${platform}-Setup.exe`;
   return assetsOf(release).find((asset) => String(asset.name ?? "") === wanted);
 }
 
@@ -178,8 +179,8 @@ export default function Download() {
             <div className="qz-rail is-2">
               {packaged.map((platform) => {
                 const asset = latest
-                  ? platform === "windows-x64"
-                    ? windowsSetup(latest) ?? findPlatformAsset(latest, platform)
+                  ? platform.startsWith("windows")
+                    ? windowsSetup(latest, platform) ?? findPlatformAsset(latest, platform)
                     : findPlatformAsset(latest, platform)
                   : undefined;
                 const url = asset ? String(asset.browser_download_url ?? "") : "";

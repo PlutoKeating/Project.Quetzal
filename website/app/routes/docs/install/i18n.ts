@@ -12,7 +12,7 @@ export const messages: Messages = {
       blocks: [
         { kind: "h2", id: "run", step: 1, text: "运行安装命令" },
         { kind: "cmd", head: "Terminal", text: INSTALL_COMMAND },
-        { kind: "p", text: "安装器会识别你的系统，下载带签名的安装包，验证通过后才安装。目前有安装包的是 Linux x64 与 arm64。" },
+        { kind: "p", text: "安装器会识别你的系统，下载带签名的安装包，验证通过后才安装。Linux x64 与 arm64 用上面的一行命令；Windows x64 与 arm64 从[下载页](/download)获取安装器。" },
         { kind: "h2", id: "connect", step: 2, text: "它自己接上宿主" },
         {
           kind: "p",
@@ -34,11 +34,11 @@ export const messages: Messages = {
           rows: [
             ["Linux x64 · arm64", "有安装包，一行命令安装"],
             ["macOS", "目前只有源码构建"],
-            ["Windows", "目前只有源码构建"],
+            ["Windows x64 · arm64", "有完整运行时与 Velopack 安装器；未启用 Authenticode，SmartScreen 可能提示"],
           ],
         },
         { kind: "h2", id: "source", text: "从源码构建" },
-        { kind: "p", text: "macOS 与 Windows 目前只提供源码，不提供安装包。构建命令行需要 Rust 工具链。" },
+        { kind: "p", text: "macOS 目前只提供源码；Windows 请用下载页的安装器。从源码构建命令行需要 Rust 工具链。" },
         { kind: "cmd", head: "Terminal", text: BUILD },
         { kind: "p", text: "构建产出命令行与后台服务。把它们放进你的可执行路径，然后接上宿主：" },
         { kind: "cmd", head: "Terminal", text: "qz connect" },
@@ -59,7 +59,7 @@ export const messages: Messages = {
         { kind: "cmd", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "The installer detects your system, downloads the signed package, and installs only after verification passes. Packages exist today for Linux x64 and arm64.",
+          text: "The installer detects your system, downloads the signed package, and installs only after verification passes. Linux x64 and arm64 use the one-line command above; Windows x64 and arm64 use the installer on the [download page](/download).",
         },
         { kind: "h2", id: "connect", step: 2, text: "It connects to your host by itself" },
         {
@@ -82,11 +82,11 @@ export const messages: Messages = {
           rows: [
             ["Linux x64 · arm64", "packaged; one-command install"],
             ["macOS", "source build only, for now"],
-            ["Windows", "source build only, for now"],
+            ["Windows x64 · arm64", "full runtime and Velopack installer; not Authenticode-signed, so SmartScreen may warn"],
           ],
         },
         { kind: "h2", id: "source", text: "Build from source" },
-        { kind: "p", text: "macOS and Windows are source-only for now and have no installer. Building the command line needs the Rust toolchain." },
+        { kind: "p", text: "macOS is source-only for now; Windows uses the installer on the download page. Building the command line needs the Rust toolchain." },
         { kind: "cmd", head: "Terminal", text: BUILD },
         { kind: "p", text: "The build produces the command line and the background service. Put them on your path, then connect a host:" },
         { kind: "cmd", head: "Terminal", text: "qz connect" },
