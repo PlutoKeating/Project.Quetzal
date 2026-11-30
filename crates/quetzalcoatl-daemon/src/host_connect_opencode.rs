@@ -217,7 +217,11 @@ mod tests {
         connect_opencode(&target)?;
         assert!(opencode_connected(&target));
         let index = std::fs::read_to_string(target.plugin_dir().join("index.ts"))?;
-        assert!(index.contains(&format!("\"{}\"", target.qz_bin.display())));
+        let expected = serde_json::to_string(&target.qz_bin.to_string_lossy())?;
+        assert!(
+            index.contains(&expected),
+            "插件里应写入 JSON 转义后的 qz 路径"
+        );
         assert!(!index.contains("{{QZ_BIN_RAW}}"));
         let aside: Vec<_> = std::fs::read_dir(target.config_dir.join("plugins"))?
             .flatten()

@@ -278,7 +278,7 @@ RECALL_EVAL_REPORT_DIR=docs/bench \
   cargo test -p quetzalcoatl-ewave --test recall_eval -- --nocapture
 ```
 
-GitHub Actions（`.github/workflows/ci.yml`）另在 macOS 与 Windows 上构建两端外壳。
+GitHub Actions（`.github/workflows/ci.yml`）另在 macOS 构建外壳，并在 Windows 上编译守护进程、CLI 与沙箱包装器。
 
 ## 10. 参与开发
 
