@@ -434,3 +434,74 @@ fn install_error_has_human_readable_display() {
         assert!(!e.to_string().is_empty(), "{e:?}");
     }
 }
+
+#[test]
+fn verify_manifest_for_rejects_a_replayed_older_tag() {
+    use quetzalcoatl_install::verify_manifest_for;
+    let key = synthetic_key();
+    let sums = sample_sums();
+    let sig = sign_base64(&key, sums.as_bytes());
+    let pubkey: [u8; 32] = key.verifying_key().to_bytes();
+    assert!(verify_manifest_for(sums.as_bytes(), &sig, &pubkey, Some("v9.9.9")).is_err());
+    let parsed = verify_manifest_for(sums.as_bytes(), &sig, &pubkey, Some("v2.1.0"))
+        .expect("正确 tag 必须通过");
+    assert_eq!(parsed.version, "2.1.0");
+}
+
+#[test]
+fn linux_layout_keeps_program_inside_bin() {
+    use quetzalcoatl_install::linux_layout;
+    let home = Path::new("/home/someone");
+    let layout = linux_layout(home);
+    assert_eq!(layout.program_root, home.join(".local").join("bin"));
+    assert_ne!(layout.program_root, layout.data_root);
+}
+
+#[test]
+fn manifest_rejects_windows_reserved_names() {
+    use ed25519_dalek::Signer as _;
+    use quetzalcoatl_install::verify_manifest;
+    let key = synthetic_key();
+    for bad in [
+        "quetzalcoatl-x:evil ".trim_end(),
+        "quetzalcoatl-x.",
+        "quetzalcoatl-a|b",
+    ] {
+        let sums = format!(
+            "{}  {}\ncommit {} v2.1.0\n",
+            sha256_hex(b"x"),
+            bad,
+            "a".repeat(40)
+        );
+        let sig = sign_base64(&key, sums.as_bytes());
+        let pubkey: [u8; 32] = key.verifying_key().to_bytes();
+        assert!(
+            verify_manifest(sums.as_bytes(), &sig, &pubkey).is_err(),
+            "{bad} 必须被拒绝"
+        );
+        let _ = key.sign(b"");
+    }
+}
+
+#[test]
+fn receipt_rejects_nested_program_and_data_roots() {
+    let dir = scratch("receipt-nested");
+    let path = dir.join("receipt.json");
+    let mut receipt = sample_receipt(Entry::Installer, None, None);
+    receipt.install_root = dir.join("program");
+    receipt.data_root = receipt.install_root.join("data");
+    // 写入不做校验（调用方决定布局），读取必须拒绝嵌套布局。
+    write_receipt(&path, &receipt).expect("write");
+    assert!(read_receipt(&path).is_err());
+}
+
+#[test]
+fn receipt_rejects_unknown_fields() {
+    let dir = scratch("receipt-unknown");
+    let path = dir.join("receipt.json");
+    let mut value =
+        serde_json::to_value(sample_receipt(Entry::Installer, None, None)).expect("json");
+    value["surprise"] = serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&value).expect("json")).expect("write");
+    assert!(read_receipt(&path).is_err());
+}

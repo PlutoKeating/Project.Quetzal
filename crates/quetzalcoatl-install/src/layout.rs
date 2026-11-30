@@ -38,8 +38,11 @@ pub fn windows_layout(local_app_data: &Path) -> Layout {
     )
 }
 
-/// Linux 布局：程序在 `$HOME/.local`，数据在 `$HOME/.quetzalcoatl`（与现有安装脚本一致）。
+/// Linux 布局：程序在 `$HOME/.local/bin`，数据在 `$HOME/.quetzalcoatl`。
+///
+/// 只把 `bin` 当作可整体替换的程序目录；`$HOME/.local` 还放着其它应用的 `share` 与 `bin`，
+/// 绝不能因升级被整体清空。这与 `scripts/install.sh` 只替换 `$PREFIX/bin` 的行为一致。
 #[must_use]
 pub fn linux_layout(home: &Path) -> Layout {
-    Layout::new(home.join(".local"), home.join(".quetzalcoatl"))
+    Layout::new(home.join(".local").join("bin"), home.join(".quetzalcoatl"))
 }
