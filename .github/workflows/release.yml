@@ -399,7 +399,7 @@ jobs:
           cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
           cp "$stage/bin/qz.exe" "$stage/qz.exe"
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
-          (cd "$stage" && 7z a -tzip "../../dist/quetzalcoatl-$VERSION-windows-x64.zip" . >/dev/null)
+          powershell.exe -NoProfile -Command "Compress-Archive -Path '$(cygpath -w "$stage")\\*' -DestinationPath '$(cygpath -w "dist/quetzalcoatl-$VERSION-windows-x64.zip")'"
           vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle Quetzalcoatl --packAuthors Quetzalcoatl             --outputDir velopack
           setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
           [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
