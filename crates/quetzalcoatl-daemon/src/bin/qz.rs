@@ -38,7 +38,8 @@ Usage:
 
 Commands:
   up          Start local quetzalcoatld daemon and wait until it is ready
-  connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness); --undo detaches cleanly
+  connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness);
+              --undo detaches cleanly; --profile <p> picks the dsh profile (default web)
   doctor      Check, host by host, that his core, memories and signals get through
   down        Gracefully shut down running quetzalcoatld
   open        Open the local governance surface (prints the URL when no desktop is available)
@@ -1488,18 +1489,20 @@ fn locate_opencode_target(
 
 fn locate_dsh_target(
     qz_home: &Path,
+    profile: &str,
 ) -> Result<Option<quetzalcoatl_daemon::host_connect_dsh::DshTarget>> {
     let report = discover_coding_agents_patiently(&DiscoveryConfig {
         probe_timeout: Duration::from_secs(3),
         ..DiscoveryConfig::default()
     })?;
-    if !report
+    let Some(agent) = report
         .agents
         .iter()
-        .any(|agent| agent.kind == CodingAgentKind::Dsh)
-    {
+        .find(|agent| agent.kind == CodingAgentKind::Dsh)
+    else {
         return Ok(None);
-    }
+    };
+    let dsh_bin = agent.binary_path.clone();
     let qz_bin = std::env::current_exe()
         .and_then(fs::canonicalize)
         .map_err(|e| QuetzalcoatlError::StorageError {
@@ -1512,6 +1515,8 @@ fn locate_dsh_target(
         qz_home: qz_home.to_path_buf(),
         qz_bin,
         dsh_home,
+        dsh_bin,
+        profile: profile.to_owned(),
     }))
 }
 
@@ -1519,15 +1524,18 @@ fn locate_dsh_target(
 fn run_connect(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
     let mut undo = false;
+    let mut profile = std::env::var("QUETZALCOATL_DSH_PROFILE")
+        .unwrap_or_else(|_| String::from(quetzalcoatl_daemon::host_connect_dsh::DEFAULT_PROFILE));
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "--undo" => undo = true,
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            "--profile" => profile = parse_flag_value(args, &mut i, "--profile")?.to_owned(),
             other => {
                 return Err(QuetzalcoatlError::StorageError {
                     detail: format!(
-                        "qz connect 不认识参数 `{other}`（可用：--undo、--home <目录>）"
+                        "qz connect 不认识参数 `{other}`（可用：--undo、--home <目录>、--profile <dsh profile>）"
                     ),
                 });
             }
@@ -1538,7 +1546,7 @@ fn run_connect(args: &[String]) -> Result<()> {
     let claude = locate_claude_code_target(&qz_home)?;
     let codex = locate_codex_target(&qz_home)?;
     let opencode = locate_opencode_target(&qz_home)?;
-    let dsh = locate_dsh_target(&qz_home)?;
+    let dsh = locate_dsh_target(&qz_home, &profile)?;
     if claude.is_none() && codex.is_none() && opencode.is_none() && dsh.is_none() {
         return Err(QuetzalcoatlError::StorageError {
             detail: String::from(
@@ -1562,7 +1570,7 @@ fn run_connect(args: &[String]) -> Result<()> {
         }
         if let Some(target) = &dsh {
             quetzalcoatl_daemon::host_connect_dsh::disconnect_dsh(target)?;
-            println!("已从 DeepSeek Harness 撤下。它的补丁里你自己写的部分没有动。");
+            println!("已从 DeepSeek Harness 撤下。它的 profile 里不再有 Quetzalcoatl。");
         }
         return Ok(());
     }
@@ -1571,7 +1579,7 @@ fn run_connect(args: &[String]) -> Result<()> {
         match quetzalcoatl_daemon::host_connect_dsh::connect_dsh(target) {
             Ok(()) => {
                 println!("已接上 DeepSeek Harness。");
-                println!("  对所有 dsh profile 生效；已经开着的 dsh 重启后生效");
+                println!("  适配包已列入 dsh 的 profile；已经开着的 dsh 重启后生效");
             }
             Err(err) => println!(
                 "DeepSeek Harness 没有接上：{}",
@@ -1668,8 +1676,12 @@ fn run_doctor(args: &[String]) -> Result<()> {
             println!("  {mark} {}  {}", item.label, item.detail);
         }
     }
-    if let Some(dsh) = locate_dsh_target(&qz_home)?
-        && dsh.plugin_path().exists()
+    if let Some(dsh) = locate_dsh_target(
+        &qz_home,
+        &std::env::var("QUETZALCOATL_DSH_PROFILE").unwrap_or_else(|_| {
+            String::from(quetzalcoatl_daemon::host_connect_dsh::DEFAULT_PROFILE)
+        }),
+    )? && dsh.profile_manifest_exists()
     {
         println!("DeepSeek Harness");
         for item in quetzalcoatl_daemon::host_connect_dsh::doctor_dsh(&qz_home, &dsh) {
