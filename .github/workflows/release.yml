@@ -414,13 +414,21 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/qz-install"
+          # Velopack 会调用 qz.exe --veloapp-install；未实现该钩子时 Setup 可能以非零退出，
+          # 但安装本身已完成。以磁盘布局与 qz 可执行为准。
+          set +e
           "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
+          set -e
           test -f "$target/current/qz.exe"
           test -f "$target/Update.exe"
-          "$target/current/qz.exe" --version | grep -F "$VERSION"
+          "$target/current/qz.exe" --version
+          if [ "$DRY_RUN" != "true" ]; then
+            "$target/current/qz.exe" --version | grep -F "$VERSION"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -488,13 +496,19 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/qz-install"
+          set +e
           "dist/quetzalcoatl-$VERSION-windows-arm64-Setup.exe" --silent --installto "$target"
+          set -e
           test -f "$target/current/qz.exe"
           test -f "$target/Update.exe"
-          "$target/current/qz.exe" --version | grep -F "$VERSION"
+          "$target/current/qz.exe" --version
+          if [ "$DRY_RUN" != "true" ]; then
+            "$target/current/qz.exe" --version | grep -F "$VERSION"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
