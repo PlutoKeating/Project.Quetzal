@@ -82,6 +82,10 @@ git push origin v2.0.0                       # 需维护者显式授权
 | `quetzalcoatl-<version>-hub-linux-arm64` | 同上，arm64 | Hub 运维手工部署 |
 | `quetzalcoatl-<version>-linux-desktop-x64.tar.gz` | `bin/quetzalcoatl-desktop`、`share/applications/*.desktop`、`share/icons/...` | Linux 桌面用户手工安装 |
 | `quetzalcoatl-<version>-web.tar.gz` | `surfaces/web` 的 `npm run build` 输出全部静态文件（根为 `index.html`） | 自托管 Web 控制台 |
+| `quetzalcoatl-<version>-windows-x64.zip` | Windows 完整运行时（`qz.exe`、`quetzalcoatld.exe`、沙箱包装器、Web 治理面） | Windows 便携使用 |
+| `quetzalcoatl-<version>-windows-x64-Setup.exe` | Velopack per-user 安装器 | Windows 双击安装 |
+| `quetzalcoatl-<version>-windows-x64-full.nupkg` | Velopack 更新包 | 自动更新 |
+| `quetzalcoatl-<version>-dsh-bundle.tgz` | 标准 dsh 适配包 | `dsh plugin add` |
 | `SHA256SUMS` | 每个资产一行 `<sha256>  <文件名>`，外加 `commit <40-hex> <tag>` | 安装器、镜像 Worker、人工复核 |
 | `SHA256SUMS.sig` | `SHA256SUMS` 的 Ed25519 签名（base64 文本） | 安装器、人工复核 |
 
@@ -253,7 +257,7 @@ Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
   把 CI 钉到 1.91.0 需要独立 MSRV 验证（当前依赖图要求更高），`Deferred:` 到依赖图收敛后。
 - **workflow 语法校验**：本机没有 `actionlint`；两个工作流已通过 YAML 解析与 SchemaStore
   `github-workflow.json` 的 JSON Schema 校验，首次推送后由 GitHub 实际执行复核。
-- **Release 资产不包含 Windows/macOS 安装包**：代码签名与 Apple 公证未接入，见第 4 节。
+- **Release 资产包含 Windows 安装器，不包含 macOS 安装包**：Windows 未启用 Authenticode（所有者 2026-12-01 决定）；macOS 的 Developer ID 与公证仍未接入。
 
 ## 8. 回滚
 

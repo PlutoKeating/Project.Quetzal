@@ -7,6 +7,8 @@ surfaces/web/dist/
 website/build/
 website/.wrangler/
 website/.react-router/
+# dsh 适配包的编译产物（由 npm run build 生成）
+/packages/harness-enhancers/dsh-bundle/lib/
 # 安装脚本被烘焙进 Worker 的生成文件（node scripts/gen-install-bundle.mjs）
 website/worker/generated/
 

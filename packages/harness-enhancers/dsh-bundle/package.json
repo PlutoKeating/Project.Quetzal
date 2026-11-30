@@ -1,7 +1,7 @@
 {
   "name": "@quetzalcoatl/dsh-bundle",
   "version": "2.1.0",
-  "description": "Quetzalcoatl 的 DeepSeek Harness 适配包：把人格与记忆带进 dsh，对话仍在 dsh 里。",
+  "description": "把 DeepSeek Harness 接入本机 Quetzalcoatl 守护进程的适配包",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./lib/index.js",
@@ -24,10 +24,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.js"
+    "test": "npm run build && node --test test/*.test.ts",
+    "prepack": "npm run build"
   },
   "devDependencies": {
-    "@types/node": "24.10.1",
+    "@types/node": "24.19.4",
     "typescript": "5.9.3"
   }
 }

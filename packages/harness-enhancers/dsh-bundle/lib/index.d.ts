@@ -1,19 +1,21 @@
-import type { ChildProcess } from "node:child_process";
-import type { Agent, Context, Json, UserMessage } from "./dsh-types.js";
+import type { DshContext } from "./dsh-types.js";
+import { type LocatedQz } from "./qz-locate.js";
+/** Cordis 插件名；也用于诊断。 */
 export declare const name = "quetzalcoatl";
+/** 依赖的宿主服务：提示词与 MCP 管理。 */
 export declare const inject: string[];
-type SpawnLike = (command: string, args: string[], options: object) => ChildProcess;
-export interface HookOptions {
-    readonly qzBin: string;
-    readonly timeoutMs?: number;
-    readonly spawnImpl?: SpawnLike;
+/** 调用方可注入的选项（测试与诊断）。 */
+export interface ApplyOptions {
+    /** 每次钩子的时限。 */
+    readonly hookTimeoutMs?: number;
+    /** 定位 `qz`；默认 {@link locateQz}。 */
+    readonly locate?: () => LocatedQz | null;
+    /** 会话头没有 cwd 时的兜底目录。 */
+    readonly fallbackCwd?: string;
 }
-/** 把一个事件交给 `qz hook`，拿回它的答复；超时、出错、没有答复都当作没有。 */
-export declare function makeHook(options: HookOptions): (event: Json) => Promise<Json | null>;
-export declare function additionalContext(reply: Json | null): string;
-export declare function denialReason(reply: Json | null): string | null;
-export declare function ownToolName(tool: string): string | null;
-export declare function typedText(messages: readonly UserMessage[]): string;
-export declare function isSubagent(agent: Agent): boolean;
-export declare function apply(ctx: Context): void;
-export {};
+/**
+ * 挂上 Quetzalcoatl：登记 MCP、按会话注入核心与往事、守住 shell 冒充。
+ * @param ctx 插件上下文。
+ * @param options 可注入的时限与定位方式。
+ */
+export declare function apply(ctx: DshContext, options?: ApplyOptions): void;

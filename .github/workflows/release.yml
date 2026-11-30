@@ -355,9 +355,115 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-x64:
+    name: build / windows-x64 full runtime + Velopack installer
+    needs: [prepare, web]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Install Velopack CLI
+        run: dotnet tool install --global vpk
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webdist
+          path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-windows-x64/bin/web
+
+      - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
+        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec
+
+      - name: Stage, zip and pack the installer
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PATH: ${{ github.workspace }}/.dotnet/tools:$PATH
+        run: |
+          set -euo pipefail
+          stage="stage/quetzalcoatl-$VERSION-windows-x64"
+          mkdir -p "$stage/bin" dist
+          cp target/release/qz.exe "$stage/bin/qz.exe"
+          cp target/release/quetzalcoatld.exe "$stage/bin/quetzalcoatld.exe"
+          cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
+          cp "$stage/bin/qz.exe" "$stage/qz.exe"
+          test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
+          (cd "$stage" && 7z a -tzip "../../dist/quetzalcoatl-$VERSION-windows-x64.zip" . >/dev/null)
+          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle Quetzalcoatl --packAuthors Quetzalcoatl             --outputDir velopack
+          setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
+          [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
+          cp "$setup" "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe"
+          nupkg=$(find velopack -maxdepth 1 -name '*-full.nupkg' | head -n1)
+          [ -n "$nupkg" ] || { echo "::error::Velopack nupkg missing"; exit 1; }
+          cp "$nupkg" "dist/quetzalcoatl-$VERSION-windows-x64-full.nupkg"
+
+      - name: Install silently and check the layout
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/qz-install"
+          "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
+          test -f "$target/current/qz.exe"
+          test -f "$target/Update.exe"
+          "$target/current/qz.exe" --version | grep -F "$VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-x64
+          path: dist/quetzalcoatl-*
+          if-no-files-found: error
+          retention-days: 14
+
+  dsh-bundle:
+    name: build / dsh bundle package
+    needs: [prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Build and pack
+        working-directory: packages/harness-enhancers/dsh-bundle
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.env.VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          npm install --no-audit --no-fund
+          npm run build
+          npm pack
+          mkdir -p ../../../dist
+          cp quetzalcoatl-dsh-bundle-*.tgz "../../../dist/quetzalcoatl-$VERSION-dsh-bundle.tgz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dsh-bundle
+          path: dist/quetzalcoatl-*
+          if-no-files-found: error
+          retention-days: 14
+
   sign:
     name: sign + publish
-    needs: [prepare, linux-x64, linux-arm64, hub, desktop-linux, web]
+    needs: [prepare, linux-x64, linux-arm64, hub, desktop-linux, web, windows-x64, dsh-bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # 只有这一步需要写权限：创建 Release 与上传资产。
@@ -392,14 +498,18 @@ jobs:
             "quetzalcoatl-$VERSION-hub-linux-x64" \
             "quetzalcoatl-$VERSION-hub-linux-arm64" \
             "quetzalcoatl-$VERSION-linux-desktop-x64.tar.gz" \
-            "quetzalcoatl-$VERSION-web.tar.gz"; do
+            "quetzalcoatl-$VERSION-web.tar.gz" \
+            "quetzalcoatl-$VERSION-windows-x64-Setup.exe" \
+            "quetzalcoatl-$VERSION-windows-x64.zip" \
+            "quetzalcoatl-$VERSION-windows-x64-full.nupkg" \
+            "quetzalcoatl-$VERSION-dsh-bundle.tgz"; do
             if [ ! -s "dist/$name" ]; then
               echo "::error::missing or empty release asset: $name"
               missing=1
             fi
           done
           [ "$missing" = 0 ] || exit 1
-          echo "all 6 expected assets are present"
+          echo "all 10 expected assets are present"
 
       - name: Enforce the version contract (tag = Cargo workspace version)
         id: version

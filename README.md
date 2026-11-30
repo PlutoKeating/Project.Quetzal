@@ -10,7 +10,7 @@ Quetzalcoatl 不是聊天应用，也不是又一个 agent 框架。它把一个
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。
 
-- 当前工作区版本：`2.0.0`
+- 当前工作区版本：`2.1.0`
 - 唯一终端简写：`qz`；其余二进制/服务/包名一律全拼 `quetzalcoatl-*`
 - 许可证：核心与客户端 `Apache-2.0`；`hub/` 引导服 `AGPL-3.0-only`（见 [许可证](#许可证)）
 - 已有自动化证据：`ConscienceBench` T1/T2/T3 认证报告
@@ -18,7 +18,7 @@ Quetzalcoatl 不是聊天应用，也不是又一个 agent 框架。它把一个
   [docs/bench/recall-eval-2026-11-28.md](docs/bench/recall-eval-2026-11-28.md)
 
 > **诚实边界**：本 README 只描述仓库中可验证的代码与脚本。不做自己的对话客户端：iOS / Android 对话端已撤销，
-> macOS 与 Windows 只剩打开治理面的外壳；本轮验证机暂停 VM，实机无障碍走查标记为
+> macOS 只剩打开治理面的外壳；Windows 提供完整运行时与安装器；本轮验证机暂停 VM，实机无障碍走查标记为
 > `Deferred (VMs paused by owner)`，详见 [docs/ACCESSIBILITY_CHECKLIST.md](docs/ACCESSIBILITY_CHECKLIST.md)。
 
 ---
@@ -65,7 +65,7 @@ qz bring --watch ~/vault  # 让一个笔记目录一直流进来：改了接替�
 | Web 治理面 | `surfaces/web`：TypeScript + 原生 DOM，由守护进程同源托管 | 已实现，含 vitest / Playwright |
 | Linux 治理面 | `surfaces/linux`：`gtk4-rs` + 动态 `libadwaita-1` | 已实现，含无头冒烟 |
 | macOS | `surfaces/macos`：SwiftUI 最小外壳（说明 + 打开 `qz open`） | 只剩外壳 |
-| Windows | `surfaces/windows`：WinUI 3 最小外壳（说明 + 打开 `qz open`） | 只剩外壳 |
+| Windows | `surfaces/windows`：WinUI 3 最小外壳（说明 + 打开 `qz open`） | 外壳；完整运行时由 Velopack 安装器交付 |
 | iOS / Android | — | 对话端已撤销；手机上的治理面与推送另行审批 |
 
 ## 3. 架构总览
@@ -142,7 +142,7 @@ curl -fsSL https://quetzal.plutokeating.beer/install | bash
 curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- --prefix "$HOME/.local"
 ```
 
-官方一行安装目前只支持 Linux x64 / arm64。macOS 与 Windows 仅提供源码与最小治理外壳，不提供安装包。
+官方一行安装支持 Linux x64 / arm64。Windows x64 提供完整运行时、Velopack 安装器与便携 zip；安装器暂未启用 Authenticode，SmartScreen 可能提示。macOS 仍只有源码与最小治理外壳。
 
 从源码构建（Linux 需 GTK4 >= 4.14、libadwaita >= 1.9、xvfb）：
 
@@ -157,11 +157,11 @@ CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub  # 在 hub/ 目录
 
 ### 2.0.0 的边界
 
-- GA 安装范围是 Linux x64/arm64 CLI、Linux x64 桌面治理面、Web 治理面与 Linux x64/arm64 Hub。
+- 2.1.0 安装范围是 Linux x64/arm64 CLI、Linux x64 桌面治理面、Windows x64 完整运行时与安装器、Web 治理面与 Linux x64/arm64 Hub。
 - 四个宿主已接入，但验收深度不同：Claude Code 最完整，OpenCode 已真机跑通；Codex 首次需在宿主内信任钩子；DeepSeek Harness 的真实模型端到端需宿主登录后验收。
 - 召回仍是词法/全文匹配；完全换一种说法可能找不回来。
 - 群、通道、领域包是协议与审计底座，不是本次 GA 的完整用户产品。
-- iOS/Android、手机治理面、语音、本机语义向量、Windows/macOS 安装包、全受众无障碍认证与第三方安全审计不在本次 GA 范围。
+- iOS/Android、手机治理面、语音、本机语义向量、macOS 安装包、全受众无障碍认证与第三方安全审计不在本次范围。Windows 安装器未做 Authenticode 签名；Windows 沙箱需要外部启动器，缺失时 fail-closed。
 
 ## 5. `qz` 快速开始
 

@@ -22,8 +22,16 @@ export const PLATFORM_ASSET_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?
 export const WINDOWS_ASSET_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)\.zip$/;
 export const MANIFEST_ASSET_RE = /^SHA256SUMS(?:\.sig)?$/;
 
+// Velopack 的 Setup.exe 与 nupkg、dsh 的 tgz 也随 Release 发布；只按文件名白名单放行。
+const WINDOWS_INSTALLER_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-windows-(?:x64|arm64)-(?:Setup\.exe|full\.nupkg)$/;
+const DSH_BUNDLE_RE = /^quetzalcoatl-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-dsh-bundle\.tgz$/;
+
 export function isAllowedAsset(name: string): boolean {
-  return PLATFORM_ASSET_RE.test(name) || WINDOWS_ASSET_RE.test(name) || MANIFEST_ASSET_RE.test(name);
+  return PLATFORM_ASSET_RE.test(name)
+    || WINDOWS_ASSET_RE.test(name)
+    || WINDOWS_INSTALLER_RE.test(name)
+    || DSH_BUNDLE_RE.test(name)
+    || MANIFEST_ASSET_RE.test(name);
 }
 
 export type ReleaseAsset = {

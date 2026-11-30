@@ -1,7 +1,7 @@
 {
   "name": "@quetzalcoatl/dsh-bundle-win32-x64",
   "version": "2.1.0",
-  "description": "Quetzalcoatl dsh 适配包的 win32 x64 原生载荷。",
+  "description": "Quetzalcoatl 的 qz.exe 载荷（Windows x64），由 @quetzalcoatl/dsh-bundle 按需解析",
   "license": "Apache-2.0",
   "os": ["win32"],
   "cpu": ["x64"],
