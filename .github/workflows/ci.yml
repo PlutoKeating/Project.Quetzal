@@ -109,7 +109,10 @@ jobs:
         run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec
 
       - name: Portable crate unit tests
-        run: cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-daemon
+        run: cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-daemon -p quetzalcoatl-install
+
+      - name: Windows logon task really registers, queries and removes
+        run: cargo test -p quetzalcoatl-install --test windows_task -- --ignored windows_task
 
   go:
     name: go / hub build + vet + race tests
