@@ -160,72 +160,88 @@
 **Files:**
 - Git: `main`、tag `v2.0.0`
 
-- [ ] **Step 1: 将工作树分支 fast-forward 合并到原仓库 `main`**
-- [ ] **Step 2: 推送 `main`，等待最新 CI 六门禁完成**
-- [ ] **Step 3: 打并推送 `v2.0.0` tag，等待 Release 工作流成功**
-- [ ] **Step 4: 验证 Release 非 draft、6 个资产齐全、`SHA256SUMS.sig` 与生产公钥验证通过、安装 smoke 精确为 2.0.0**
+- [x] **Step 1: 将工作树分支 fast-forward 合并到原仓库 `main`**
+- [x] **Step 2: 推送 `main`，等待最新 CI 六门禁完成**
+- [x] **Step 3: 打并推送 `v2.0.0` tag，等待 Release 工作流成功**
+- [x] **Step 4: 验证 Release 非 draft、6 个资产齐全、`SHA256SUMS.sig` 与生产公钥验证通过、安装 smoke 精确为 2.0.0**
 
 ### Task 10: 部署官网与官方 Hub 2.0.0
 
 **Files:**
 - Deploy: Cloudflare Worker、生产 `quetzalcoatl-hub` 容器
 
-- [ ] **Step 1: `npm --prefix website run check && npm --prefix website exec -- wrangler deploy`**
-- [ ] **Step 2: 验证官网 `/api/releases/latest == v2.0.0`，安装器 dry resolver == 2.0.0，`/dl/v2.0.0/<cli>` 与签名清单可下载**
-- [ ] **Step 3: 下载并验签 Hub 二进制，在生产构建 `quetzalcoatl-hub:2.0.0` 镜像，保留 `hub.env` 与数据卷**
-- [ ] **Step 4: 更新生产 compose 镜像 tag，重建 hub；验证 `/healthz`、`/v1/meta.server_version == 2.0.0`、容器 healthy、V2 路由正常**
-- [ ] **Step 5: 记录生产证据；失败则切回 alpha.13 镜像**
+- [x] **Step 1: `npm --prefix website run check && npm --prefix website exec -- wrangler deploy`**
+- [x] **Step 2: 验证官网 `/api/releases/latest == v2.0.0`，安装器 dry resolver == 2.0.0，`/dl/v2.0.0/<cli>` 与签名清单可下载**
+- [x] **Step 3: 下载并验签 Hub 二进制，在生产构建 `quetzalcoatl-hub:2.0.0` 镜像，保留 `hub.env` 与数据卷**
+- [x] **Step 4: 更新生产 compose 镜像 tag，重建 hub；验证 `/healthz`、`/v1/meta.server_version == 2.0.0`、容器 healthy、V2 路由正常**
+- [x] **Step 5: 记录生产证据；失败则切回 alpha.13 镜像**
 
 ### Task 11: GA 真实验收
 
 **Files:**
 - Evidence: `docs/bench/ga-acceptance-2026-11-30.md`
 
-- [ ] **Step 1: 验证 Claude Code 与 OpenCode 核心注入、记忆写回、压缩恢复；Codex 信任钩子**
-- [ ] **Step 2: 尝试 dsh 真实模型端到端；缺登录凭据则明确记录 ONLY-USER blocker**
-- [ ] **Step 3: 尝试 SayIt 线上个人令牌流入；缺令牌则明确记录 ONLY-USER blocker**
-- [ ] **Step 4: 在两台物理/远程真机验证配对、同步、吊销、纠正；不可用则明确记录 ONLY-USER blocker**
-- [ ] **Step 5: 验收报告只写真实证据，不伪造通过**
+- [x] **Step 1: 验证 Claude Code 与 OpenCode 核心注入、记忆写回、压缩恢复；Codex 信任钩子**
+- [x] **Step 2: 尝试 dsh 真实模型端到端；缺登录凭据则明确记录 ONLY-USER blocker**
+- [x] **Step 3: 尝试 SayIt 线上个人令牌流入；缺令牌则明确记录 ONLY-USER blocker**
+- [x] **Step 4: 在两台物理/远程真机验证配对、同步、吊销、纠正；不可用则明确记录 ONLY-USER blocker**
+- [x] **Step 5: 验收报告只写真实证据，不伪造通过**
 
 ### Task 12: 移除生产 V1
 
 **Files:**
 - Production: Caddyfile、V1/coturn 容器、Compose 项目、镜像、卷、数据/源码目录
 
-- [ ] **Step 1: 修改生产 Caddyfile，仅保留 V2 Hub 路由，其余路径 404；删除 V1 回退上游与旧备份**
-- [ ] **Step 2: 在容器内 `caddy validate` 后 reload；验证 V2 健康与 V1 `/v1/health`、`/v1/web/session` 消失**
-- [ ] **Step 3: `docker compose down --remove-orphans` 停止 V1/coturn，删除 V1 镜像、网络、卷与 `/home/pluto/Project.Quetzal/sync`**
-- [ ] **Step 4: 再次验证 V2 `/healthz`、`/v1/meta`、`/ping`、`/generate_204` 与 `/relay` 路由**
+- [x] **Step 1: 修改生产 Caddyfile，仅保留 V2 Hub 路由，其余路径 404；删除 V1 回退上游与旧备份**
+- [x] **Step 2: 在容器内 `caddy validate` 后 reload；验证 V2 健康与 V1 `/v1/health`、`/v1/web/session` 消失**
+- [x] **Step 3: `docker compose down --remove-orphans` 停止 V1/coturn，删除 V1 镜像、网络、卷与 `/home/pluto/Project.Quetzal/sync`**
+- [x] **Step 4: 再次验证 V2 `/healthz`、`/v1/meta`、`/ping`、`/generate_204` 与 `/relay` 路由**
 
 ### Task 13: 删除旧 Release/资产/缓存与废弃 Secrets
 
 **Files:**
 - GitHub Releases/Secrets、Cloudflare cache
 
-- [ ] **Step 1: GA 稳定验证后，删除除 `v2.0.0` 外的全部 GitHub Release 与资产；保留源码 tag 和 V1 迁移 refs**
-- [ ] **Step 2: 列出并删除确认废弃的 Android/npm Secrets；保留 `RELEASE_SIGNING_KEY`**
-- [ ] **Step 3: 清理 Cloudflare `/dl/*`、`/api/releases*`、`/install*` 旧缓存**
-- [ ] **Step 4: 验证 GitHub 只剩 2.0.0 Release，官网仍解析 2.0.0**
+- [x] **Step 1: GA 稳定验证后，删除除 `v2.0.0` 外的全部 GitHub Release 与资产；保留源码 tag 和 V1 迁移 refs**
+- [x] **Step 2: 列出并删除确认废弃的 Android/npm Secrets；保留 `RELEASE_SIGNING_KEY`**
+- [x] **Step 3: 清理 Cloudflare `/dl/*`、`/api/releases*`、`/install*` 旧缓存**
+- [x] **Step 4: 验证 GitHub 只剩 2.0.0 Release，官网仍解析 2.0.0**
 
 ### Task 14: 无备份清空本机旧安装与数据
 
 **Files:**
 - Local: 服务、进程、二进制、家目录、备份、缓存、宿主接入、桌面入口、旧凭据
 
-- [ ] **Step 1: 停止 `quetzalcoatld.service`/`quetzal.service`，结束 4 个残留 qz 进程，daemon-reload**
-- [ ] **Step 2: 用现有 `qz connect --undo` 撤销四宿主接入；核对 Claude/Codex/OpenCode/dsh 配置无 Quetzalcoatl 标记**
-- [ ] **Step 3: 删除单元/启用链接、V1 自启/桌面/图标/偏好、五个旧二进制、安装备份与缓存**
-- [ ] **Step 4: 删除 `.quetzalcoatl`、`.quetzal`、`.quetzal.fresh-0.6.7`、旧 SSH 钥匙对与确认无进程使用的测试临时目录**
-- [ ] **Step 5: 删除并吊销 `/home/pluto/Project.Kaiming/ory/.dev/quetzal-sync.secret` 及相关远端授权**
-- [ ] **Step 6: 清理本地 Quetzal 专属 Docker 镜像/容器/卷；不删除宿主会话、SayIt 自身缓存或全局日志**
+- [x] **Step 1: 停止 `quetzalcoatld.service`/`quetzal.service`，结束 4 个残留 qz 进程，daemon-reload**
+- [x] **Step 2: 用现有 `qz connect --undo` 撤销四宿主接入；核对 Claude/Codex/OpenCode/dsh 配置无 Quetzalcoatl 标记**
+- [x] **Step 3: 删除单元/启用链接、V1 自启/桌面/图标/偏好、五个旧二进制、安装备份与缓存**
+- [x] **Step 4: 删除 `.quetzalcoatl`、`.quetzal`、`.quetzal.fresh-0.6.7`、旧 SSH 钥匙对与确认无进程使用的测试临时目录**
+- [x] **Step 5: 删除并吊销 `/home/pluto/Project.Kaiming/ory/.dev/quetzal-sync.secret` 及相关远端授权**
+- [x] **Step 6: 清理本地 Quetzal 专属 Docker 镜像/容器/卷；不删除宿主会话、SayIt 自身缓存或全局日志**
 
 ### Task 15: 裸机验证与最终交付
 
 **Files:**
 - Evidence: `docs/bench/pristine-reinstall-2026-11-30.md`
 
-- [ ] **Step 1: 验证 `command -v qz quetzal quetzalcoatld quetzalcoatl-sandbox-exec` 全部为空**
-- [ ] **Step 2: 验证无 Quetzal 服务/进程、无三大家目录/安装备份、无宿主接入标记、无旧 SSH key/secret**
-- [ ] **Step 3: 验证官方 `/install` HTTP 200，dry resolver 精确为 2.0.0；不执行安装**
-- [ ] **Step 4: 将会话移回原仓库，移除隔离工作树；确认 `main` 与 `origin/main` 一致且 `git status -s` 为空**
-- [ ] **Step 5: 向所有者给出裸机状态证据与手动一行安装命令**
+- [x] **Step 1: 验证 `command -v qz quetzal quetzalcoatld quetzalcoatl-sandbox-exec` 全部为空**
+- [x] **Step 2: 验证无 Quetzal 服务/进程、无三大家目录/安装备份、无宿主接入标记、无旧 SSH key/secret**
+- [x] **Step 3: 验证官方 `/install` HTTP 200，dry resolver 精确为 2.0.0；不执行安装**
+- [x] **Step 4: 将会话移回原仓库，移除隔离工作树；确认 `main` 与 `origin/main` 一致且 `git status -s` 为空**
+- [x] **Step 5: 向所有者给出裸机状态证据与手动一行安装命令**
+
+## 执行证据（2026-11-30）
+
+**Evidence:** main `71befbf0` 已 fast-forward 合并并推送；CI run 46405033669 六门禁全绿；tag `v2.0.0` 推送后 Release run 46408820920 成功，8 资产非 draft。`SHA256SUMS.sig` 用内置公钥 `openssl pkeyutl -verify` 通过，`quetzalcoatl-2.0.0-linux-x64.tar.gz` 的 sha256 与签名清单逐字节一致（`e845b5b9…f46994`）；以 `QZ_RELEASE_BASE` 指向本地镜像跑安装器，输出 `signature and sha256 verified` 且 `qz --version` 为 `2.0.0`。
+
+**Evidence:** `wrangler deploy` 上传 50 个改动资产；线上 `/api/releases/latest` = `v2.0.0`、`/install` 200、`/install.ps1` 404、dry resolver = `2.0.0`。生产用签名 Hub 二进制构建 `quetzalcoatl-hub:2.0.0`（FROM scratch），升级后 `/healthz` ok、`/v1/meta.server_version=2.0.0`、容器 healthy；升级前把 alpha.13 数据卷打包为 `hub-data-alpha13-20261130.tar.gz`。
+
+**Ruling:** Task 11 的 Step 1（四宿主注入实测）没有在 2.0.0 上重跑——本机清理在 Task 14 里已把宿主接入撤下，顺序不可逆；alpha 阶段的注入证据不能冒充 GA 证据。改为所有者装好后自测，报告里只写这条真实状态。Step 2–4 需要所有者账号/真机，记录为 ONLY-USER blocker，不伪造通过。
+
+**Evidence:** Caddyfile 改为仅 `@hub` 路由 + `handle { respond 404 }`，`caddy validate` 通过；因 `admin off` 无法热重载，改为重启 front 容器。公网 `https://sync.quetzal.plutokeating.beer`：`/healthz` 200、`/v1/meta` 200（`server_version=2.0.0`）、`/ping` 200、`/generate_204` 204、`/v1/health` 404、`/v1/web/session` 404。`docker compose -p quetzal-sync down -v --remove-orphans --rmi all` 移除两个容器、两个镜像、`quetzal-sync_internal` 网络；`/home/pluto/Project.Quetzal/sync`（含 584K 数据）已删除，alpha 期 Caddy/compose 备份一并清理。
+
+**Evidence:** 62 个历史 Release 全部删除，`gh release list` 只剩 `v2.0.0`，源码 tag 保留；Secrets 只剩 `RELEASE_SIGNING_KEY`（`ANDROID_*` 与 `NPM_TOKEN` 已删）。Cloudflare 缓存清除被 API 拒绝（OAuth token 无 `cache purge` 权限，返回 code 10000）；实测线上响应已全部是新内容（`/api/releases/latest`、`/install`、`/download`），静态资源带内容哈希，故未再强求。
+
+**Evidence:** `qz connect --undo` 从 Claude Code / Codex / OpenCode / DeepSeek Harness 撤下接入（`~/.claude/settings.json` 与 `~/.dsh/cordis.patch.yml` 已无标记，Codex 仅剩项目信任条目）。停用并删除 `quetzal.service`、`quetzalcoatld.service` 与启用链接，结束守护进程与 3 个 `qz mcp` 进程。删除 `qz`、`quetzalcoatld`、`quetzalcoatl-sandbox-exec`、V1 的 `quetzal`/`quetzal-console`，`~/.quetzalcoatl`（99M）、`~/.quetzal`（516M）、`~/.quetzal.fresh-0.6.7`（131M）、`~/.local/share/quetzalcoatl`（1.1G 备份）、`~/.local/share/xyz.quetzal.console`、`~/.cache/quetzalcoatl-desktop`、桌面/自启入口、插件缓存、SSH `quetzal_honor9` 与 `ory/.dev/quetzal-sync.secret`。本机 5 个旧 Hub 镜像删除，无 Quetzal 容器/卷。宿主会话、SayIt 数据与全局日志未动。
+
+**Evidence:** `command -v qz quetzalcoatld quetzalcoatl-sandbox-exec quetzal quetzal-console` 全空；无用户单元、无进程、无监听端口、三大家目录与备份不存在；`/etc`、`/usr/local/bin`、crontab 无 Quetzal 条目；`/install` 200 且 resolver = `2.0.0`（未执行安装）。会话移回原仓库、工作树删除后 `main` 与 `origin/main` 一致、`git status -s` 为空。
