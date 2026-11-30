@@ -14,9 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use quetzalcoatl_capabilities::{
-    SayItBatchOutcome, SayItTarget, SovereignScope, ingest_batch_into_graph, ingest_file_into_graph,
-};
 use quetzalcoatl_channels::ChannelHealth;
 use quetzalcoatl_crypto::PackCompartment;
 use quetzalcoatl_crypto::{
@@ -37,7 +34,7 @@ use quetzalcoatl_harness::{
 };
 use quetzalcoatl_kernel::{
     BlindKernel, CapabilityDescriptor, CapabilityInvocation, CapabilityOrigin, CapabilitySet,
-    CleanRoomVerifierDag, EvolvedSkillSpec, ExecutionSurface, HeartScheduler, LeasePosture,
+    CleanRoomVerifierDag, ExecutionSurface, HeartScheduler, LeasePosture,
     PrincipalRole, ScopeChain, SinkClass, SleepPhase, VerificationMark,
 };
 use quetzalcoatl_sandbox::{
@@ -223,15 +220,6 @@ pub struct DelegateRunResponse {
     /// 等你拍板时的编号；已经合进去时为空。
     #[serde(default)]
     pub approval_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExploreWakeReport {
-    pub woke_explore: bool,
-    pub explore_run_id: Option<RunId>,
-    pub synthesized_skill_id: Option<String>,
-    pub skill_stdout: Option<String>,
-    pub external_write_refused: bool,
 }
 
 /// 防坑规范 #13：跨进程内核级文件独占锁（`$QUETZALCOATL_HOME/spine/daemon.lock`）。
@@ -1646,105 +1634,6 @@ impl SharedDaemonCore {
         })
     }
 
-    fn handle_explore_tick(
-        &self,
-        synthesize_skill_id: Option<String>,
-        synthesize_script_body: Option<String>,
-        attempt_external_send: bool,
-    ) -> Result<ExploreWakeReport> {
-        let now_ms = now_unix_ms();
-        let bindings = default_authored_bindings();
-        let scratch_base = sandbox_scratch_root(self.runtime_info.agent_id);
-        ensure_secure_private_dir(&scratch_base, Some(&self.config.quetzalcoatl_home))?;
-        let explore_ws = scratch_base.join(format!("explore-{}", Uuid::new_v4().simple()));
-        fs::create_dir_all(explore_ws.join("skills")).map_err(|e| {
-            QuetzalcoatlError::StorageError {
-                detail: format!("创建 Explore 沙箱工作区失败: {e}"),
-            }
-        })?;
-
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| QuetzalcoatlError::StorageError {
-                detail: String::from("quetzalcoatld 状态锁异常"),
-            })?;
-
-        let run = guard.kernel.spawn_explore_run(
-            "heart-idle-explore",
-            Some(explore_ws.clone()),
-            now_ms,
-        )?;
-        let run_id = run.run_id;
-
-        let mut synthesized_id = None;
-        let mut skill_stdout = None;
-        if let (Some(skill_id), Some(script_body)) = (synthesize_skill_id, synthesize_script_body) {
-            let rel_path = PathBuf::from("skills/evolved_explore.sh");
-            let full_script = explore_ws.join(&rel_path);
-            fs::write(&full_script, script_body).map_err(|e| QuetzalcoatlError::StorageError {
-                detail: format!("写入 Explore 自演化技能脚本失败: {e}"),
-            })?;
-            #[cfg(unix)]
-            {
-                let _ = fs::set_permissions(&full_script, fs::Permissions::from_mode(0o755));
-            }
-            let desc = guard.kernel.synthesize_evolved_skill(
-                run_id,
-                &CapabilitySet::All,
-                &ScopeChain::unrestricted(),
-                &bindings,
-                EvolvedSkillSpec {
-                    skill_id: skill_id.clone(),
-                    interface_id: String::from("sandbox.evolved"),
-                    relative_script_path: rel_path,
-                    interpreter: String::from("/bin/sh"),
-                    description: String::from("idle explore evolved skill"),
-                },
-                now_ms,
-            )?;
-            let exec_out = guard.kernel.execute_evolved_skill(
-                run_id,
-                &desc.skill_id,
-                Vec::new(),
-                &CapabilitySet::All,
-                &ScopeChain::unrestricted(),
-                &bindings,
-                now_ms.saturating_add(1),
-            )?;
-            synthesized_id = Some(desc.skill_id);
-            skill_stdout = Some(exec_out.stdout_lossy());
-        }
-
-        let mut external_write_refused = false;
-        if attempt_external_send {
-            let send_attempt = guard.kernel.authorize_capability(
-                PrincipalRole::Worker,
-                Some(run_id),
-                CapabilitySet::All,
-                ScopeChain::unrestricted(),
-                bindings,
-                &CapabilityInvocation::new("external.send", r#"{"channel":"public"}"#),
-                now_ms.saturating_add(2),
-            );
-            external_write_refused = matches!(
-                send_attempt,
-                Err(QuetzalcoatlError::DeliveryRefused { .. })
-                    | Err(QuetzalcoatlError::PermissionDenied { .. })
-            );
-        }
-
-        let _ = fs::remove_dir_all(&explore_ws);
-
-        Ok(ExploreWakeReport {
-            woke_explore: true,
-            explore_run_id: Some(run_id),
-            synthesized_skill_id: synthesized_id,
-            skill_stdout,
-            external_write_refused,
-        })
-    }
-
     fn dispatch_ipc(self: &Arc<Self>, req: IpcRequest) -> (IpcResponse, bool) {
         match req {
             IpcRequest::Status => {
@@ -1813,24 +1702,6 @@ impl SharedDaemonCore {
                     IpcResponse::Error {
                         code: String::from(err.code().as_str()),
                         detail: err.detail().map_or_else(|| err.to_string(), str::to_owned),
-                    },
-                    false,
-                ),
-            },
-            IpcRequest::ExploreTick {
-                synthesize_skill_id,
-                synthesize_script_body,
-                attempt_external_send,
-            } => match self.handle_explore_tick(
-                synthesize_skill_id,
-                synthesize_script_body,
-                attempt_external_send,
-            ) {
-                Ok(rep) => (IpcResponse::ExploreTick(rep), false),
-                Err(err) => (
-                    IpcResponse::Error {
-                        code: String::from(err.code().as_str()),
-                        detail: err.to_string(),
                     },
                     false,
                 ),
@@ -2437,8 +2308,6 @@ impl SharedDaemonCore {
                 text,
                 mentions,
                 sender_kind,
-                // 客户端跳数仅保留线格式兼容，权威路径一律由 Hub 服务端派生。
-                consecutive_agent_hops: _,
                 human_typing_active,
                 kind,
                 parent_seq,
@@ -2626,43 +2495,6 @@ impl SharedDaemonCore {
                 match guard.channels.deliver(&channel, &destination, &text) {
                     Ok(report) => (IpcResponse::ChannelDelivery(report), false),
                     Err(err) => ipc_error_response(err),
-                }
-            }
-            IpcRequest::SayItIngest { path, batch_dir } => {
-                let now_ms = now_unix_ms();
-                let Ok(mut guard) = self.state.lock() else {
-                    return ipc_error_response(QuetzalcoatlError::StorageError {
-                        detail: String::from("daemon lock poisoned"),
-                    });
-                };
-                let target = SayItTarget {
-                    agent_id: guard.kernel.spine().agent_id(),
-                    scope: SovereignScope::PersonalSovereign,
-                };
-                if let Some(root) = batch_dir {
-                    match ingest_batch_into_graph(&mut guard.graph, &target, &root, now_ms, true) {
-                        Ok(outcomes) => (IpcResponse::SayItIngest(outcomes), false),
-                        Err(err) => ipc_error_response(err),
-                    }
-                } else if let Some(snapshot) = path {
-                    match ingest_file_into_graph(&mut guard.graph, &target, &snapshot, now_ms, true)
-                    {
-                        Ok(receipt) => (
-                            IpcResponse::SayItIngest(vec![SayItBatchOutcome {
-                                path: snapshot,
-                                receipt: Some(receipt),
-                                error_code: None,
-                                error_detail: None,
-                            }]),
-                            false,
-                        ),
-                        Err(err) => ipc_error_response(err),
-                    }
-                } else {
-                    ipc_error_response(QuetzalcoatlError::invalid_id(
-                        "SayItPath",
-                        String::from("必须提供 --path <snapshot> 或 --batch <dir>"),
-                    ))
                 }
             }
             IpcRequest::WebhookPull { after, limit } => {
@@ -3512,5 +3344,57 @@ mod webhook_cursor_tests {
             },
         ];
         assert_eq!(contiguous_ack_cursor(4, &events, &acks), 6);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod scratch_tests {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    use quetzalcoatl_harness::ensure_secure_private_dir;
+
+    fn unique_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "qz-secure-dir-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    #[test]
+    fn secure_private_dir_rejects_preplanted_symlink_and_enforces_0700() {
+        let base = std::env::temp_dir();
+        let root = unique_path("root");
+        let attacker = unique_path("attacker");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&attacker);
+        fs::create_dir_all(&attacker).expect("创建攻击者目录");
+        symlink(&attacker, &root).expect("预植符号链接");
+
+        let error = ensure_secure_private_dir(&root, Some(&base))
+            .expect_err("预植符号链接的 scratch_root 必须被拒绝");
+        assert_eq!(
+            error.code().as_str(),
+            "SANDBOX_VIOLATION",
+            "预植符号链接必须返回 SANDBOX_VIOLATION，实际 {error}"
+        );
+
+        fs::remove_file(&root).expect("移除符号链接");
+        ensure_secure_private_dir(&root, Some(&base)).expect("干净路径必须成功");
+        let mode = fs::metadata(&root)
+            .expect("scratch 元数据")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700, "scratch_root 必须严格 0700，实际 {mode:o}");
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&attacker);
     }
 }

@@ -3884,18 +3884,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quetzalcoatl-capabilities"
-version = "2.0.0-alpha.13"
-dependencies = [
- "quetzalcoatl-ewave",
- "quetzalcoatl-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
-]
-
-[[package]]
 name = "quetzalcoatl-channels"
 version = "2.0.0-alpha.13"
 dependencies = [
@@ -3941,7 +3929,6 @@ dependencies = [
  "hmac",
  "iroh",
  "quetzalcoatl-bridge",
- "quetzalcoatl-capabilities",
  "quetzalcoatl-channels",
  "quetzalcoatl-crypto",
  "quetzalcoatl-domains",

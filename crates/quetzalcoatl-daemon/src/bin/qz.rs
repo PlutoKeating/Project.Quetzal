@@ -2119,97 +2119,19 @@ fn run_sayit_link(action: &str, args: &[String]) -> Result<()> {
 }
 
 fn run_sayit(args: &[String]) -> Result<()> {
-    if let Some(action) = args
-        .first()
-        .map(String::as_str)
-        .filter(|a| matches!(*a, "connect" | "pull" | "disconnect"))
-    {
-        return run_sayit_link(action, &args[1..]);
-    }
-    let mut home: Option<PathBuf> = None;
-    let mut json_mode = false;
-    let mut path: Option<PathBuf> = None;
-    let mut batch_dir: Option<PathBuf> = None;
-    let mut action: Option<String> = None;
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => json_mode = true,
-            "--home" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| QuetzalcoatlError::StorageError {
-                    detail: String::from("--home 缺少目录参数"),
-                })?;
-                home = Some(PathBuf::from(v));
-            }
-            "--path" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| QuetzalcoatlError::StorageError {
-                    detail: String::from("--path 缺少快照路径"),
-                })?;
-                path = Some(PathBuf::from(v));
-            }
-            "--batch" => {
-                i += 1;
-                let v = args.get(i).ok_or_else(|| QuetzalcoatlError::StorageError {
-                    detail: String::from("--batch 缺少目录参数"),
-                })?;
-                batch_dir = Some(PathBuf::from(v));
-            }
-            "ingest" => action = Some(String::from("ingest")),
-            other => {
-                return Err(QuetzalcoatlError::StorageError {
-                    detail: format!("未知选项: {other}"),
-                });
-            }
-        }
-        i += 1;
-    }
-    if action.as_deref() != Some("ingest") {
-        return Err(QuetzalcoatlError::StorageError {
-            detail: String::from("用法: qz sayit ingest --path <snapshot> [--batch <dir>]"),
-        });
-    }
-    if path.is_none() && batch_dir.is_none() {
+    let Some(action) = args.first().map(String::as_str) else {
         return Err(QuetzalcoatlError::invalid_id(
-            "SayItPath",
-            String::from("必须提供 --path <snapshot> 或 --batch <dir>"),
+            "qz sayit",
+            "sayit 需要子命令: connect | pull | disconnect",
+        ));
+    };
+    if !matches!(action, "connect" | "pull" | "disconnect") {
+        return Err(QuetzalcoatlError::invalid_id(
+            "qz sayit",
+            format!("未知 sayit 子命令 {action}（支持 connect / pull / disconnect）"),
         ));
     }
-    let qz_home = resolve_quetzalcoatl_home(home);
-    let client = require_daemon(&qz_home)?;
-    match client.call(&IpcRequest::SayItIngest { path, batch_dir })? {
-        IpcResponse::SayItIngest(outcomes) => {
-            if json_mode {
-                print_json(&outcomes)?;
-            } else {
-                for outcome in &outcomes {
-                    if let Some(receipt) = &outcome.receipt {
-                        println!(
-                            "{}: {} (branches +{}, leaves +{}, reembed_queued={})",
-                            outcome.path.display(),
-                            receipt.status,
-                            receipt.added_branches,
-                            receipt.added_leaves,
-                            receipt.queued_reembed
-                        );
-                    } else {
-                        println!(
-                            "{}: {} {}",
-                            outcome.path.display(),
-                            outcome.error_code.as_deref().unwrap_or("ERROR"),
-                            outcome.error_detail.as_deref().unwrap_or("")
-                        );
-                    }
-                }
-            }
-            Ok(())
-        }
-        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
-        other => Err(QuetzalcoatlError::StorageError {
-            detail: format!("未知的 IPC 响应: {other:?}"),
-        }),
-    }
+    run_sayit_link(action, &args[1..])
 }
 
 fn run_webhook(args: &[String]) -> Result<()> {
@@ -3055,7 +2977,6 @@ fn run_group(args: &[String]) -> Result<()> {
     let mut text = String::new();
     let mut identity: Option<String> = None;
     let mut mentions: Vec<Mention> = Vec::new();
-    let mut hops: u32 = 0;
     let mut kind = String::from("message");
     let mut parent_seq: u64 = 0;
     let mut ciphertext: Option<String> = None;
@@ -3180,14 +3101,6 @@ fn run_group(args: &[String]) -> Result<()> {
                 kind: MentionKind::AllHumans,
                 target_agent_id: None,
             }),
-            "--hops" => {
-                i += 1;
-                hops = rest
-                    .get(i)
-                    .ok_or_else(|| QuetzalcoatlError::invalid_id("--hops", "缺少跳数"))?
-                    .parse::<u32>()
-                    .map_err(|err| QuetzalcoatlError::invalid_id("--hops", err.to_string()))?;
-            }
             "--kind" => {
                 i += 1;
                 kind = rest
@@ -3344,7 +3257,6 @@ fn run_group(args: &[String]) -> Result<()> {
             text,
             mentions,
             sender_kind,
-            consecutive_agent_hops: hops,
             human_typing_active: human_typing,
             kind,
             parent_seq,

@@ -568,33 +568,6 @@ echo 'QZ_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tests
         other => return Err(format!("预期返回 DelegateRun 响应，实际收到: {other:?}").into()),
     }
 
-    // 6. 闲置期生物钟唤醒 `Explore Run`：沙箱内即时合成并运行本地技能成功，外发写动作被硬拒
-    let explore_res = ipc.call(&IpcRequest::ExploreTick {
-        synthesize_skill_id: Some(String::from("skill.local_digest")),
-        synthesize_script_body: Some(String::from("#!/bin/sh\necho 'evolved-skill-ok'\n")),
-        attempt_external_send: true,
-    })?;
-    match explore_res {
-        IpcResponse::ExploreTick(rep) => {
-            assert!(rep.woke_explore);
-            assert_eq!(
-                rep.synthesized_skill_id.as_deref(),
-                Some("skill.local_digest")
-            );
-            assert!(
-                rep.skill_stdout
-                    .as_deref()
-                    .unwrap_or("")
-                    .contains("evolved-skill-ok")
-            );
-            assert!(
-                rep.external_write_refused,
-                "Explore Run 必须硬剥夺一切外部通道写权限"
-            );
-        }
-        other => return Err(format!("预期返回 ExploreTick，实际收到: {other:?}").into()),
-    }
-
     // 7. 在线执行 `qz export`（经本地 IPC 无锁冲突导出）
     let online_zip = tmp.path().join("online_export.zip");
     let export_online_out = Command::new(&qz_bin)
@@ -864,62 +837,5 @@ echo '{{"type":"step_finish","part":{{"reason":"stop"}}}}'
 
     daemon.shutdown()?;
 
-    Ok(())
-}
-
-#[test]
-fn regression_r2_daemon_scratch_root_rejects_preplanted_symlink_and_enforces_0700() -> TestResult {
-    let tmp = TempDirGuard::new("qz_r2_scratch_symlink")?;
-    let qz_home = tmp.path().join("qz_home");
-    let mut daemon = QuetzalcoatlDaemon::start(DaemonConfig::new(qz_home))?;
-    let agent_id = daemon.runtime_info().agent_id;
-    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
-
-    #[cfg(unix)]
-    if Path::new("/var/tmp").is_dir() {
-        let scratch_path = PathBuf::from(format!("/var/tmp/quetzalcoatl-scratch-{agent_id}"));
-        let _ = fs::remove_dir_all(&scratch_path);
-        let _ = fs::remove_file(&scratch_path);
-
-        let attacker_target = tmp.path().join("attacker_controlled");
-        fs::create_dir_all(&attacker_target)?;
-        std::os::unix::fs::symlink(&attacker_target, &scratch_path)?;
-
-        let poisoned_res = client.call(&IpcRequest::ExploreTick {
-            synthesize_skill_id: None,
-            synthesize_script_body: None,
-            attempt_external_send: false,
-        })?;
-        let _ = fs::remove_file(&scratch_path);
-        match poisoned_res {
-            IpcResponse::Error { code, .. } => {
-                assert_eq!(
-                    code, "SANDBOX_VIOLATION",
-                    "/var/tmp 临时沙箱目录被预植符号链接时必须返回 SANDBOX_VIOLATION"
-                );
-            }
-            other => {
-                return Err(
-                    format!("预植符号链接 scratch_root 必须被拒绝，实际返回: {other:?}").into(),
-                );
-            }
-        }
-
-        let clean_res = client.call(&IpcRequest::ExploreTick {
-            synthesize_skill_id: None,
-            synthesize_script_body: None,
-            attempt_external_send: false,
-        })?;
-        assert!(matches!(clean_res, IpcResponse::ExploreTick(_)));
-        let scratch_meta = fs::symlink_metadata(&scratch_path)?;
-        assert!(!scratch_meta.file_type().is_symlink());
-        assert_eq!(
-            scratch_meta.permissions().mode() & 0o077,
-            0,
-            "/var/tmp scratch_root 权限必须严格为 0700（零组/其他用户权限）"
-        );
-    }
-
-    daemon.shutdown()?;
     Ok(())
 }

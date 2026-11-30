@@ -1264,13 +1264,16 @@ fn two_idle_daemons_dial_via_hub_discovery_and_converge_peer_only_after_hub_loss
     hub.kill();
     thread::sleep(Duration::from_millis(200));
 
-    match client_a.call(&IpcRequest::ExploreTick {
-        synthesize_skill_id: Some(String::from("skill.peer_convergence")),
-        synthesize_script_body: Some(String::from("#!/bin/sh\necho peer-convergence\n")),
-        attempt_external_send: false,
+    let convergence_note = tmp.path().join("peer-convergence.md");
+    fs::write(
+        &convergence_note,
+        "# 同步\nHub 下线后由 P2P 直连合入的新事件。\n",
+    )?;
+    match client_a.call(&IpcRequest::ImportNotes {
+        paths: vec![convergence_note],
     })? {
-        IpcResponse::ExploreTick(rep) => assert!(rep.woke_explore),
-        other => return Err(format!("unexpected explore response: {other:?}").into()),
+        IpcResponse::ImportNotes(report) => assert!(report.added > 0),
+        other => return Err(format!("unexpected import response: {other:?}").into()),
     }
 
     let deadline = Instant::now() + Duration::from_secs(30);

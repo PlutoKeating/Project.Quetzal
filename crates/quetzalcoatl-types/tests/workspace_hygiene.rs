@@ -508,3 +508,54 @@ fn frozen_voice_surface_is_absent_from_production() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn deprecated_ipc_and_placeholder_capabilities_are_absent() -> TestResult {
+    let root = repo_root()?;
+    for removed in [
+        "crates/quetzalcoatl-capabilities",
+        "packages/capabilities/sayit-ingestor",
+        "packages/capabilities/deliverables",
+        "packages/capabilities/web-research",
+        "packages/capabilities/doc-reader",
+        "packages/capabilities/hands-desktop",
+        "packages/capabilities/artifacts",
+    ] {
+        assert!(!root.join(removed).exists(), "废弃路径仍存在: {removed}");
+    }
+
+    let workspace = fs::read_to_string(root.join("Cargo.toml"))?;
+    assert!(!workspace.contains("quetzalcoatl-capabilities"));
+    let daemon_manifest = fs::read_to_string(root.join("crates/quetzalcoatl-daemon/Cargo.toml"))?;
+    assert!(!daemon_manifest.contains("quetzalcoatl-capabilities"));
+
+    let checks: &[(&str, &[&str])] = &[
+        (
+            "crates/quetzalcoatl-daemon/src/local_ipc.rs",
+            &["ExploreTick", "SayItIngest", "consecutive_agent_hops"],
+        ),
+        (
+            "crates/quetzalcoatl-daemon/src/daemon.rs",
+            &[
+                "handle_explore_tick",
+                "SayItIngest",
+                "ingest_batch_into_graph",
+                "ingest_file_into_graph",
+            ],
+        ),
+        (
+            "crates/quetzalcoatl-daemon/src/bin/qz.rs",
+            &["ExploreTick", "sayit ingest", "--hops"],
+        ),
+    ];
+    for (relative, forbidden) in checks {
+        let source = fs::read_to_string(root.join(relative))?;
+        for needle in *forbidden {
+            assert!(
+                !source.contains(needle),
+                "废弃 IPC/CLI 仍存在于 {relative}: {needle}"
+            );
+        }
+    }
+    Ok(())
+}

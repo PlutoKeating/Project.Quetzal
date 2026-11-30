@@ -82,12 +82,12 @@
 - Removes: `ExploreTick`、`GroupSend.consecutive_agent_hops`、`SayItIngest`、`qz sayit ingest`。
 - Preserves: `ExploreNow`、`ReflectNow`、Hub 权威跳数、`sayit connect/pull/disconnect`。
 
-- [ ] **Step 1: 为删除的方法/字段/命令增加编译期或静态失败断言**
-- [ ] **Step 2: 将 `ExploreTick` 仍有效的权限、Outbox、技能执行断言迁移到 `ExploreNow`/kernel/sandbox 测试**
-- [ ] **Step 3: 删除旧请求、响应、处理函数、CLI 解析与占位能力 crate/package**
-- [ ] **Step 4: 更新 daemon Cargo 依赖与 `Cargo.lock`**
-- [ ] **Step 5: 运行 daemon/group/kernel 测试与 `qz --help` 文档门禁**
-- [ ] **Step 6: 提交**
+- [x] **Step 1: 为删除的方法/字段/命令增加编译期或静态失败断言**
+- [x] **Step 2: 将 `ExploreTick` 仍有效的权限、Outbox、技能执行断言迁移到 `ExploreNow`/kernel/sandbox 测试**
+- [x] **Step 3: 删除旧请求、响应、处理函数、CLI 解析与占位能力 crate/package**
+- [x] **Step 4: 更新 daemon Cargo 依赖与 `Cargo.lock`**
+- [x] **Step 5: 运行 daemon/group/kernel 测试与 `qz --help` 文档门禁**
+- [x] **Step 6: 提交**
 
 ### Task 4: 移除未接入 bridge 与 CI/忽略残留
 

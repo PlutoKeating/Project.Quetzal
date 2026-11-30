@@ -176,7 +176,7 @@ qz pair start         # 抗量子 X-Wing 设备配对
 qz group list         # openmls 群房间
 qz channel list       # 七大通道族
 qz domain list        # 五大领域包
-qz sayit ingest --path ./snapshot
+qz sayit connect
 qz webhook status
 ```
 

@@ -23,13 +23,10 @@ use quetzalcoatl_spine::V1ImportReport;
 use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
-use quetzalcoatl_capabilities::SayItBatchOutcome;
 use quetzalcoatl_channels::{ChannelHealth, DeliveryReport};
 use quetzalcoatl_fabric::WebhookIngressStatus;
 
-use crate::daemon::{
-    DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest, DelegateRunResponse, ExploreWakeReport,
-};
+use crate::daemon::{DaemonRuntimeInfo, DaemonStatus, DelegateRunRequest, DelegateRunResponse};
 use crate::fabric::{
     FabricLoginRequest, FabricLoginResult, FabricNodesReport, FabricPairApproveResult,
     FabricPairJoinResult, FabricPairStartResult, FabricRevokeResult,
@@ -88,11 +85,6 @@ pub enum IpcRequest {
     Agents,
     /// 委派一次受管运行（宿主在隔离 worktree 里完成任务并经洁净室验收）。
     DelegateRun(DelegateRunRequest),
-    ExploreTick {
-        synthesize_skill_id: Option<String>,
-        synthesize_script_body: Option<String>,
-        attempt_external_send: bool,
-    },
     /// 用户自己的宿主会话开始（含恢复、清空、压缩之后）：取回要送进去的核心。
     HostSessionStart {
         host: String,
@@ -341,11 +333,6 @@ pub enum IpcRequest {
         destination: Option<String>,
         text: String,
     },
-    /// `qz sayit ingest --path <snapshot>` 或 `--batch <dir>`。
-    SayItIngest {
-        path: Option<PathBuf>,
-        batch_dir: Option<PathBuf>,
-    },
     /// `qz webhook pull`：拉取、解封、落盘并确认 Hub 密封信封。
     WebhookPull {
         after: i64,
@@ -373,8 +360,6 @@ pub enum IpcRequest {
         text: String,
         mentions: Vec<Mention>,
         sender_kind: GroupSenderWire,
-        /// 已废弃的客户端跳数（仅兼容旧客户端；权威跳数由 Hub 服务端派生）。
-        consecutive_agent_hops: u32,
         human_typing_active: bool,
         kind: String,
         parent_seq: u64,
@@ -402,7 +387,6 @@ pub enum IpcResponse {
     Status(Box<DaemonStatus>),
     Agents(DiscoveryReport),
     DelegateRun(Box<DelegateRunResponse>),
-    ExploreTick(ExploreWakeReport),
     /// 要送进宿主会话的文字；为空串表示这一次什么都不带。
     HostContext {
         context: String,
@@ -475,8 +459,6 @@ pub enum IpcResponse {
     ChannelUpdate(ChannelHealth),
     /// 单次通道出站投递回执。
     ChannelDelivery(DeliveryReport),
-    /// SayIt 吸纳结果（单文件或批量）。
-    SayItIngest(Vec<SayItBatchOutcome>),
     /// Webhook 拉取/解封/落盘/确认回执。
     WebhookPull(crate::webhook::WebhookPullReport),
     /// Webhook 入站 key 与队列状态。
