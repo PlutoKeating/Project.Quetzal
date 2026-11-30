@@ -26,14 +26,18 @@
 - 窗口尺寸、最大化状态与上次停留页写在 `$XDG_CONFIG_HOME/quetzalcoatl-desktop/desktop.json`；
   位置交给 Wayland/合成器，客户端不指定绝对坐标。
 
-## 3. 构建与运行
+## 3. 安装、构建与运行
 
-系统依赖：GTK 4.14+、libadwaita 1.9+。
+官方 Linux 安装器（install）会把桌面端放到 `~/.local/bin`，并写入 `.desktop` 桌面入口。
+系统依赖：GTK 4.14+、动态链接 `libadwaita-1`（LGPL-2.1）。
 
 ```bash
 cargo build -p quetzalcoatl-desktop --release
+cargo install --path surfaces/linux --locked   # 可选：安装到 ~/.cargo/bin
 ./target/release/quetzalcoatl-desktop
 ```
+
+九页快捷键：`Ctrl+1` 到 `Ctrl+9` 切换页面，`Ctrl+R` 重读。
 
 无头自检：
 

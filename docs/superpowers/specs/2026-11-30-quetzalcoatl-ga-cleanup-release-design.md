@@ -50,7 +50,7 @@ macOS 与 Windows 仅保留源码与最小治理外壳，不作为 GA 安装平�
 3. 全门禁通过后合并并推送 `main`，打 `v2.0.0` tag，发布签名 Release。
 4. 部署 Cloudflare Worker；确认 `/api/releases/latest == v2.0.0`，安装器解析到 `2.0.0`，签名与 SHA256 可验证。
 5. 用签名 Hub 二进制构建生产镜像，保留 V2 数据卷与 `hub.env`，升级官方 Hub 到 2.0.0。
-6. V2 健康与元信息验证后，移除生产 Caddy 的 V1 回退路由、V1/coturn 容器、Comose 项目、镜像、卷与 `/home/pluto/Project.Quetzal/sync` 数据/源码目录。
+6. V2 健康与元信息验证后，移除生产 Caddy 的 V1 回退路由、V1/coturn 容器、Compose 项目、镜像、卷与 `/home/pluto/Project.Quetzal/sync` 数据/源码目录。
 7. 删除除 `v2.0.0` 外的全部 GitHub Release 与资产；保留源码标签和 V1 迁移 refs。清理 Cloudflare 旧 `/dl/*` 与 `/api/releases*` 缓存。
 
 ## 5. 本机裸机策略
