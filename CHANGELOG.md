@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- 新增 Windows arm64 完整运行时、Velopack 安装器与发布资产；与 x64 一样在 ARM64 运行器上完成静默安装校验。
+- 安装文档与安全文档移除“Windows 只有源码”的旧陈述；下载页同时提供 Windows x64 与 arm64。
+- 发布演练改为按磁盘布局校验 Windows 安装，正式版才比对版本号，避免演练版本与工作区版本不一致导致误判。
+
 ## 2.1.0
 
 - DeepSeek Harness 接入改为标准 dsh bundle（`@quetzalcoatl/dsh-bundle`），由 `dsh plugin --profile <p> add` 安装与移除；旧的家目录补丁与模板插件在首次连接时清理。
