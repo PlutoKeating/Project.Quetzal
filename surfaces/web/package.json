@@ -1,6 +1,6 @@
 {
   "name": "@quetzalcoatl/web",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "private": true,
   "type": "module",
   "description": "Quetzalcoatl 治理面（Web）：只有看和签",

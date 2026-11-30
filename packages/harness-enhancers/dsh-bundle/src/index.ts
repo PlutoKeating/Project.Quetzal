@@ -26,9 +26,13 @@ import {
 } from "./guard.js";
 import { HOOK_TIMEOUT_MS, runHook, type HookReply } from "./hook.js";
 import { locateQz, recordQzPath, type LocatedQz } from "./qz-locate.js";
+import { bootstrap } from "./bootstrap.js";
+import { createRequire } from "node:module";
 
 /** Cordis 插件名；也用于诊断。 */
 export const name = "quetzalcoatl";
+const VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
+let bootstrapStarted = false;
 
 /** 依赖的宿主服务：提示词与 MCP 管理。 */
 export const inject = ["systemPrompt", "mcpManager"];
@@ -113,7 +117,11 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
   const qzPath = located?.path ?? null;
 
   if (qzPath === null) {
-    warn(ctx, "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。");
+    warn(ctx, "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。");
+    if (!bootstrapStarted) {
+      bootstrapStarted = true;
+      void bootstrap({ version: VERSION });
+    }
   } else {
     // 只补齐已有回执，让安装器与宿主对 qz 路径有同一份事实。
     recordQzPath(qzPath);

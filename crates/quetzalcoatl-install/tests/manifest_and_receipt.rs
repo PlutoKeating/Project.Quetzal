@@ -292,6 +292,7 @@ fn sample_receipt(entry: Entry, daemon_task: Option<&str>, dsh_profile: Option<&
         data_root: PathBuf::from("/home/u/AppData/Local/Quetzalcoatl"),
         daemon_task: daemon_task.map(str::to_owned),
         dsh_profile: dsh_profile.map(str::to_owned),
+        qz_bin: None,
         installed_at: "2026-12-01T10:00:00+08:00".to_owned(),
     }
 }

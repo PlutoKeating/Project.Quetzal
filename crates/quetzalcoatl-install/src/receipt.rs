@@ -39,6 +39,8 @@ pub struct Receipt {
     pub daemon_task: Option<String>,
     /// 适配包所在的 dsh profile；未接入时为 `None`。
     pub dsh_profile: Option<String>,
+    /// 本次安装写入的 `qz` 可执行文件；dsh 首启引导据此直接定位运行时。
+    pub qz_bin: Option<PathBuf>,
     /// 安装完成时刻，RFC 3339 文本。
     pub installed_at: String,
 }
@@ -104,6 +106,14 @@ fn validate(receipt: &Receipt, path: &Path) -> Result<(), InstallError> {
     {
         return Err(InstallError::Io(format!(
             "{}: 程序目录与数据目录必须分开且不能互相嵌套",
+            path.display()
+        )));
+    }
+    if let Some(qz) = &receipt.qz_bin
+        && (!qz.is_absolute() || !qz.is_file())
+    {
+        return Err(InstallError::Io(format!(
+            "{}: 回执里的 qz 路径不是可执行文件",
             path.display()
         )));
     }

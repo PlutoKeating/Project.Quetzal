@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.2
+
+- dsh 适配包新增首启引导：只安装 bundle 时，后台下载同版本完整发布，用内置 Ed25519 公钥验签、核对 SHA-256、解包，并调用 `qz install` 写入含 `qz_bin` 的回执与 Windows 登录任务。
+- 引导失败只写 `install/bootstrap.json` 状态，dsh 照常可用；成功后在下一轮 dsh 启动接入。
+- `qz` 新增内部命令 `qz install`，由安装核心写回执并登记自启。
+
 ## 2.1.1
 
 - 新增 Windows arm64 完整运行时、Velopack 安装器与发布资产；与 x64 一样在 ARM64 运行器上完成静默安装校验。

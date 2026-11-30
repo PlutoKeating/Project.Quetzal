@@ -30,6 +30,7 @@ quetzalcoatl-ewave.workspace = true
 quetzalcoatl-fabric.workspace = true
 quetzalcoatl-group.workspace = true
 quetzalcoatl-harness.workspace = true
+quetzalcoatl-install.workspace = true
 quetzalcoatl-kernel.workspace = true
 quetzalcoatl-sandbox.workspace = true
 quetzalcoatl-spine.workspace = true

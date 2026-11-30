@@ -38,6 +38,8 @@ Usage:
 
 Commands:
   up          Start local quetzalcoatld daemon and wait until it is ready
+  install     Register an unpacked runtime (internal: used by the dsh bootstrap);
+              writes install/receipt.json and, on Windows, the logon task
   connect     Attach to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness);
               --undo detaches cleanly; --profile <p> picks the dsh profile (default web)
   doctor      Check, host by host, that his core, memories and signals get through
@@ -1520,6 +1522,102 @@ fn locate_dsh_target(
     }))
 }
 
+/// `qz install`：把已经解包的完整运行时登记成一次正式安装。
+///
+/// dsh 首启引导在后台下载并验签完整发布、解包之后调用它。它写入 `install/receipt.json`
+/// （含 `qz_bin`），并在 Windows 上登记登录自启。它不下载、不验签——那两步由调用方完成，
+/// 避免把信任根分散到两个入口。
+fn run_install(args: &[String]) -> Result<()> {
+    let mut runtime_root: Option<PathBuf> = None;
+    let mut version: Option<String> = None;
+    let mut entry = String::from("installer");
+    let mut daemon: Option<PathBuf> = None;
+    let mut register = false;
+    let mut home: Option<PathBuf> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--runtime-root" => {
+                runtime_root = Some(PathBuf::from(parse_flag_value(
+                    args,
+                    &mut i,
+                    "--runtime-root",
+                )?))
+            }
+            "--version" => version = Some(parse_flag_value(args, &mut i, "--version")?.to_owned()),
+            "--entry" => entry = parse_flag_value(args, &mut i, "--entry")?.to_owned(),
+            "--daemon" => daemon = Some(PathBuf::from(parse_flag_value(args, &mut i, "--daemon")?)),
+            "--register" => register = true,
+            "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
+            other => {
+                return Err(QuetzalcoatlError::StorageError {
+                    detail: format!("qz install 不认识参数 `{other}`"),
+                });
+            }
+        }
+        i += 1;
+    }
+    let runtime_root = runtime_root.ok_or_else(|| QuetzalcoatlError::StorageError {
+        detail: String::from("qz install 需要 --runtime-root <目录>"),
+    })?;
+    let version = version.ok_or_else(|| QuetzalcoatlError::StorageError {
+        detail: String::from("qz install 需要 --version <版本>"),
+    })?;
+    let qz_home = resolve_quetzalcoatl_home(home);
+    let qz_bin = std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(|e| QuetzalcoatlError::StorageError {
+            detail: format!("无法确定 qz 自身的路径: {e}"),
+        })?;
+    let entry = match entry.as_str() {
+        "installer" => quetzalcoatl_install::Entry::Installer,
+        "dsh-bootstrap" => quetzalcoatl_install::Entry::DshBootstrap,
+        "both" => quetzalcoatl_install::Entry::Both,
+        other => {
+            return Err(QuetzalcoatlError::StorageError {
+                detail: format!("未知安装入口 `{other}`"),
+            });
+        }
+    };
+    #[allow(unused_mut)]
+    let mut daemon_task: Option<String> = None;
+    if register {
+        let daemon = daemon.ok_or_else(|| QuetzalcoatlError::StorageError {
+            detail: String::from("--register 需要 --daemon <quetzalcoatld>"),
+        })?;
+        #[cfg(windows)]
+        {
+            let name = String::from("Quetzalcoatl Daemon");
+            quetzalcoatl_install::register_logon_task(&name, &daemon, &[]).map_err(|e| {
+                QuetzalcoatlError::StorageError {
+                    detail: e.to_string(),
+                }
+            })?;
+            daemon_task = Some(name);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = daemon;
+        }
+    }
+    let receipt = quetzalcoatl_install::Receipt {
+        version,
+        entry,
+        install_root: runtime_root,
+        data_root: qz_home.clone(),
+        daemon_task,
+        dsh_profile: std::env::var("QUETZALCOATL_DSH_PROFILE").ok(),
+        qz_bin: Some(qz_bin),
+        installed_at: chrono::Utc::now().to_rfc3339(),
+    };
+    quetzalcoatl_install::write_receipt(&qz_home.join("install").join("receipt.json"), &receipt)
+        .map_err(|e| QuetzalcoatlError::StorageError {
+            detail: e.to_string(),
+        })?;
+    println!("已登记安装：{}", receipt.version);
+    Ok(())
+}
+
 /// `qz connect`：把他接进本机已有的宿主。`--undo` 撤下。
 fn run_connect(args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
@@ -2889,6 +2987,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "agents" => run_agents(rest),
         "delegate" => run_delegate(rest),
         "connect" => run_connect(rest),
+        "install" => run_install(rest),
         "doctor" => run_doctor(rest),
         "hook" => run_host_hook(rest),
         "mcp" => run_host_mcp(rest),
