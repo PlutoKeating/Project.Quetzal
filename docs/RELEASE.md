@@ -39,7 +39,7 @@
    - 安装器的健康检查同样按 `v?` 锚定的完整版本令牌比较：`qz 2.0.0-alpha.1` 不能满足 `2.0.0`。
 4. Rust 工具链由 `rust-toolchain.toml` 固定（`1.99.1`，含 clippy/rustfmt）；CI 的
    `rustup show` 会读取该文件，本地与 CI 使用同一版本，避免 clippy 漂移。`Cargo.toml` 的
-   `rust-version = "1.91"` 是 MSRV 下限，不是 CI 使用的版本。
+   `rust-version = "1.99"` 是 MSRV 下限，不是 CI 使用的版本。
 5. 本机可复现的宿主门禁（与 CI 的 `rust` job 等价）：
 
    ```bash

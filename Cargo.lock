@@ -3873,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-channels"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "hmac",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-crypto"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -3908,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-daemon"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-desktop"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "gtk4",
  "libadwaita",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-domains"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -3973,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-ewave"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-fabric"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -4018,7 +4018,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-group"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-harness"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "quetzalcoatl-crypto",
@@ -4064,7 +4064,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-kernel"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -4080,7 +4080,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-sandbox"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "quetzalcoatl-crypto",
@@ -4095,7 +4095,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-semantic"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek 2.2.0",
@@ -4108,7 +4108,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-spine"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "blake3",
  "quetzalcoatl-crypto",
@@ -4122,7 +4122,7 @@ dependencies = [
 
 [[package]]
 name = "quetzalcoatl-types"
-version = "2.0.0-alpha.13"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",

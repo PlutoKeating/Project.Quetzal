@@ -127,10 +127,10 @@
 **Interfaces:**
 - Produces: 对外 MSRV 声明与真实可构建工具链一致。
 
-- [ ] **Step 1: 运行 `cargo +1.91.0 check --workspace`（工具链不存在则先安装）**
-- [ ] **Step 2: 若失败，记录真实最低可构建版本，将 `rust-version` 与文档统一到实测版本；若通过，保留 1.91 并补 CI 证据**
-- [ ] **Step 3: 运行当前工具链全量 check/clippy**
-- [ ] **Step 4: 提交**
+- [x] **Step 1: 运行 `cargo +1.91.0 check --workspace`（工具链不存在则先安装）**
+- [x] **Step 2: 若失败，记录真实最低可构建版本，将 `rust-version` 与文档统一到实测版本；若通过，保留 1.91 并补 CI 证据**
+- [x] **Step 3: 运行当前工具链全量 check/clippy**
+- [x] **Step 4: 提交**
 
 ### Task 7: 版本提升与全门禁
 
@@ -140,7 +140,7 @@
 **Interfaces:**
 - Produces: workspace 版本精确为 `2.0.0`。
 
-- [ ] **Step 1: 提升版本到 `2.0.0`，补 GA 变更摘要**
+- [x] **Step 1: 提升版本到 `2.0.0`，补 GA 变更摘要**
 - [ ] **Step 2: 运行 `cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && xvfb-run -a cargo test --workspace`**
 - [ ] **Step 3: 运行 Go build/vet/race、Web vitest/Playwright、官网 check、文档/安装器/清单测试**
 - [ ] **Step 4: 确认 `git status -s` 仅包含预期源码/文档变更**
