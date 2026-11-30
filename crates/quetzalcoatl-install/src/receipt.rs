@@ -25,6 +25,7 @@ pub enum Entry {
 
 /// 已落盘的安装回执。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Receipt {
     /// 安装的版本号，例如 `2.1.0`。
     pub version: String,
@@ -56,8 +57,15 @@ pub fn write_receipt(path: &Path, receipt: &Receipt) -> Result<(), InstallError>
     let body = serde_json::to_vec_pretty(receipt)
         .map_err(|e| InstallError::Io(format!("回执序列化失败: {e}")))?;
     let partial = partial_path(path);
-    fs::write(&partial, &body)
-        .map_err(|e| InstallError::Io(format!("{}: {e}", partial.display())))?;
+    {
+        use std::io::Write as _;
+        let mut file = fs::File::create(&partial)
+            .map_err(|e| InstallError::Io(format!("{}: {e}", partial.display())))?;
+        file.write_all(&body)
+            .map_err(|e| InstallError::Io(format!("{}: {e}", partial.display())))?;
+        file.sync_all()
+            .map_err(|e| InstallError::Io(format!("{}: {e}", partial.display())))?;
+    }
     if let Err(e) = fs::rename(&partial, path) {
         let _ = fs::remove_file(&partial);
         return Err(InstallError::Io(format!("{}: {e}", path.display())));
@@ -75,9 +83,48 @@ pub fn read_receipt(path: &Path) -> Result<Option<Receipt>, InstallError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(InstallError::Io(format!("{}: {e}", path.display()))),
     };
-    let receipt = serde_json::from_slice(&body)
+    let receipt: Receipt = serde_json::from_slice(&body)
         .map_err(|e| InstallError::Io(format!("{} 不是合法回执: {e}", path.display())))?;
+    validate(&receipt, path)?;
     Ok(Some(receipt))
+}
+
+/// 回执里的路径来自磁盘，必须当作不可信输入：任一目录被换成相对路径、指向同一个目录，
+/// 或者嵌套在一起，后续“删除程序目录”的动作就可能删到用户的海。
+fn validate(receipt: &Receipt, path: &Path) -> Result<(), InstallError> {
+    if !receipt.install_root.is_absolute() || !receipt.data_root.is_absolute() {
+        return Err(InstallError::Io(format!(
+            "{}: 程序目录与数据目录必须是绝对路径",
+            path.display()
+        )));
+    }
+    if receipt.install_root == receipt.data_root
+        || receipt.data_root.starts_with(&receipt.install_root)
+        || receipt.install_root.starts_with(&receipt.data_root)
+    {
+        return Err(InstallError::Io(format!(
+            "{}: 程序目录与数据目录必须分开且不能互相嵌套",
+            path.display()
+        )));
+    }
+    if receipt.version.is_empty()
+        || !receipt
+            .version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-' || b.is_ascii_alphabetic())
+    {
+        return Err(InstallError::Io(format!(
+            "{}: 版本号不合法",
+            path.display()
+        )));
+    }
+    if receipt.installed_at.len() < 10 || !receipt.installed_at.contains('T') {
+        return Err(InstallError::Io(format!(
+            "{}: 安装时刻不是 RFC 3339",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 fn partial_path(path: &Path) -> PathBuf {

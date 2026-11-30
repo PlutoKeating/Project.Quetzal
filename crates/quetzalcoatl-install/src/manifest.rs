@@ -52,6 +52,22 @@ pub fn verify_manifest(
     sig_base64: &str,
     pubkey: &[u8; 32],
 ) -> Result<Manifest, InstallError> {
+    verify_manifest_for(sums, sig_base64, pubkey, None)
+}
+
+/// 与 [`verify_manifest`] 相同，并额外要求清单的 tag 等于 `expected_tag`。
+///
+/// 两个入口都必须用这个函数：只验签不核对 tag 时，被攻破的镜像可以把一份**旧的**
+/// 合法签名清单回放给你，形成降级安装。
+///
+/// # Errors
+/// 除 [`verify_manifest`] 的错误外，tag 不符返回 [`InstallError::Manifest`]。
+pub fn verify_manifest_for(
+    sums: &[u8],
+    sig_base64: &str,
+    pubkey: &[u8; 32],
+    expected_tag: Option<&str>,
+) -> Result<Manifest, InstallError> {
     let key = VerifyingKey::from_bytes(pubkey).map_err(|_| InstallError::Signature)?;
     let sig_bytes = STANDARD
         .decode(sig_base64.trim())
@@ -59,7 +75,13 @@ pub fn verify_manifest(
     let sig = Signature::from_slice(&sig_bytes).map_err(|_| InstallError::Signature)?;
     key.verify_strict(sums, &sig)
         .map_err(|_| InstallError::Signature)?;
-    parse_manifest(sums)
+    let manifest = parse_manifest(sums)?;
+    if let Some(expected) = expected_tag
+        && manifest.tag != expected
+    {
+        return Err(manifest_err("清单的 tag 与本次要安装的版本不符"));
+    }
+    Ok(manifest)
 }
 
 fn parse_manifest(sums: &[u8]) -> Result<Manifest, InstallError> {
@@ -151,9 +173,16 @@ fn is_valid_tag(tag: &str) -> bool {
 }
 
 fn is_valid_asset_name(name: &str) -> bool {
+    // Windows 把 `:` 解释为 NTFS 数据流，尾部的点与空格会被静默忽略；
+    // 这些名字在 Windows 上会与另一个名字指向同一文件，必须拒绝。
+    let invalid_windows = name.contains(['<', '>', ':', '"', '|', '?', '*']);
+    let trailing = name.ends_with(['.', ' ']);
     name.starts_with(ASSET_PREFIX)
         && name.len() > ASSET_PREFIX.len()
         && !name.contains(['/', '\\', '\0'])
+        && !name.chars().any(char::is_control)
+        && !invalid_windows
+        && !trailing
         && name != ".."
 }
 

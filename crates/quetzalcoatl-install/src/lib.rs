@@ -16,7 +16,7 @@ use std::fmt;
 pub use autostart::{register_logon_task, remove_logon_task};
 pub use fetch::{download_verified, fetch_first_verified};
 pub use layout::{Layout, linux_layout, windows_layout};
-pub use manifest::{Manifest, ManifestEntry, verify_file, verify_manifest};
+pub use manifest::{Manifest, ManifestEntry, verify_file, verify_manifest, verify_manifest_for};
 pub use receipt::{Entry, Receipt, read_receipt, write_receipt};
 
 /// 发布签名公钥（Ed25519 原始 32 字节）。与 `scripts/install.sh` 中 `RELEASE_PUBKEY`
