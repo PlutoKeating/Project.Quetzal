@@ -1,0 +1,9 @@
+{
+  "name": "@quetzalcoatl/dsh-bundle-linux-arm64",
+  "version": "2.1.0",
+  "description": "Quetzalcoatl dsh 适配包的 linux arm64 原生载荷。",
+  "license": "Apache-2.0",
+  "os": ["linux"],
+  "cpu": ["arm64"],
+  "files": ["qz", "qz.exe"]
+}
