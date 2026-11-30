@@ -1,0 +1,9 @@
+# Quetzalcoatl 的 dsh 适配层。
+#
+# 只插入一个宿主插件：入口是本包根目录下的 ./lib/index.js（相对于本文件解析，
+# 不含任何机器相关的绝对路径）。插件在运行期自己登记 MCP 服务器，因此这里不写
+# 命令路径，也不会在升级后失效。
+- insert:
+    - id: quetzalcoatl
+      name: "./lib/index.js"
+      inject: [systemPrompt, mcpManager]
