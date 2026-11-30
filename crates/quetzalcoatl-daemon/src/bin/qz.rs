@@ -2263,30 +2263,27 @@ fn run_webhook(args: &[String]) -> Result<()> {
 }
 
 /// 读口令：`--passphrase-stdin` 时读标准输入的第一行；否则在终端上提示输入（不回显）。
+///
+/// 交互式输入统一走 `rpassword`（Unix 与 Windows 共用同一条路径）。绝不调用 `stty`：
+/// Windows 上它静默失败，会把口令明文回显在终端里。
 fn read_passphrase(from_stdin: bool, prompt: &str) -> Result<String> {
     use std::io::{BufRead, IsTerminal};
     let stdin = std::io::stdin();
     let interactive = !from_stdin && stdin.is_terminal();
-    if interactive {
-        eprint!("{prompt}");
-        let _ = std::io::stderr().flush();
-        let _ = Command::new("stty")
-            .arg("-echo")
-            .stdin(Stdio::inherit())
-            .status();
-    }
-    let mut line = String::new();
-    let read = stdin.lock().read_line(&mut line);
-    if interactive {
-        let _ = Command::new("stty")
-            .arg("echo")
-            .stdin(Stdio::inherit())
-            .status();
-        eprintln!();
-    }
-    read.map_err(|e| QuetzalcoatlError::StorageError {
-        detail: format!("读口令失败: {e}"),
-    })?;
+    let line = if interactive {
+        rpassword::prompt_password(prompt).map_err(|e| QuetzalcoatlError::StorageError {
+            detail: format!("读口令失败: {e}"),
+        })?
+    } else {
+        let mut line = String::new();
+        stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: format!("读口令失败: {e}"),
+            })?;
+        line
+    };
     let passphrase = line.trim_end_matches(['\r', '\n']).to_owned();
     if passphrase.is_empty() {
         return Err(QuetzalcoatlError::PermissionDenied {

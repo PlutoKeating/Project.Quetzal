@@ -278,6 +278,9 @@ fn daemon_exclusive_spine_lock_and_dns_rebinding_host_origin_403_and_token_401_g
     Ok(())
 }
 
+// 这些用例以 `#!/bin/sh` 夹具和 Linux `bwrap` 沙箱为前提；Windows 需要 cmd 夹具，
+// 在 T1 只保证编译与单元测试，端到端沙箱场景留在 Unix 主机验证。
+#[cfg(unix)]
 #[test]
 fn full_single_node_e2e_router_worker_worktree_clean_room_verifier_explore_and_qz_cli() -> TestResult
 {
@@ -634,6 +637,7 @@ echo 'QZ_VERIFIER_REPORT: {"executed_tests": 4, "passed_tests": 4, "failed_tests
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn regression_r1_finding1_6_and_8_worker_runs_inside_os_sandbox_without_daemon_access_mcp_and_routine_error_propagation()
 -> TestResult {

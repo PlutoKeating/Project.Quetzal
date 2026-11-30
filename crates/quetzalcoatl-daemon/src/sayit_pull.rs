@@ -113,17 +113,20 @@ pub fn disconnect(qz_home: &Path) -> Result<()> {
 }
 
 fn hostname_tag() -> String {
-    fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|h| {
-            h.trim()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .take(40)
-                .collect::<String>()
-        })
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| String::from("device"))
+    // Windows 没有 /etc/hostname；机器名由 COMPUTERNAME 提供。
+    #[cfg(windows)]
+    let raw = std::env::var("COMPUTERNAME").ok();
+    #[cfg(not(windows))]
+    let raw = fs::read_to_string("/etc/hostname").ok();
+    raw.map(|h| {
+        h.trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(40)
+            .collect::<String>()
+    })
+    .filter(|h| !h.is_empty())
+    .unwrap_or_else(|| String::from("device"))
 }
 
 impl SharedDaemonCore {

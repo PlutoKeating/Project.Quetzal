@@ -401,23 +401,15 @@ impl DaemonMutableState {
 }
 
 /// 本地小时（读不到时区就按 UTC）。
+///
+/// 经 `chrono::Local` 取本机时区：Windows 没有 `date +%z`，且系统 API 比外部命令更可靠。
 fn local_hour() -> u8 {
-    let offset_secs: i64 = std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|z| {
-            let z = z.trim();
-            let sign = if z.starts_with('-') { -1 } else { 1 };
-            let digits = z.trim_start_matches(['+', '-']);
-            let hours: i64 = digits.get(0..2)?.parse().ok()?;
-            let minutes: i64 = digits.get(2..4)?.parse().ok()?;
-            Some(sign * (hours * 3_600 + minutes * 60))
-        })
-        .unwrap_or(0);
-    let secs = i64::try_from(now_unix_ms() / 1_000).unwrap_or(0) + offset_secs;
-    u8::try_from(secs.rem_euclid(86_400) / 3_600).unwrap_or(0)
+    use chrono::{DateTime, Local, Timelike};
+    let now_ms = i64::try_from(now_unix_ms()).unwrap_or(i64::MAX);
+    DateTime::from_timestamp_millis(now_ms)
+        .map(|utc| utc.with_timezone(&Local).hour())
+        .and_then(|hour| u8::try_from(hour).ok())
+        .unwrap_or(0)
 }
 
 fn in_quiet_hours(window: Option<(u8, u8)>, hour: u8) -> bool {

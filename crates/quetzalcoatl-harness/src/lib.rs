@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod drivers;
 pub mod gateway;
 pub mod mcp_bridge;
+pub mod platform;
 
 pub use discovery::{
     CodingAgentKind, DiscoveredAgent, DiscoveryConfig, DiscoveryReport, RejectedCandidate,
@@ -28,6 +29,7 @@ pub use gateway::{
 pub use mcp_bridge::{
     McpBridgeSession, McpHttpServerHandle, McpToolDescriptor, serve_mcp_http_loopback,
 };
+pub use platform::{DEFAULT_SHELL, default_shell};
 
 use std::sync::Arc;
 

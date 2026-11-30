@@ -1,3 +1,5 @@
+#![cfg(unix)]
+// 这些用例用 /bin/sh 假宿主与 Unix 路径夹具；Windows 的可编译性由 windows-rust 任务覆盖。
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
 

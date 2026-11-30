@@ -225,7 +225,10 @@ pub(crate) fn run_plan_and_collect_events(
         sbx_cmd.extra_env = plan.env.clone();
 
         let mut ro_mounts = binding.extra_ro_mounts.clone();
-        if plan.program.starts_with(Path::new("/tmp/"))
+        // 宿主临时目录在 Windows 上是 %TEMP%，不是 /tmp；只把宿主侧临时目录里的
+        // 可执行文件额外挂成只读，工作区内的路径不重复挂载。
+        let host_temp_dir = std::env::temp_dir();
+        if plan.program.starts_with(&host_temp_dir)
             && !plan.program.starts_with(&plan.cwd)
             && plan.program.exists()
             && !ro_mounts.iter().any(|m| plan.program.starts_with(m))

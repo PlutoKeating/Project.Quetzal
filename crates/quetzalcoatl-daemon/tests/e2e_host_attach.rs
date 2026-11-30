@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)]
+// 整套用例用 `#!/bin/sh` 假宿主与 `sh -c` 钩子执行语义；Windows 需要 cmd/.cmd 夹具，
+// 本任务只保证 Windows 编译与可移植 crate 的单元测试，故整个集成测试文件留在 Unix 运行。
+#![cfg(unix)]
 
 //! 接上 Claude Code 的端到端验收。
 //!

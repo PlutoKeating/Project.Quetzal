@@ -78,6 +78,39 @@ jobs:
       - name: Tests (workspace, headless X for the GTK4 crate)
         run: xvfb-run -a cargo test --workspace
 
+  windows-rust:
+    name: windows-rust / qz + daemon + sandbox-exec compile, portable unit tests
+    # Windows 上只验证「可编译 + 平台无关的单元测试」；OS 沙箱行为仍是 fail-closed，
+    # 需要外部启动器，不在本任务伪装可用。surfaces/linux（GTK4）不在此矩阵内。
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (pinned by rust-toolchain.toml)
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-windows-
+
+      - name: Build qz.exe, quetzalcoatld.exe and quetzalcoatl-sandbox-exec.exe
+        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec
+
+      - name: Portable crate unit tests
+        run: cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-daemon
+
   go:
     name: go / hub build + vet + race tests
     runs-on: ubuntu-24.04
