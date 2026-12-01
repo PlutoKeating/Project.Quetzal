@@ -29,7 +29,7 @@ export const messages: Messages = {
         { kind: "h2", id: "connect", step: 2, text: "守护进程与托盘都在了" },
         {
           kind: "p",
-          text: "安装结束时，守护进程已经登记并启动，不需要再执行 `qz up`。它也会自动接进本机已有的 Claude Code、Codex、OpenCode 与 DeepSeek Harness。",
+          text: "安装结束时，守护进程已经登记并启动。它也会自动接进本机已有的 Claude Code、Codex、OpenCode 与 DeepSeek Harness。",
         },
         {
           kind: "p",
@@ -65,7 +65,7 @@ export const messages: Messages = {
         { kind: "figure", id: "installer" },
         {
           kind: "p",
-          text: "顺序固定：先验证签名，再核对内容，然后安装、登记并启动，最后接上宿主。前一步对不上，后一步不会发生。公钥与手工验签命令在[发布签名与校验](/docs/reference/release-signing)。",
+          text: "顺序固定：先验证签名，再核对内容，然后安装、登记并启动，最后接上宿主。每一步通过后才继续。公钥与手工验签命令在[发布签名与校验](/docs/reference/release-signing)。",
         },
         { kind: "h2", id: "upgrade", text: "升级与卸载" },
         { kind: "p", text: "升级：再运行一次安装命令，或在 Windows 上双击新版本的 Setup.exe。升级保留你的海。" },
@@ -99,7 +99,7 @@ export const messages: Messages = {
         { kind: "h2", id: "connect", step: 2, text: "The daemon and the tray are there" },
         {
           kind: "p",
-          text: "When the install finishes, the daemon is registered and running; you never need `qz up`. It also connects to the Claude Code, Codex, OpenCode and DeepSeek Harness installations already on this machine.",
+          text: "When the install finishes, the daemon is registered and running. It also connects to the Claude Code, Codex, OpenCode and DeepSeek Harness installations already on this machine.",
         },
         {
           kind: "p",
@@ -135,7 +135,7 @@ export const messages: Messages = {
         { kind: "figure", id: "installer" },
         {
           kind: "p",
-          text: "The order is fixed: verify the signature, check the contents, install, register and start, then connect your hosts. If one step does not match, the next never happens. The public key and the commands to verify by hand are on [Release signing](/docs/reference/release-signing).",
+          text: "The order is fixed: verify the signature, check the contents, install, register and start, then connect your hosts. Each step must pass before the next begins. The public key and the commands to verify by hand are on [Release signing](/docs/reference/release-signing).",
         },
         { kind: "h2", id: "upgrade", text: "Upgrade and uninstall" },
         { kind: "p", text: "To upgrade, run the install command again or double-click the newer Setup.exe on Windows. Your sea is kept." },

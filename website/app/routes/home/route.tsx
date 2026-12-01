@@ -114,18 +114,6 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 它不是什么：一张轨迹对比，上面是「又一个聊天框」，下面是它。 */}
-      <section className="qz-section" data-qz-lit>
-        <div className="qz-container">
-          <div className="qz-section-head">
-            <h2 className="qz-title">{m.not.title}</h2>
-            <p>{m.not.lead}</p>
-          </div>
-          <Figure bare wide={<TrajectoryWide id="boundary" lang={lang} />} compact={<TrajectoryCompact id="boundary" lang={lang} />} />
-          <p className="qz-meta site-gap">{m.not.also}</p>
-        </div>
-      </section>
-
       <section className="qz-close" data-qz-lit>
         <div className="qz-container qz-close-inner">
           <h2 className="qz-monument">{m.close.title}</h2>

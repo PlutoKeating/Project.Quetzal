@@ -5,7 +5,7 @@ export const messages: Messages = {
     metaTitle: "命令速查",
     doc: {
       title: "命令速查",
-      lead: "终端一行是离手最远的一层：接上、诊断、带走。日常的事不需要它。",
+      lead: "终端命令用于接上、诊断与带走。",
       blocks: [
         { kind: "h2", id: "all", text: "全部命令" },
         {
@@ -51,7 +51,7 @@ export const messages: Messages = {
     metaTitle: "Commands",
     doc: {
       title: "Commands",
-      lead: "One line in the terminal is the layer furthest from your hand: connect, diagnose, take it with you. Everyday things do not need it.",
+      lead: "Terminal commands cover connecting, diagnosis and taking your data with you.",
       blocks: [
         { kind: "h2", id: "all", text: "All commands" },
         {
