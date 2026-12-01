@@ -3017,7 +3017,7 @@ impl QuetzalcoatlDaemon {
                         .collect()
                 })
                 .unwrap_or_default();
-            let runtime = crate::fabric::start_runtime(
+            match crate::fabric::start_runtime(
                 &config.quetzalcoatl_home,
                 fabric_cfg,
                 agent_id,
@@ -3025,9 +3025,16 @@ impl QuetzalcoatlDaemon {
                 epoch_ring,
                 sandbox_available,
                 discovered_harnesses,
-            )?;
-            let slot = runtime.core_slot();
-            (Some(runtime), Some(slot))
+            ) {
+                Ok(runtime) => {
+                    let slot = runtime.core_slot();
+                    (Some(runtime), Some(slot))
+                }
+                Err(error) => {
+                    eprintln!("quetzalcoatld: fabric 暂不可用，守护进程继续启动：{error}");
+                    (None, None)
+                }
+            }
         } else {
             (None, None)
         };

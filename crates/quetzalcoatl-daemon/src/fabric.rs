@@ -830,7 +830,20 @@ impl DaemonFabricRuntime {
             }),
             local_capabilities: Some(input.capability_spec.clone()),
         };
-        let node = rt.block_on(FabricNode::bind(node_config, Some(handler)))?;
+        // iroh 绑定可能等待中继与地址发现；启动不能无限等网络。
+        // timeout 需要当前 Tokio 运行时的 reactor 上下文。
+        let _runtime_guard = rt.enter();
+        let node = match rt.block_on(tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            FabricNode::bind(node_config, Some(handler)),
+        )) {
+            Ok(result) => result?,
+            Err(_) => {
+                return Err(QuetzalcoatlError::StorageError {
+                    detail: String::from("iroh 节点绑定超过 2 秒；本次以离线模式启动"),
+                });
+            }
+        };
 
         let session = input.persisted_session;
         let runtime = Arc::new(Self {
@@ -2321,7 +2334,12 @@ pub(crate) fn start_runtime(
         persisted_session,
     })?;
     if runtime.session_token().is_some() {
-        let _ = runtime.tick_now();
+        // 首次同步绝不能阻塞启动：Hub 慢或不可达时，IPC 也必须先起来。
+        // 后续同步仍由运行时自己的节律执行。
+        let background = runtime.clone();
+        std::thread::spawn(move || {
+            let _ = background.tick_now();
+        });
     }
     Ok(runtime)
 }

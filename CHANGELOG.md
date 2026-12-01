@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.6
+
+- 守护进程启动不再同步等待 Hub：首次同步移到后台，iroh 绑定有 2 秒上限，网络不可达时也能启动本地 IPC。
+- 修复慢网络下 systemd 进程 active、但 `run/daemon.json` 不写盘的问题。
+
 ## 2.1.5
 
 - Windows 沙箱优先通过随包发布的 `quetzalcoatl-sandbox-mxc.exe` 调用微软 `mxc-sdk` ProcessContainer，不再依赖 PATH 上不存在的 `mxc-sandbox.exe` / `srt-win.exe`；旧启动器只保留兼容回退。
