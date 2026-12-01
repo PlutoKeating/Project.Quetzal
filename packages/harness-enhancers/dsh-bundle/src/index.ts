@@ -1,7 +1,7 @@
 // Quetzalcoatl 接进 DeepSeek Harness（dsh，Cordis 插件）。
 //
 // 插件里不写业务逻辑：每个挂点都把 dsh 的事件改写成 `qz hook --host dsh` 认得的样子交给 qz，
-// MCP 工具经 `ctx.mcpManager.register()` 登记为 `qz mcp --host dsh`。
+// MCP 工具由补丁里的 `dsh-mcp-client` 配置行登记为 `qz mcp --host dsh`。
 //
 // 三条纪律：
 //   1. 任何失败都放行——守护进程不在、超时、答复畸形，宿主照常工作；
@@ -26,6 +26,7 @@ import {
 } from "./guard.js";
 import { HOOK_TIMEOUT_MS, runHook, type HookReply } from "./hook.js";
 import { locateQz, recordQzPath, type LocatedQz } from "./qz-locate.js";
+import { registerTools } from "./mcp.js";
 import { bootstrap } from "./bootstrap.js";
 import { createRequire } from "node:module";
 
@@ -35,7 +36,7 @@ const VERSION: string = (createRequire(import.meta.url)("../package.json") as { 
 let bootstrapStarted = false;
 
 /** 依赖的宿主服务：提示词与 MCP 管理。 */
-export const inject = ["systemPrompt", "mcpManager"];
+export const inject = ["systemPrompt", "tools"];
 
 /** 宿主标识，交给 `qz hook --host`。 */
 const HOST = "dsh";
@@ -136,15 +137,7 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
   } else {
     // 只补齐已有回执，让安装器与宿主对 qz 路径有同一份事实。
     recordQzPath(qzPath);
-    try {
-      ctx.mcpManager.register("quetzalcoatl", {
-        transport: "stdio",
-        command: qzPath,
-        args: ["mcp", "--host", HOST],
-      });
-    } catch (error: unknown) {
-      warn(ctx, "quetzalcoatl: 登记 MCP 失败：" + String(error));
-    }
+    registerTools(ctx, qzPath);
   }
 
   const hook = async (event: Json): Promise<HookReply | null> => {

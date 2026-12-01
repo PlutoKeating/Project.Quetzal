@@ -36,11 +36,10 @@ function fakeHost(): Fake {
         return () => {};
       },
     },
-    mcpManager: {
-      register(name: string, entry: Record<string, unknown>): () => void {
-        fake.mcp.push({ name, entry });
-        return () => {};
-      },
+    tools: {
+      register(tool: unknown): void {
+        fake.mcp.push({ name: (tool as { name?: string }).name ?? "unknown", entry: {} });
+      }
     },
     logger: {
       warn(message: string): void {
@@ -122,12 +121,8 @@ test("首轮请求组装前核心已有值，工作目录取自 session.header.c
     assert.equal(contextText(core), "六条核心");
     assert.equal(contextText(recall), "");
 
-    assert.equal(fake.mcp.length, 1);
-    const server = fake.mcp[0];
-    assert.equal(server?.name, "quetzalcoatl");
-    assert.equal(server?.entry["transport"], "stdio");
-    assert.equal(server?.entry["command"], qz);
-    assert.deepEqual(server?.entry["args"], ["mcp", "--host", "dsh"]);
+    // 工具由适配包直接注册；九个工具都在。
+    assert.equal(fake.mcp.length, 9);
 
     const sent: unknown = JSON.parse(readFileSync(stdinLog, "utf8"));
     assert.deepEqual(sent, {

@@ -5,6 +5,7 @@
 - Windows 沙箱优先通过随包发布的 `quetzalcoatl-sandbox-mxc.exe` 调用微软 `mxc-sdk` ProcessContainer，不再依赖 PATH 上不存在的 `mxc-sandbox.exe` / `srt-win.exe`；旧启动器只保留兼容回退。
 - Windows CI 增加真实 ProcessContainer 命令执行用例。
 - dsh 适配包以无 scope 名称 `quetzalcoatl-dsh-bundle` 发布到 npm，避免 scope 权限问题。
+- dsh 适配包不再硬依赖 `mcpManager` 或 `dsh-mcp-client`：直接注册九个工具，兼容本机 dsh 0.2.1 与新版；修正回执 `qz_bin` 的读取。
 
 ## 2.1.4
 

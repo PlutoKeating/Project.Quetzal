@@ -76,7 +76,7 @@ function candidateNames(platform: string): readonly string[] {
 
 /** 从 receipt 里读路径：显式字段优先，其次按安装布局推断。 */
 function qzFromReceipt(receipt: Record<string, unknown>, platform: string): string | null {
-  for (const key of ["qz_path", "qz", "qzPath"]) {
+  for (const key of ["qz_bin", "qz_path", "qz", "qzPath"]) {
     const value = receipt[key];
     if (typeof value === "string" && value !== "" && isFile(value)) return value;
   }
