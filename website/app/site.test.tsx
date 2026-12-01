@@ -11,8 +11,6 @@ import { LANGS, type Lang, localized } from "./i18n/core";
 import { officialHubNote } from "./i18n/hub";
 import type { Block, Messages } from "./lib/content";
 import { DOC_NAV, MOVED, NOT_FOUND_PATHS, PAGE_PATHS, isReadingPath, prerenderPaths } from "./lib/pages";
-import Commands from "./routes/docs/commands/route";
-import { messages as commandsMessages } from "./routes/docs/commands/i18n";
 import Connect from "./routes/docs/connect/route";
 import { messages as connectMessages } from "./routes/docs/connect/i18n";
 import Devices from "./routes/docs/devices/route";
@@ -27,8 +25,6 @@ import DocsIndex from "./routes/docs/index/route";
 import { messages as indexMessages } from "./routes/docs/index/i18n";
 import Install from "./routes/docs/install/route";
 import { messages as installMessages } from "./routes/docs/install/i18n";
-import ReleaseSigning from "./routes/docs/release-signing/route";
-import { RELEASE_PUBKEY, messages as signingMessages } from "./routes/docs/release-signing/i18n";
 import SelfHostHub from "./routes/docs/self-host-hub/route";
 import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
@@ -47,8 +43,6 @@ const DOC_PAGES: Record<string, { Page: ComponentType; messages: Messages }> = {
   "/docs/guide/export": { Page: Export, messages: exportMessages },
   "/docs/guide/trust": { Page: Trust, messages: trustMessages },
   "/docs/advanced/self-host-hub": { Page: SelfHostHub, messages: hubMessages },
-  "/docs/reference/commands": { Page: Commands, messages: commandsMessages },
-  "/docs/reference/release-signing": { Page: ReleaseSigning, messages: signingMessages },
 };
 
 const TOP: Record<string, ComponentType> = { "/": Home, "/download": Download };
@@ -308,21 +302,13 @@ describe("copy matches the product", () => {
     }
   });
 
-  it("documents every command of this release and no other", () => {
+  it("keeps engineering diagnostics and migration details off the public site", () => {
     const all = pages.map((p) => p.text).join("\n");
-    const documented = [
-      "qz connect", "qz connect --undo", "qz doctor", "qz status", "qz up", "qz down", "qz open", "qz export", "qz import",
-      "qz import-v1", "qz login", "qz pair", "qz bring", "qz sayit connect", "qz reflect", "qz approve", "qz recovery-code", "qz recover",
-    ];
-    for (const cmd of documented) {
+    for (const cmd of ["qz connect", "qz export", "qz import", "qz bring", "qz login", "qz pair", "qz recovery-code", "qz recover"]) {
       expect(all, cmd).toContain(cmd);
     }
-    const known = new Set([
-      "connect", "doctor", "status", "up", "down", "open", "export", "import", "import-v1", "login", "pair",
-      "bring", "sayit", "reflect", "approve", "recovery-code", "recover",
-    ]);
-    for (const page of pages) {
-      for (const match of page.text.matchAll(/\bqz ([a-z][a-z0-9-]*)/g)) expect(known.has(match[1] ?? ""), `${page.path}: qz ${match[1]}`).toBe(true);
+    for (const forbidden of ["qz doctor", "SHA256SUMS", "check-sum", "import-v1", "发布签名与校验", "Release signing"]) {
+      expect(all, forbidden).not.toContain(forbidden);
     }
   });
 
@@ -336,10 +322,6 @@ describe("copy matches the product", () => {
     }
   });
 
-  it("prints the same release public key as the installer", () => {
-    const installer = readFileSync(here("../../scripts/install.sh"), "utf8");
-    expect(installer).toContain(`RELEASE_PUBKEY="${RELEASE_PUBKEY}"`);
-  });
 });
 
 describe("both languages stay in step", () => {

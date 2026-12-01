@@ -230,12 +230,6 @@ export default function Download() {
             <p>{m.steps.lead}</p>
           </div>
           <Rail cols={3} cells={m.steps.cells} lang={lang} />
-          <div className="site-gap">
-            <Link to={link("/docs/reference/release-signing")} className="qz-link-arrow">
-              <span>{m.steps.verify}</span>
-              <ArrowRight />
-            </Link>
-          </div>
         </div>
       </section>
 

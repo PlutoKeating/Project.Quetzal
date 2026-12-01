@@ -13,7 +13,7 @@ export type DownloadMessages = {
   /** 命令条下面的一行说明 */
   under: { installer: string[] };
   windows: { note: string; installer: string };
-  steps: { title: string; lead: string; cells: RailCell[]; verify: string };
+  steps: { title: string; lead: string; cells: RailCell[] };
   release: {
     lead: string;
     loading: string;
@@ -50,7 +50,6 @@ const zh: DownloadMessages = {
       { num: "02", title: "核对内容", text: "下载到的每个文件，都和签过名的清单逐一核对。" },
       { num: "03", tone: "ice", title: "接上宿主", text: "安装的最后一步，自动把它接进本机已有的宿主。", accent: true },
     ],
-    verify: "自己动手验签",
   },
   release: {
     lead: "这里只列出带完整签名清单的发布。",
@@ -88,7 +87,6 @@ const en: DownloadMessages = {
       { num: "02", title: "Check the contents", text: "Every downloaded file is checked against the signed manifest." },
       { num: "03", tone: "ice", title: "Connect the host", text: "As its last step, the installer connects it to the hosts already on this machine.", accent: true },
     ],
-    verify: "Verify it by hand",
   },
   release: {
     lead: "Only releases with a complete signed manifest are listed here.",

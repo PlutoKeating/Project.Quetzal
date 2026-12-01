@@ -39,12 +39,10 @@ export const messages: Messages = {
         { kind: "h2", id: "check", step: 3, text: "确认" },
         {
           kind: "p",
-          text: "诊断告诉你接上了没有，对 DeepSeek Harness 还会说明适配包是否已列入 profile；状态告诉你它是不是在运行。",
+          text: "宿主状态栏上有他的名字，就是接上了。",
         },
-        { kind: "cmd", head: "Terminal", text: "qz doctor\nqz status" },
         { kind: "h2", id: "failure", text: "接不上的时候" },
-        { kind: "p", text: "它出故障时，宿主照常工作，只是这一轮少了他。先看诊断；需要时把它停下再启动：" },
-        { kind: "cmd", head: "Terminal", text: "qz down\nqz up" },
+        { kind: "p", text: "它出故障时，宿主照常工作。可以在托盘的右键菜单里重新启动守护进程。" },
         { kind: "h2", id: "undo", text: "撤销" },
         {
           kind: "p",
@@ -92,12 +90,10 @@ export const messages: Messages = {
         { kind: "h2", id: "check", step: 3, text: "Confirm" },
         {
           kind: "p",
-          text: "The diagnosis tells you whether it is connected; for DeepSeek Harness it also says whether the bundle is listed in the profile. The status tells you whether it is running.",
+          text: "When the name is in the host status bar, it is connected.",
         },
-        { kind: "cmd", head: "Terminal", text: "qz doctor\nqz status" },
         { kind: "h2", id: "failure", text: "When it cannot connect" },
-        { kind: "p", text: "When it fails, your host keeps working as usual; that turn simply goes without your agent. Look at the diagnosis first; if needed, stop it and start it again:" },
-        { kind: "cmd", head: "Terminal", text: "qz down\nqz up" },
+        { kind: "p", text: "If it is unavailable, your host keeps working. You can restart the daemon from the tray menu." },
         { kind: "h2", id: "undo", text: "Undo" },
         {
           kind: "p",

@@ -19,7 +19,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "官方安装器：", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "Windows 在[下载页](/download)双击 `Setup.exe`，Linux 运行上面的命令。安装器都是先验证签名、核对内容，再安装。Windows 安装器暂未做 Authenticode 签名，SmartScreen 可能提示；运行前先按[发布签名与校验](/docs/reference/release-signing)核对。",
+          text: "Windows 在[下载页](/download)双击 `Setup.exe`，Linux 运行上面的命令。安装器都是先验证签名、核对内容，再安装。Windows 安装器暂未做 Authenticode 签名，SmartScreen 可能提示。",
         },
         {
           kind: "p",
@@ -33,21 +33,20 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "在桌面环境里，系统托盘会出现 Quetzalcoatl 的琥珀圆形图标。点击图标打开治理面；右键打开同一个菜单。",
+          text: "在桌面环境里，系统托盘会出现 Quetzalcoatl 的琥珀圆形图标。点击图标打开仪表盘；右键打开同一个菜单。",
         },
         {
           kind: "table",
           head: ["托盘里的动作", "做什么"],
           rows: [
             ["状态", "显示守护进程正在运行还是未运行"],
-            ["打开治理面", "打开本机的治理面，只看和签"],
+            ["打开仪表盘", "打开本机的仪表盘，只看和签"],
             ["启动 / 停止守护进程", "按当前状态执行对应动作"],
             ["退出托盘", "只关闭托盘图标，守护进程继续运行"],
           ],
         },
         { kind: "h2", id: "open", step: 3, text: "打开宿主，确认他在" },
-        { kind: "p", text: "照常启动宿主。状态栏上有他的名字，就是接上了。想看得更细，运行诊断：" },
-        { kind: "cmd", head: "Terminal", text: "qz doctor" },
+        { kind: "p", text: "照常启动宿主。状态栏上有他的名字，就是接上了。" },
         { kind: "h2", id: "platforms", text: "平台" },
         {
           kind: "table",
@@ -65,7 +64,7 @@ export const messages: Messages = {
         { kind: "figure", id: "installer" },
         {
           kind: "p",
-          text: "顺序固定：先验证签名，再核对内容，然后安装、登记并启动，最后接上宿主。每一步通过后才继续。公钥与手工验签命令在[发布签名与校验](/docs/reference/release-signing)。",
+          text: "顺序固定：先验证签名，再核对内容，然后安装、登记并启动，最后接上宿主。每一步通过后才继续。",
         },
         { kind: "h2", id: "upgrade", text: "升级与卸载" },
         { kind: "p", text: "升级：再运行一次安装命令，或在 Windows 上双击新版本的 Setup.exe。升级保留你的海。" },
@@ -89,7 +88,7 @@ export const messages: Messages = {
         { kind: "cmd", label: "Official installer:", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "On Windows, double-click `Setup.exe` on the [download page](/download); on Linux, run the command above. Both verify the signature and the contents before installing. The Windows installer is not yet Authenticode-signed, so SmartScreen may warn; check it first as described on [Release signing](/docs/reference/release-signing).",
+          text: "On Windows, double-click `Setup.exe` on the [download page](/download); on Linux, run the command above. Both verify the signature and the contents before installing. The Windows installer is not yet Authenticode-signed, so SmartScreen may warn.",
         },
         {
           kind: "p",
@@ -103,21 +102,20 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "On the desktop, Quetzalcoatl's amber circular icon appears in the system tray. Click it to open the governance view; right-click for the same menu.",
+          text: "On the desktop, Quetzalcoatl's amber circular icon appears in the system tray. Click it to open the dashboard; right-click for the same menu.",
         },
         {
           kind: "table",
           head: ["Tray action", "What it does"],
           rows: [
             ["Status", "shows whether the daemon is running"],
-            ["Open governance", "opens the local governance view, for looking and signing"],
+            ["Open dashboard", "opens the local dashboard, for looking and signing"],
             ["Start / stop the daemon", "runs the action that matches the current state"],
             ["Quit tray", "closes only the tray icon; the daemon keeps running"],
           ],
         },
         { kind: "h2", id: "open", step: 3, text: "Open your host and confirm" },
-        { kind: "p", text: "Start your host as usual. When the name is in the status bar, it is connected. For a closer look, run the diagnosis:" },
-        { kind: "cmd", head: "Terminal", text: "qz doctor" },
+        { kind: "p", text: "Start your host as usual. When the name is in the status bar, it is connected." },
         { kind: "h2", id: "platforms", text: "Platforms" },
         {
           kind: "table",
@@ -135,7 +133,7 @@ export const messages: Messages = {
         { kind: "figure", id: "installer" },
         {
           kind: "p",
-          text: "The order is fixed: verify the signature, check the contents, install, register and start, then connect your hosts. Each step must pass before the next begins. The public key and the commands to verify by hand are on [Release signing](/docs/reference/release-signing).",
+          text: "The order is fixed: verify the signature, check the contents, install, register and start, then connect your hosts. Each step must pass before the next begins. ",
         },
         { kind: "h2", id: "upgrade", text: "Upgrade and uninstall" },
         { kind: "p", text: "To upgrade, run the install command again or double-click the newer Setup.exe on Windows. Your sea is kept." },

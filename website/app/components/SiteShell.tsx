@@ -97,7 +97,6 @@ function SiteFooter() {
         <nav className="qz-footer-links" aria-label={t.footer.label}>
           <Link to={localized(lang, "/docs")}>{t.nav.docs}</Link>
           <Link to={localized(lang, "/download")}>{t.nav.download}</Link>
-          <Link to={localized(lang, "/docs/reference/release-signing")}>{t.footer.signing}</Link>
           <a href={GITHUB_URL} rel="noreferrer noopener">
             {t.footer.source}
           </a>

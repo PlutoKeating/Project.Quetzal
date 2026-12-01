@@ -1,7 +1,7 @@
 import type { Lang } from "~/i18n/core";
 import { Bar, Box, Canvas, Corners, Node, Rule, T, Trace, Wire, ink, line } from "./kit";
 
-/* ── 治理面：只有「看」和「签」的线框 ──────────────────────────────── */
+/* ── 仪表盘：只有「看」和「签」的线框 ──────────────────────────────── */
 
 type GovernanceLabels = {
   aria: string;
@@ -16,24 +16,24 @@ type GovernanceLabels = {
 
 const governance: Record<Lang, GovernanceLabels> = {
   zh: {
-    aria: "线框示意：治理面。左侧是九页——总览、他、我、我们、往事、底线、宿主、设备、记录。右侧是只读的内容；已签署的底线用冰蓝角标框出，新的一条等你亲手签署。整个界面没有聊天框。",
+    aria: "线框示意：仪表盘。左侧是九页——总览、他、我、我们、往事、底线、宿主、设备、记录。右侧是只读的内容；已签署的底线用冰蓝角标框出，新的一条等你亲手签署。整个界面没有聊天框。",
     pages: ["总览", "他", "我", "我们", "往事", "底线", "宿主", "设备", "记录"],
     lines: "底线",
     signed: "已签署",
     pending: "新的一条",
     sign: "签署",
     waiting: "等你亲手签",
-    note: "治理面 · 看和签",
+    note: "仪表盘 · 看和签",
   },
   en: {
-    aria: "Wireframe: the governance view. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no chat box anywhere.",
+    aria: "Wireframe: the dashboard. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no chat box anywhere.",
     pages: ["Overview", "Agent", "Me", "Us", "Memories", "Bottom lines", "Hosts", "Devices", "Records"],
     lines: "Bottom lines",
     signed: "signed",
     pending: "A new one",
     sign: "Sign",
     waiting: "waits for your hand",
-    note: "governance · look and sign",
+    note: "dashboard · look and sign",
   },
 };
 

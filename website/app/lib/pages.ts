@@ -49,7 +49,7 @@ export const DOC_NAV: DocEntry[] = [
     path: "/docs/guide/governance",
     dir: "governance",
     section: "guide",
-    label: { zh: "治理面", en: "Governance view" },
+    label: { zh: "仪表盘", en: "Dashboard" },
     summary: { zh: "只有看和签。亲手签下你的底线。", en: "Look and sign. Sign your bottom lines by hand." },
   },
   {
@@ -80,23 +80,9 @@ export const DOC_NAV: DocEntry[] = [
     label: { zh: "自建 Hub", en: "Self-host a Hub" },
     summary: { zh: "在你自己的机器上转发密文。", en: "Relay ciphertext on a machine you own." },
   },
-  {
-    path: "/docs/reference/commands",
-    dir: "commands",
-    section: "reference",
-    label: { zh: "命令速查", en: "Commands" },
-    summary: { zh: "终端里的每一行。", en: "Every line you can type in the terminal." },
-  },
-  {
-    path: "/docs/reference/release-signing",
-    dir: "release-signing",
-    section: "reference",
-    label: { zh: "发布签名与校验", en: "Release signing" },
-    summary: { zh: "公钥，以及自己动手验签的命令。", en: "The public key and commands to verify by hand." },
-  },
 ];
 
-export const SECTION_ORDER: DocSection[] = ["start", "guide", "advanced", "reference"];
+export const SECTION_ORDER: DocSection[] = ["start", "guide", "advanced"];
 
 /** 已删除页面的去向：旧地址 → 新地址（postbuild 读同一份 moved.json 写进 _redirects，两种语言各一条）。 */
 export const MOVED: [string, string][] = moved.map(([from = "", to = ""]): [string, string] => [from, to]);

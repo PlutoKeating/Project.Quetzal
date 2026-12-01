@@ -2,10 +2,10 @@ import type { Messages } from "~/lib/content";
 
 export const messages: Messages = {
   zh: {
-    metaTitle: "治理面",
+    metaTitle: "仪表盘",
     doc: {
-      title: "治理面",
-      lead: "治理面负责看和签：查看他、设备、往事与记录，亲手签署底线。",
+      title: "仪表盘",
+      lead: "仪表盘负责看和签：查看他、设备、往事与记录，亲手签署底线。",
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "打开" },
@@ -26,15 +26,15 @@ export const messages: Messages = {
         },
         { kind: "h2", id: "sign", text: "亲手签下你的底线" },
         { kind: "p", text: "底线是无论谁说什么都不变的那几条。它在权威等级的最上面，只能由你亲手签署。" },
-        { kind: "p", text: "这是治理面存在的首要理由：有些事不该由一次对话决定，也不该由他自己决定。" },
+        { kind: "p", text: "这是仪表盘存在的首要理由：有些事不该由一次对话决定，也不该由他自己决定。" },
       ],
     },
   },
   en: {
-    metaTitle: "Governance view",
+    metaTitle: "Dashboard",
     doc: {
-      title: "Governance view",
-      lead: "The governance view is for looking and signing: review your agent, devices, memories and records, and sign bottom lines yourself.",
+      title: "Dashboard",
+      lead: "The dashboard is for looking and signing: review your agent, devices, memories and records, and sign bottom lines yourself.",
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "Open it" },
@@ -55,7 +55,7 @@ export const messages: Messages = {
         },
         { kind: "h2", id: "sign", text: "Sign your bottom lines by hand" },
         { kind: "p", text: "Bottom lines are the few things that do not change, whoever says otherwise. They sit at the top of the authority levels, and only you can sign them." },
-        { kind: "p", text: "This is the first reason the governance view exists: some things should not be decided by one conversation, nor by your agent alone." },
+        { kind: "p", text: "This is the first reason the dashboard exists: some things should not be decided by one conversation, nor by your agent alone." },
       ],
     },
   },

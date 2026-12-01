@@ -124,7 +124,7 @@ function Compact({ id, spec }: { id: string; spec: Spec }) {
 /** 文档总览：从安装到看见他只有三步；其余的等需要时再读。 */
 const journey: Record<Lang, Spec> = {
   zh: {
-    aria: "时间线：安装，接上宿主，打开宿主时他在了。之后的治理面与带走，等需要时再用。",
+    aria: "时间线：安装，接上宿主，打开宿主时他在了。之后的仪表盘与带走，等需要时再用。",
     rows: [
       {
         title: "从安装到他在",
@@ -133,14 +133,14 @@ const journey: Record<Lang, Spec> = {
           { label: "安装", note: "一行命令，或 Windows 双击", mark: "pass" },
           { label: "接上宿主", note: "安装时自动完成", mark: "pass" },
           { label: "打开宿主，他在了", note: "状态栏上有他的名字", mark: "end" },
-          { label: "治理面", note: "看和签", mark: "later" },
+          { label: "仪表盘", note: "看和签", mark: "later" },
           { label: "带走", note: "导出与恢复", mark: "later" },
         ],
       },
     ],
   },
   en: {
-    aria: "Timeline: install, connect a host, open the host and your agent is there. The governance view and export come later, when you need them.",
+    aria: "Timeline: install, connect a host, open the host and your agent is there. The dashboard and export come later, when you need them.",
     rows: [
       {
         title: "From install to there",
@@ -149,7 +149,7 @@ const journey: Record<Lang, Spec> = {
           { label: "Install", note: "one command, or double-click on Windows", mark: "pass" },
           { label: "Connect a host", note: "done by the installer", mark: "pass" },
           { label: "Open the host", note: "the name is in the status bar", mark: "end" },
-          { label: "Governance view", note: "look and sign", mark: "later" },
+          { label: "Dashboard", note: "look and sign", mark: "later" },
           { label: "Export", note: "take it with you", mark: "later" },
         ],
       },
