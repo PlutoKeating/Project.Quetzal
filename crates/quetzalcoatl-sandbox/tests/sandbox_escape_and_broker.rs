@@ -1408,3 +1408,41 @@ fn regression_important_4_agents_md_full_spelling_env_and_headers_enforced() -> 
     server.shutdown()?;
     Ok(())
 }
+
+/// Windows 上的真实 mxc-sdk ProcessContainer 执行证据，不是只验证计划字符串。
+#[cfg(windows)]
+#[test]
+fn windows_mxc_process_container_executes_a_real_command() -> TestResult {
+    let tmp = TempDirGuard::new("qz_windows_mxc")?;
+    let ws = tmp.path().join("workspace");
+    fs::create_dir_all(&ws)?;
+    let spec = SandboxExecSpec {
+        quetzalcoatl_home: tmp.path().join("home"),
+        user_home: None,
+        workspace_dir: ws,
+        mode: SandboxMode::WorkspaceWritable,
+        network_policy: NetworkPolicy::AllowHostNetwork,
+        verifier_suite_dir: None,
+        broker_unix_socket: None,
+        extra_masked_paths: Vec::new(),
+        extra_ro_mounts: Vec::new(),
+        extra_env: BTreeMap::new(),
+        allowlisted_host_env: Vec::new(),
+    };
+    let output = quetzalcoatl_sandbox::windows::execute_windows(
+        &spec,
+        &SandboxCommand::new(
+            "cmd.exe",
+            vec![
+                "/d".into(),
+                "/s".into(),
+                "/c".into(),
+                "echo QZ_MXC_OK".into(),
+            ],
+        ),
+        false,
+    )?;
+    assert!(output.success(), "{}", output.stderr_lossy());
+    assert!(output.stdout_lossy().contains("QZ_MXC_OK"));
+    Ok(())
+}

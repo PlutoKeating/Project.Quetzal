@@ -161,7 +161,7 @@ CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub  # 在 hub/ 目录
 - 四个宿主已接入，但验收深度不同：Claude Code 最完整，OpenCode 已真机跑通；Codex 首次需在宿主内信任钩子；DeepSeek Harness 的真实模型端到端需宿主登录后验收。
 - 召回仍是词法/全文匹配；完全换一种说法可能找不回来。
 - 群、通道、领域包是协议与审计底座，不是本次 GA 的完整用户产品。
-- iOS/Android、手机治理面、语音、本机语义向量、macOS 安装包、全受众无障碍认证与第三方安全审计不在本次范围。Windows 安装器未做 Authenticode 签名；Windows 沙箱需要外部启动器，缺失时 fail-closed。
+- iOS/Android、手机治理面、语音、本机语义向量、macOS 安装包、全受众无障碍认证与第三方安全审计不在本次范围。Windows 安装器未做 Authenticode 签名；Windows 沙箱优先使用内嵌的 mxc-sdk ProcessContainer；旧外部启动器只作兼容回退。
 
 ## 5. `qz` 快速开始
 

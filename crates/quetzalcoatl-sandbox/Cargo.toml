@@ -25,4 +25,5 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+mxc-sdk = "1.1.0"
 tokio = { workspace = true }

@@ -258,7 +258,7 @@ Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
   把 CI 钉到 1.91.0 需要独立 MSRV 验证（当前依赖图要求更高），`Deferred:` 到依赖图收敛后。
 - **workflow 语法校验**：本机没有 `actionlint`；两个工作流已通过 YAML 解析与 SchemaStore
   `github-workflow.json` 的 JSON Schema 校验，首次推送后由 GitHub 实际执行复核。
-- **Release 资产包含 Windows 安装器，不包含 macOS 安装包**：Windows 未启用 Authenticode（所有者 2026-12-01 决定）；macOS 的 Developer ID 与公证仍未接入。
+- **Release 资产包含 Windows 安装器，不包含 macOS 安装包**：Windows 未启用 Authenticode（所有者 2026-12-01 决定）；沙箱优先使用内嵌 mxc-sdk ProcessContainer；macOS 的 Developer ID 与公证仍未接入。
 
 ## 8. 回滚
 
