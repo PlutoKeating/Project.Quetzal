@@ -225,12 +225,24 @@ sha256_of() { # file -> lowercase hex on stdout, non-zero when no tool is availa
 
 resolve_version() {
   [ -n "$VERSION" ] && return 0
-  local body tag url
+  local body tag site_tag="" github_tag=""
+  # 官网边缘缓存可能长期落后。两个来源都读，选版本更高的；绝不因官网命中旧缓存而降级。
   for url in "$SITE/api/releases/latest" "https://api.github.com/repos/$REPO/releases/latest"; do
     body=$(fetch_text "$url" 20) || continue
     tag=$(printf '%s' "$body" | tr ',' '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    if [ -n "$tag" ]; then VERSION=${tag#v}; return 0; fi
+    case "$url" in
+      "$SITE"*) site_tag=$tag ;;
+      *) github_tag=$tag ;;
+    esac
   done
+  [ -n "$site_tag" ] && [ -n "$github_tag" ] && {
+    local newer
+    newer=$(printf '%s\n%s\n' "${site_tag#v}" "${github_tag#v}" | sort -V | tail -n 1)
+    if [ "$newer" = "${github_tag#v}" ]; then VERSION=${github_tag#v}; else VERSION=${site_tag#v}; fi
+    return 0
+  }
+  if [ -n "$github_tag" ]; then VERSION=${github_tag#v}; return 0; fi
+  if [ -n "$site_tag" ]; then VERSION=${site_tag#v}; return 0; fi
   die "could not determine the latest version; pass --version X.Y.Z"
 }
 
