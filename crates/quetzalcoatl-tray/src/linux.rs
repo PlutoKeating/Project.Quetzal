@@ -5,7 +5,7 @@ use ksni::blocking::TrayMethods as _;
 use ksni::menu::StandardItem;
 use ksni::{Category, Icon, MenuItem, Status, ToolTip, Tray};
 
-use crate::model::{TrayAction, daemon_online, perform, sibling_qz, status_text};
+use quetzalcoatl_tray::model::{TrayAction, daemon_online, perform, sibling_qz, status_text};
 
 struct LinuxTray {
     qz: PathBuf,

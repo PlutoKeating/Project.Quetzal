@@ -536,6 +536,15 @@ stop_stray_daemon() {
   QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" down >>"$LOG" 2>&1 || true
 }
 
+# systemd 对 % 做 specifier 展开，路径与 home 即使在引号里也必须转义。
+systemd_escape() {
+  local v="$1"
+  v=${v//\\/\\\\}
+  v=${v//\"/\\\"}
+  v=${v//%/%%}
+  printf '%s' "$v"
+}
+
 write_service_linux() {
   local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
   mkdir -p "$(dirname "$unit")" || return 1
@@ -546,8 +555,8 @@ write_service_linux() {
     printf 'After=network-online.target\n\n'
     printf '[Service]\n'
     printf 'Type=simple\n'
-    printf 'ExecStart=%s/bin/quetzalcoatld\n' "$PREFIX"
-    printf 'Environment=QUETZALCOATL_HOME=%s\n' "$QZ_HOME"
+    printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/quetzalcoatld")"
+    printf 'Environment="QUETZALCOATL_HOME=%s"\n' "$(systemd_escape "$QZ_HOME")"
     printf 'Restart=on-failure\n'
     printf 'RestartSec=3\n\n'
     printf '[Install]\n'
@@ -558,11 +567,11 @@ write_service_linux() {
     local tray_unit="$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service"
     {
       printf '[Unit]\n'
-      printf 'Description=Quetzalcoatl native system tray\n\n'
+      printf 'Description=Quetzalcoatl native system tray\n'
+      printf 'ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n'
       printf '[Service]\n'
-      printf 'ExecStart=%s/bin/quetzalcoatl-tray\n' "$PREFIX"
-      printf 'Environment=QUETZALCOATL_HOME=%s\n' "$QZ_HOME"
-      printf 'ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n'
+      printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/quetzalcoatl-tray")"
+      printf 'Environment="QUETZALCOATL_HOME=%s"\n' "$(systemd_escape "$QZ_HOME")"
       printf 'Restart=on-failure\nRestartSec=5\n\n'
       printf '[Install]\nWantedBy=default.target\n'
     } >"$tray_unit" || return 1
@@ -581,7 +590,12 @@ write_service_linux() {
         || note "tray skipped until a desktop session is available"
     fi
   else
-    warn "no systemd user instance here; the unit was written but not enabled"
+    # 没有用户 systemd 时也必须把守护进程拉起来，不能假装安装完成。
+    if QZ_NO_USER_SERVICE=1 QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" up >>"$LOG" 2>&1; then
+      note "no user systemd; started the daemon directly for this session"
+    else
+      die "could not start quetzalcoatld; see $LOG"
+    fi
   fi
 }
 

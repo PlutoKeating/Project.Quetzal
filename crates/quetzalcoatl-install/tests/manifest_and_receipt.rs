@@ -512,15 +512,25 @@ fn linux_units_cover_daemon_and_tray_without_touching_systemctl() {
     let dir = scratch("linux-units");
     let daemon = dir.join("bin dir").join("quetzalcoatld");
     let tray = dir.join("bin dir").join("quetzalcoatl-tray");
-    let units =
-        quetzalcoatl_install::write_linux_user_units(&dir, &daemon, Some(&tray)).expect("写 unit");
+    let units = quetzalcoatl_install::write_linux_user_units(&dir, &dir, &daemon, Some(&tray))
+        .expect("写 unit");
     assert_eq!(units.len(), 2);
     let service = std::fs::read_to_string(dir.join("systemd/user/quetzalcoatld.service"))
         .expect("daemon unit");
     assert!(service.contains("Restart=on-failure"));
     assert!(service.contains("WantedBy=default.target"));
+    assert!(service.contains("Environment=QUETZALCOATL_HOME="));
+    assert!(
+        dir.join("systemd/user/default.target.wants/quetzalcoatld.service")
+            .exists()
+    );
+    assert!(
+        dir.join("systemd/user/default.target.wants/quetzalcoatl-tray.service")
+            .exists()
+    );
     assert!(service.contains("\\\"") || service.contains("bin dir"));
     let tray_service = std::fs::read_to_string(dir.join("systemd/user/quetzalcoatl-tray.service"))
         .expect("tray unit");
-    assert!(tray_service.contains("ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
+    assert!(tray_service.contains("[Unit]\nDescription=Quetzalcoatl native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
+    assert!(tray_service.contains("Environment=QUETZALCOATL_HOME="));
 }

@@ -5,7 +5,7 @@ use native_windows_derive::NwgUi;
 use native_windows_gui as nwg;
 use nwg::NativeUi as _;
 
-use crate::model::{TrayAction, daemon_online, perform, sibling_qz, status_text};
+use quetzalcoatl_tray::model::{TrayAction, daemon_online, perform, sibling_qz, status_text};
 
 /// 原生 Win32 托盘：消息窗口接收鼠标事件，菜单由 Windows 自己绘制。
 #[derive(Default, NwgUi)]
@@ -15,7 +15,7 @@ pub struct WindowsTray {
     #[nwg_control]
     window: nwg::MessageWindow,
 
-    #[nwg_resource(source_file: Some("resources/quetzalcoatl.ico"))]
+    #[nwg_resource(source_bin: Some(include_bytes!("../resources/quetzalcoatl.ico")))]
     icon: nwg::Icon,
 
     #[nwg_control(icon: Some(&data.icon), tip: Some("Quetzalcoatl"))]
@@ -69,6 +69,8 @@ impl WindowsTray {
         let online = daemon_online(self.qz.borrow().as_path());
         let text = status_text(online);
         self.tray.set_tip(&text);
+        self.start_item.set_enabled(!online);
+        self.stop_item.set_enabled(online);
     }
 
     fn show_menu(&self) {

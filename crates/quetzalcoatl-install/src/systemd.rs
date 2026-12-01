@@ -20,17 +20,19 @@ fn systemd_quote(path: &Path) -> Result<String, InstallError> {
     ))
 }
 
-fn daemon_unit(daemon: &Path) -> Result<String, InstallError> {
+fn daemon_unit(daemon: &Path, qz_home: &Path) -> Result<String, InstallError> {
     Ok(format!(
-        "[Unit]\nDescription=Quetzalcoatl local daemon\n\n[Service]\nExecStart={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
-        systemd_quote(daemon)?
+        "[Unit]\nDescription=Quetzalcoatl local daemon\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
+        systemd_quote(daemon)?,
+        systemd_quote(qz_home)?
     ))
 }
 
-fn tray_unit(tray: &Path) -> Result<String, InstallError> {
+fn tray_unit(tray: &Path, qz_home: &Path) -> Result<String, InstallError> {
     Ok(format!(
-        "[Unit]\nDescription=Quetzalcoatl native system tray\n\n[Service]\nExecStart={}\nRestart=on-failure\nRestartSec=5\n# 没有桌面会话时直接跳过，不在后台重启循环。\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n[Install]\nWantedBy=default.target\n",
-        systemd_quote(tray)?
+        "[Unit]\nDescription=Quetzalcoatl native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
+        systemd_quote(tray)?,
+        systemd_quote(qz_home)?
     ))
 }
 
@@ -40,20 +42,37 @@ fn tray_unit(tray: &Path) -> Result<String, InstallError> {
 /// 直接拉起守护进程，不需要用户执行 `qz up`。
 pub fn write_linux_user_units(
     config_home: &Path,
+    qz_home: &Path,
     daemon: &Path,
     tray: Option<&Path>,
 ) -> Result<Vec<String>, InstallError> {
     let dir = config_home.join("systemd").join("user");
     fs::create_dir_all(&dir).map_err(|e| InstallError::Io(format!("{}: {e}", dir.display())))?;
     let daemon_path = dir.join("quetzalcoatld.service");
-    fs::write(&daemon_path, daemon_unit(daemon)?)
+    fs::write(&daemon_path, daemon_unit(daemon, qz_home)?)
         .map_err(|e| InstallError::Io(format!("{}: {e}", daemon_path.display())))?;
     let mut units = vec![String::from("quetzalcoatld.service")];
     if let Some(tray) = tray {
         let path = dir.join("quetzalcoatl-tray.service");
-        fs::write(&path, tray_unit(tray)?)
+        fs::write(&path, tray_unit(tray, qz_home)?)
             .map_err(|e| InstallError::Io(format!("{}: {e}", path.display())))?;
         units.push(String::from("quetzalcoatl-tray.service"));
+    }
+    // systemctl 需要用户 DBus；离线安装也必须让下次登录自启。
+    // 直接创建 default.target.wants 链接，与 `systemctl --user enable` 的落盘结果一致。
+    #[cfg(unix)]
+    {
+        let wants = dir.join("default.target.wants");
+        fs::create_dir_all(&wants)
+            .map_err(|e| InstallError::Io(format!("{}: {e}", wants.display())))?;
+        for name in &units {
+            let link = wants.join(name);
+            if link.exists() {
+                continue;
+            }
+            std::os::unix::fs::symlink(format!("../{name}"), &link)
+                .map_err(|e| InstallError::Io(format!("{}: {e}", link.display())))?;
+        }
     }
     Ok(units)
 }
@@ -61,10 +80,11 @@ pub fn write_linux_user_units(
 /// 写入并在有桌面会话时启用服务；无头环境只写文件。
 pub fn install_linux_user_services(
     config_home: &Path,
+    qz_home: &Path,
     daemon: &Path,
     tray: Option<&Path>,
 ) -> Result<Vec<String>, InstallError> {
-    let units = write_linux_user_units(config_home, daemon, tray)?;
+    let units = write_linux_user_units(config_home, qz_home, daemon, tray)?;
     if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
         run_systemctl(&["daemon-reload"])?;
         run_systemctl(&["enable", "--now", "quetzalcoatld.service"])?;
