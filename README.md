@@ -35,7 +35,7 @@ Quetzalcoatl 不是聊天应用，也不是又一个 agent 框架。它把一个
 | 良知 | `ROOT(100)` / `OPERATOR(80)` / `SELF_CORE(70)` 锁死；底线由你亲手签；有界段在预算内演化 |
 | 运行时 | 盲微内核 + 无容器 OS 沙箱 + 洁净室 `Verifier`；守护进程自身不调用模型，不重造底层 Coding Agent |
 | 组网 | `iroh 1.5` 打洞 + `quetzalcoatl-hub`（中继 / QAD / 配额 / 密文同步），默认登录官方 Hub |
-| 自有界面 | 只有治理面：只看和签，没有输入框 |
+| 自有界面 | 治理面只看和签；原生托盘提供状态、打开治理面、启动/停止与退出 |
 
 它**不是**：聊天应用、又一个 agent 框架、云端 RAG 记忆库，也不是一个把灵魂仓库同步到
 Git 服务器的工具（V1 的 Git 灵魂仓库已彻底移除，见
@@ -130,7 +130,7 @@ flowchart TB
 
 ## 4. 安装
 
-官方安装脚本（校验 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig` 后才落盘）：
+官方安装脚本（校验 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig` 后才落盘）。安装结束后守护进程与原生托盘都已登记并启动，不需要再执行 `qz up`：
 
 ```bash
 curl -fsSL https://quetzal.plutokeating.beer/install | bash

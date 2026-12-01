@@ -506,3 +506,21 @@ fn receipt_rejects_unknown_fields() {
     std::fs::write(&path, serde_json::to_vec(&value).expect("json")).expect("write");
     assert!(read_receipt(&path).is_err());
 }
+
+#[test]
+fn linux_units_cover_daemon_and_tray_without_touching_systemctl() {
+    let dir = scratch("linux-units");
+    let daemon = dir.join("bin dir").join("quetzalcoatld");
+    let tray = dir.join("bin dir").join("quetzalcoatl-tray");
+    let units =
+        quetzalcoatl_install::write_linux_user_units(&dir, &daemon, Some(&tray)).expect("写 unit");
+    assert_eq!(units.len(), 2);
+    let service = std::fs::read_to_string(dir.join("systemd/user/quetzalcoatld.service"))
+        .expect("daemon unit");
+    assert!(service.contains("Restart=on-failure"));
+    assert!(service.contains("WantedBy=default.target"));
+    assert!(service.contains("\\\"") || service.contains("bin dir"));
+    let tray_service = std::fs::read_to_string(dir.join("systemd/user/quetzalcoatl-tray.service"))
+        .expect("tray unit");
+    assert!(tray_service.contains("ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
+}

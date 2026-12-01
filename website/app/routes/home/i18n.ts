@@ -69,7 +69,7 @@ const zh: HomeMessages = {
   },
   close: {
     title: "打开你的宿主，他在了。",
-    note: "一行命令装好，最后一步自动接进本机已有的宿主。",
+    note: "装好之后，守护进程已经启动，托盘里有图标，最后一步自动接进本机已有的宿主。",
     install: "从安装开始",
     download: "下载",
   },
@@ -125,7 +125,7 @@ const en: HomeMessages = {
   },
   close: {
     title: "Open your host. Your agent is there.",
-    note: "One command installs it; the last step connects it to the hosts already on this machine.",
+    note: "Once installed, the daemon is running and the tray icon is there; the last step connects it to the hosts already on this machine.",
     install: "Start with install",
     download: "Download",
   },

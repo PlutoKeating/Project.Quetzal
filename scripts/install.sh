@@ -553,6 +553,20 @@ write_service_linux() {
     printf '[Install]\n'
     printf 'WantedBy=default.target\n'
   } >"$unit" || return 1
+  # 托盘是独立的桌面用户服务；无桌面会话时由 ConditionEnvironment 跳过，不影响守护进程。
+  if [ -x "$PREFIX/bin/quetzalcoatl-tray" ]; then
+    local tray_unit="$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service"
+    {
+      printf '[Unit]\n'
+      printf 'Description=Quetzalcoatl native system tray\n\n'
+      printf '[Service]\n'
+      printf 'ExecStart=%s/bin/quetzalcoatl-tray\n' "$PREFIX"
+      printf 'Environment=QUETZALCOATL_HOME=%s\n' "$QZ_HOME"
+      printf 'ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n'
+      printf 'Restart=on-failure\nRestartSec=5\n\n'
+      printf '[Install]\nWantedBy=default.target\n'
+    } >"$tray_unit" || return 1
+  fi
   say "  systemd user unit: $unit"
   if [ "${QZ_SKIP_SERVICE:-0}" = 1 ]; then
     note "QZ_SKIP_SERVICE=1: not calling systemctl"
@@ -562,6 +576,10 @@ write_service_linux() {
     stop_stray_daemon
     systemctl --user enable quetzalcoatld.service >>"$LOG" 2>&1 && systemctl --user restart quetzalcoatld.service >>"$LOG" 2>&1 \
       || warn "could not start quetzalcoatld.service; run: systemctl --user enable --now quetzalcoatld"
+    if [ -f "$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service" ]; then
+      systemctl --user enable --now quetzalcoatl-tray.service >>"$LOG" 2>&1 \
+        || note "tray skipped until a desktop session is available"
+    fi
   else
     warn "no systemd user instance here; the unit was written but not enabled"
   fi
@@ -730,15 +748,15 @@ do_uninstall() {
   say "Removing Quetzalcoatl"
 
   if [ "${QZ_SKIP_SERVICE:-0}" != 1 ] && have systemctl; then
-    systemctl --user disable --now quetzalcoatld.service >>"${LOG:-/dev/null}" 2>&1 || true
+    systemctl --user disable --now quetzalcoatld.service quetzalcoatl-tray.service >>"${LOG:-/dev/null}" 2>&1 || true
   fi
   # Detach from the hosts first, while qz is still there to do it: nothing of ours may stay
   # behind in the user's host configuration.
   if [ "${QZ_SKIP_CONNECT:-0}" != 1 ] && [ -x "$PREFIX/bin/qz" ]; then
     QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" connect --undo >>"${LOG:-/dev/null}" 2>&1 || true
   fi
-  rm -f "$unit" "$HOME/.local/share/applications/quetzalcoatl.desktop"
-  rm -f "$PREFIX/bin/qz" "$PREFIX/bin/quetzalcoatld" "$PREFIX/bin/quetzalcoatl-sandbox-exec" "$PREFIX/bin/quetzalcoatl-desktop"
+  rm -f "$unit" "$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service" "$HOME/.local/share/applications/quetzalcoatl.desktop"
+  rm -f "$PREFIX/bin/qz" "$PREFIX/bin/quetzalcoatld" "$PREFIX/bin/quetzalcoatl-sandbox-exec" "$PREFIX/bin/quetzalcoatl-desktop" "$PREFIX/bin/quetzalcoatl-tray"
   rm -rf "$PREFIX/bin/web"
   rm -rf "$STATE_DIR"
   say "  service, binaries and state removed"

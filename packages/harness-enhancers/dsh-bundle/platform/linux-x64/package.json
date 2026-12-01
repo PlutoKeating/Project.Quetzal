@@ -1,6 +1,6 @@
 {
   "name": "@quetzalcoatl/dsh-bundle-linux-x64",
-  "version": "2.1.3",
+  "version": "2.1.4",
   "description": "Quetzalcoatl 的 qz 载荷（Linux x64），由 @quetzalcoatl/dsh-bundle 按需解析",
   "license": "Apache-2.0",
   "os": ["linux"],
