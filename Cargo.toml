@@ -16,11 +16,12 @@ members = [
     "crates/quetzalcoatl-daemon",
     "crates/quetzalcoatl-install",
     "crates/quetzalcoatl-tray",
+    "crates/quetzalcoatl-sandbox-mxc",
     "surfaces/linux",
 ]
 
 [workspace.package]
-version = "2.1.4"
+version = "2.1.5"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"

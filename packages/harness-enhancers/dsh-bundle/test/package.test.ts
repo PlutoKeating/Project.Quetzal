@@ -33,7 +33,9 @@ test("补丁插入一个带注入的宿主插件", () => {
   assert.match(patch, /^\s*-\s*insert:/m);
   assert.match(patch, /^\s*-\s*id:\s*quetzalcoatl\s*$/m);
   assert.match(patch, /^\s*name:\s*"\.\/lib\/index\.js"\s*$/m);
-  assert.match(patch, /inject:\s*\[systemPrompt,\s*mcpManager\]/);
+  assert.match(patch, /inject:\s*\[systemPrompt,\s*tools\]/);
+  assert.ok(!patch.includes("mcpManager"), "不再依赖 0.2.2 才有的服务");
+  assert.ok(!patch.includes("dsh-mcp-client"), "不使用带 peer 版本限制的客户端");
 });
 
 test("包清单与 dsh bundle 声明", () => {

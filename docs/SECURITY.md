@@ -132,7 +132,7 @@ flowchart LR
   无法进入 `Apache-2.0` 工作区。
 - Linux 桌面动态链接 `libadwaita-1` 属 `LGPL-2.1`，通过 ELF 动态链接合规单测约束，不做静态链接。
 - 发布：`scripts/gen-sums.sh` 生成 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig`；`scripts/install.sh`
-  在落盘前验签、验哈希，失败即中止并回滚。Windows 安装器未启用 Authenticode，校验信任根仍是 Ed25519 清单签名；macOS 当前不提供安装包。
+  在落盘前验签、验哈希，失败即中止并回滚。Windows 沙箱优先使用随包的 mxc-sdk ProcessContainer 辅助进程。安装器未启用 Authenticode，校验信任根仍是 Ed25519 清单签名；macOS 当前不提供安装包。
 - 验签与回滚行为由 `scripts/tests/install_verify_sig.test.sh` 与
   `scripts/tests/gen_sums.test.sh` 覆盖（本地假发布源，不联网）。
 - 仓库零密钥：签名私钥只通过 `RELEASE_SIGNING_KEY_FILE` / `RELEASE_SIGNING_KEY` 注入 CI Secret。

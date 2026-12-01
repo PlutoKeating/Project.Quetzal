@@ -188,6 +188,21 @@ fn build_windows_sandbox_plan_with_ro_locks(
 }
 
 fn find_windows_launcher() -> Option<(WindowsSandboxTier, PathBuf)> {
+    // 首选随包发布的辅助进程；它不是用户需要另装的第三方启动器。
+    if let Some(path) = std::env::var_os("QUETZALCOATL_MXC_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return Some((WindowsSandboxTier::MxcAppContainer, path));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundled = dir.join("quetzalcoatl-sandbox-mxc.exe");
+        if bundled.is_file() {
+            return Some((WindowsSandboxTier::MxcAppContainer, bundled));
+        }
+    }
     if let Some(path_os) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_os) {
             let mxc = dir.join("mxc-sandbox.exe");
@@ -229,7 +244,7 @@ pub fn probe_windows() -> Result<SandboxProbeReport> {
             supports_readonly_bind: false,
             supports_seccomp_clone3_enosys: false,
             apparmor_userns_restricted: false,
-            detail: String::from("未检测到 mxc-sdk AppContainer 或 srt-win 受限令牌启动器"),
+            detail: String::from("未找到随包的 quetzalcoatl-sandbox-mxc.exe 或旧版外部启动器"),
         })
     }
 }

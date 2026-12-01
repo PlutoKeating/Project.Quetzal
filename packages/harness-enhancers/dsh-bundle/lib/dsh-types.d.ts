@@ -109,12 +109,20 @@ export type PreStepDecision = {
     readonly startsRequestSeries?: true;
 };
 /** 插件运行所需的宿主上下文（本包用到的子集）。 */
+export interface ToolRegistry {
+    /** 注册一个 dsh 工具。 */
+    register(tool: unknown): () => void;
+}
+export interface ToolRegistry {
+    register(tool: unknown): void;
+}
 export interface DshContext {
     on(event: "agent/created", listener: (payload: AgentCreatedPayload) => Promise<void> | void): Disposer;
     on(event: "agent/pre-step", listener: (payload: PreStepPayload, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>): Disposer;
     on(event: "agent/turn-stopping", listener: (payload: TurnStoppingPayload) => Promise<void> | void): Disposer;
     on(event: "tools/pre-execute", listener: (exec: ToolExecution, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>): Disposer;
     readonly systemPrompt: SystemPromptService;
-    readonly mcpManager: McpManager;
+    /** dsh 自带的工具注册服务，0.2.1 与 0.2.2 都有。 */
+    readonly tools: ToolRegistry;
     readonly logger: LoggerService;
 }
