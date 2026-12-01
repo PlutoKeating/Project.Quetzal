@@ -12,6 +12,11 @@ export interface ApplyOptions {
     readonly locate?: () => LocatedQz | null;
     /** 会话头没有 cwd 时的兜底目录。 */
     readonly fallbackCwd?: string;
+    /**
+     * 找不到运行时时是否在后台拉取完整发布。默认开；环境变量 `QUETZALCOATL_DSH_NO_BOOTSTRAP=1`
+     * 可以关掉（测试与离线的 CI 用）。
+     */
+    readonly autoBootstrap?: boolean;
 }
 /**
  * 挂上 Quetzalcoatl：登记 MCP、按会话注入核心与往事、守住 shell 冒充。

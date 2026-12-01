@@ -1522,6 +1522,138 @@ fn locate_dsh_target(
     }))
 }
 
+/// Velopack 安装器与卸载器在生命周期的几个点调用主程序（见 `velopack` 的 App Hooks 文档）。
+#[derive(Debug, PartialEq, Eq)]
+enum VelopackHook {
+    /// 解包之后、安装结束之前。参数是新版本号。
+    Install(String),
+    /// 卸载之前。
+    Uninstall,
+    /// 更新前后的通知；这里没有要做的事。
+    Ignored,
+}
+
+/// 只认 Velopack 的参数形态；普通子命令返回 `None`，交给常规分发。
+fn velopack_hook(args: &[String]) -> Option<VelopackHook> {
+    match args.first().map(String::as_str)? {
+        "--veloapp-install" => Some(VelopackHook::Install(
+            args.get(1).cloned().unwrap_or_default(),
+        )),
+        "--veloapp-uninstall" => Some(VelopackHook::Uninstall),
+        "--veloapp-updated" | "--veloapp-obsolete" => Some(VelopackHook::Ignored),
+        _ => None,
+    }
+}
+
+/// 执行 Velopack 钩子。钩子必须在时限内退出，且不能弹界面，所以：只做登记与接上，
+/// 失败只打印，永远以成功码退出——否则安装器会把一次可用的安装当作失败。
+fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
+    match hook {
+        VelopackHook::Ignored => Ok(()),
+        VelopackHook::Install(version) => {
+            let exe = std::env::current_exe().and_then(fs::canonicalize).ok();
+            let exe_dir = exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+            // Velopack 装在 `<程序目录>\current\qz.exe`；程序目录是 current 的上一层。
+            let runtime_root = exe_dir
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf);
+            let daemon = exe_dir.as_ref().map(|d| d.join("quetzalcoatld.exe"));
+            if let (Some(root), Some(daemon)) = (runtime_root, daemon) {
+                let args = vec![
+                    String::from("--runtime-root"),
+                    root.to_string_lossy().into_owned(),
+                    String::from("--version"),
+                    version.clone(),
+                    String::from("--entry"),
+                    String::from("installer"),
+                    String::from("--register"),
+                    String::from("--daemon"),
+                    daemon.to_string_lossy().into_owned(),
+                ];
+                if let Err(err) = run_install(&args) {
+                    eprintln!("登记安装失败：{err}");
+                }
+            } else {
+                eprintln!("无法确定程序目录，跳过登记");
+            }
+            if let Err(err) = run_connect(&[]) {
+                eprintln!("接上宿主失败：{err}");
+            }
+            // 守护进程不在这里等待就绪；拉起后立刻返回，钩子不能超过 30 秒。
+            if let Some(d) = exe_dir.map(|d| d.join("qz.exe")) {
+                let _ = d;
+            }
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(dir) = exe.parent()
+            {
+                let daemon = dir.join(if cfg!(windows) {
+                    "quetzalcoatld.exe"
+                } else {
+                    "quetzalcoatld"
+                });
+                let _ = std::process::Command::new(daemon)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+            Ok(())
+        }
+        VelopackHook::Uninstall => {
+            #[cfg(windows)]
+            if let Err(err) = quetzalcoatl_install::remove_logon_task("Quetzalcoatl Daemon") {
+                eprintln!("删除自启任务失败：{err}");
+            }
+            if let Err(err) = run_connect(&[String::from("--undo")]) {
+                eprintln!("撤下宿主失败：{err}");
+            }
+            // 数据目录（海）保留；只停止守护进程。
+            let _ = run_down(&[]);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod velopack_hook_tests {
+    use super::{VelopackHook, velopack_hook};
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn velopack_install_carries_the_new_version() {
+        assert_eq!(
+            velopack_hook(&args(&["--veloapp-install", "2.1.3"])),
+            Some(VelopackHook::Install(String::from("2.1.3")))
+        );
+    }
+
+    #[test]
+    fn uninstall_and_update_notifications_are_recognised() {
+        assert_eq!(
+            velopack_hook(&args(&["--veloapp-uninstall", "2.1.3"])),
+            Some(VelopackHook::Uninstall)
+        );
+        assert_eq!(
+            velopack_hook(&args(&["--veloapp-updated", "2.1.3"])),
+            Some(VelopackHook::Ignored)
+        );
+        assert_eq!(
+            velopack_hook(&args(&["--veloapp-obsolete", "2.1.2"])),
+            Some(VelopackHook::Ignored)
+        );
+    }
+
+    #[test]
+    fn ordinary_subcommands_are_not_hooks() {
+        assert_eq!(velopack_hook(&args(&["doctor"])), None);
+        assert_eq!(velopack_hook(&args(&[])), None);
+    }
+}
+
 /// `qz install`：把已经解包的完整运行时登记成一次正式安装。
 ///
 /// dsh 首启引导在后台下载并验签完整发布、解包之后调用它。它写入 `install/receipt.json`
@@ -2971,6 +3103,9 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         print!("{USAGE_TEXT}");
         return Ok(());
     };
+    if let Some(hook) = velopack_hook(&raw_args) {
+        return run_velopack_hook(hook);
+    }
     match subcmd.as_str() {
         "-h" | "--help" | "help" => {
             print!("{USAGE_TEXT}");

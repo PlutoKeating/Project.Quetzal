@@ -1,6 +1,6 @@
 {
   "name": "@quetzalcoatl/dsh-bundle",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "把 DeepSeek Harness 接入本机 Quetzalcoatl 守护进程的适配包",
   "license": "Apache-2.0",
   "type": "module",

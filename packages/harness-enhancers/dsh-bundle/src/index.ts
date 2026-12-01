@@ -54,6 +54,11 @@ export interface ApplyOptions {
   readonly locate?: () => LocatedQz | null;
   /** 会话头没有 cwd 时的兜底目录。 */
   readonly fallbackCwd?: string;
+  /**
+   * 找不到运行时时是否在后台拉取完整发布。默认开；环境变量 `QUETZALCOATL_DSH_NO_BOOTSTRAP=1`
+   * 可以关掉（测试与离线的 CI 用）。
+   */
+  readonly autoBootstrap?: boolean;
 }
 
 /** 一个会话在适配层里的可变状态。 */
@@ -117,8 +122,14 @@ export function apply(ctx: DshContext, options: ApplyOptions = {}): void {
   const qzPath = located?.path ?? null;
 
   if (qzPath === null) {
-    warn(ctx, "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。");
-    if (!bootstrapStarted) {
+    const auto = options.autoBootstrap ?? (process.env["QUETZALCOATL_DSH_NO_BOOTSTRAP"] !== "1");
+    warn(
+      ctx,
+      auto
+        ? "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。"
+        : "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。自动拉取已关闭。",
+    );
+    if (auto && !bootstrapStarted) {
       bootstrapStarted = true;
       void bootstrap({ version: VERSION });
     }

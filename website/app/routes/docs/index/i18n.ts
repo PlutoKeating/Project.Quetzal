@@ -20,7 +20,7 @@ export const messages: Record<Lang, IndexMessages> = {
         { kind: "cmd", label: "在终端里运行：", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "安装的最后一步会自动把它接进本机已有的宿主。接着照常启动宿主：状态栏上有他的名字，就是接上了。每一步的细节在[安装](/docs/start/install)与[接上宿主](/docs/start/connect)。",
+          text: "Linux 与 Windows 的安装器最后一步会自动把它接进本机已有的宿主；已经在用 DeepSeek Harness 的话，只在 dsh 里装一个适配包也行。接着照常启动宿主：状态栏上有他的名字，就是接上了。每一步的细节在[安装](/docs/start/install)与[接上宿主](/docs/start/connect)。",
         },
         { kind: "h2", id: "pages", text: "全部页面" },
       ],
@@ -42,7 +42,7 @@ export const messages: Record<Lang, IndexMessages> = {
         { kind: "cmd", label: "Run this in a terminal:", head: "Terminal", text: INSTALL_COMMAND },
         {
           kind: "p",
-          text: "As its last step, the installer connects it to the hosts already on this machine. Then start your host as usual: when the name is in the status bar, it is connected. The details of each step are in [Install](/docs/start/install) and [Connect a host](/docs/start/connect).",
+          text: "The Linux and Windows installers connect it to the hosts already on this machine as their last step; if you already use DeepSeek Harness, installing just the bundle inside dsh works too. Then start your host as usual: when the name is in the status bar, it is connected. The details of each step are in [Install](/docs/start/install) and [Connect a host](/docs/start/connect).",
         },
         { kind: "h2", id: "pages", text: "All pages" },
       ],
