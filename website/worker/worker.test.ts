@@ -216,6 +216,20 @@ describe("worker: release API", () => {
     expect(body.tag_name).toBe("v1.1.0");
   });
 
+  it("latest re-reads upstream after a newer signed release appears", async () => {
+    let current = [releaseFixture("v1.1.0", signedAssets("1.1.0"))];
+    const env = makeEnv((url) => {
+      if (url.includes("/releases?")) return textResponse(JSON.stringify(current));
+      if (url.includes("registry.npmjs.org")) return new Response("nope", { status: 404 });
+      return undefined;
+    });
+    const first = (await json(await run("/api/releases/latest", env))) as { tag_name: string };
+    expect(first.tag_name).toBe("v1.1.0");
+    current = [releaseFixture("v1.2.0", signedAssets("1.2.0")), ...current];
+    const second = (await json(await run("/api/releases/latest", env))) as { tag_name: string };
+    expect(second.tag_name).toBe("v1.2.0");
+  });
+
   it("never picks an unsigned release as latest", async () => {
     const unsigned = releaseFixture("v1.3.0", [{ name: "quetzalcoatl-1.3.0-linux-x64.tar.gz", bytes: new TextEncoder().encode("bin") }]);
     const env = makeEnv((url) => {

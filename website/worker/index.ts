@@ -317,7 +317,9 @@ async function releases(url: URL, request: Request, env: Env, ctx: Ctx): Promise
   const key = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
   const staleKey = new Request(`${url.origin}${url.pathname}?stale=1`, { method: "GET" });
   const head = request.method === "HEAD";
-  const hit = await cache?.match(key);
+  // latest 不能被缓存决定：否则安装器会在新版本发布后长期拿到旧版本。
+  // 列表仍走缓存；latest 每次访问上游并重新计算。
+  const hit = latestOnly ? undefined : await cache?.match(key);
   if (hit) return fresh(withHeaders(hit, head));
 
   const headers: Record<string, string> = {
@@ -378,7 +380,7 @@ async function releases(url: URL, request: Request, env: Env, ctx: Ctx): Promise
   );
   const payload = JSON.stringify(body);
   const out = new Response(payload, { status: 200, headers: outHeaders });
-  if (cache) {
+  if (cache && !latestOnly) {
     const staleHeaders = new Headers(outHeaders);
     staleHeaders.set("Cache-Control", `public, max-age=${STALE_TTL}`);
     ctx.waitUntil(
