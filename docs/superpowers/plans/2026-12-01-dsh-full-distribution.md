@@ -170,7 +170,7 @@ T1 与 T2 可并行（不同文件）。T4 依赖 T2 的 `receipt.json` 结构�
 ### Task T4：dsh 标准 bundle 适配包
 
 **Files:**
-- Create: `packages/harness-enhancers/dsh-bundle/package.json`（`name: @quetzalcoatl/dsh-bundle`，`version` 与 `Cargo.toml` 同步；`dsh: { manifestVersion: 1, bundle: { patch: "./cordis.patch.yml" } }`；`engines: { dsh: ">=0.2.0 <0.3.0", node: ">=24.9.0" }`；`files: ["lib/", "cordis.patch.yml", "README.md", "LICENSE"]`；无 scripts）
+- Create: `packages/harness-enhancers/dsh-bundle/package.json`（`name: quetzalcoatl-dsh-bundle`，`version` 与 `Cargo.toml` 同步；`dsh: { manifestVersion: 1, bundle: { patch: "./cordis.patch.yml" } }`；`engines: { dsh: ">=0.2.0 <0.3.0", node: ">=24.9.0" }`；`files: ["lib/", "cordis.patch.yml", "README.md", "LICENSE"]`；无 scripts）
 - Create: `packages/harness-enhancers/dsh-bundle/cordis.patch.yml`（插入 `name: "./lib/index.js"`，`id: quetzalcoatl`，`inject: [systemPrompt, mcpManager]`）
 - Create: `packages/harness-enhancers/dsh-bundle/src/index.ts`（替代旧 `quetzalcoatl/index.ts`）
 - Create: `packages/harness-enhancers/dsh-bundle/src/qz-locate.ts`（解析 `qz` 路径：先 `QUETZALCOATL_QZ` 环境变量，再读 `receipt.json`，再 `require.resolve` 平台子包）
@@ -205,7 +205,7 @@ T1 与 T2 可并行（不同文件）。T4 依赖 T2 的 `receipt.json` 结构�
 - Delete: `packages/harness-enhancers/dsh-plugin/`
 
 **Interfaces:**
-- Consumes: T4 的包名 `@quetzalcoatl/dsh-bundle`，T2 的 `Receipt` 结构（写入 `QUETZALCOATL_HOME/install/receipt.json` 的 `dsh_profile` 字段）。
+- Consumes: T4 的包名 `quetzalcoatl-dsh-bundle`，T2 的 `Receipt` 结构（写入 `QUETZALCOATL_HOME/install/receipt.json` 的 `dsh_profile` 字段）。
 - Produces: `fn install_bundle(dsh: &Path, profile: &str, spec: &str, deadline: Duration) -> Result<(), ConnectError>`；`fn remove_bundle(dsh: &Path, profile: &str, name: &str, deadline: Duration) -> Result<(), ConnectError>`；`fn list_bundles(profile_dir: &Path) -> Result<Vec<String>, ConnectError>`。
 
 - [ ] **Step 1：写测试（替换旧单元测试）。** `connect_adds_bundle_via_dsh_plugin`：假 dsh 记录收到的参数为 `plugin --profile test add <spec>`；`undo_removes_bundle_and_keeps_user_patch_untouched`：用户自己的 `cordis.patch.yml` 逐字节不变；`migration_strips_old_home_patch_block_once`；`dsh_home_uses_userprofile_when_home_missing`。

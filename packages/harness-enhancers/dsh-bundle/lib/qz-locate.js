@@ -3,7 +3,7 @@
 // 顺序（先到先得，全部失败才返回 null）：
 //   1. `QUETZALCOATL_QZ` 环境变量——安装器或用户显式指定；
 //   2. `<QUETZALCOATL_HOME>/install/receipt.json` 里记下的路径；
-//   3. 平台子包 `@quetzalcoatl/dsh-bundle-<os>-<arch>` 携带的 `qz`（`require.resolve`）；
+//   3. 平台子包 `quetzalcoatl-dsh-bundle-<os>-<arch>` 携带的 `qz`（`require.resolve`）；
 //   4. PATH 里的 `qz` / `qz.exe`（最后兜底，不作为可靠依赖）。
 //
 // 找到之后把路径写回 receipt.json，让下一次启动不必再猜。写不进去也不影响启动。
@@ -75,7 +75,7 @@ function qzFromReceipt(receipt, platform) {
 }
 /** 平台子包里携带的 `qz`。 */
 function qzFromPlatformPackage(platform, arch, resolvePackage) {
-    const name = "@quetzalcoatl/dsh-bundle-" + platform + "-" + arch;
+    const name = "quetzalcoatl-dsh-bundle-" + platform + "-" + arch;
     const manifest = resolvePackage(name + "/package.json");
     if (manifest === null)
         return null;

@@ -1,4 +1,4 @@
-//! 接上 DeepSeek Harness（dsh）：把标准 bundle `@quetzalcoatl/dsh-bundle` 装进指定 profile。
+//! 接上 DeepSeek Harness（dsh）：把标准 bundle `quetzalcoatl-dsh-bundle` 装进指定 profile。
 //!
 //! 旧版本在 `$DSH_HOME/cordis.patch.yml` 末尾写一段带标记的补丁，插件也放在
 //! `QUETZALCOATL_HOME/hosts/dsh/`。那种做法绕过了 dsh 自己的包管理，升级与卸载都不受控。
@@ -20,7 +20,7 @@ const BLOCK_END: &str = "# <<< quetzalcoatl";
 /// dsh 的默认 profile；桌面版用 `desktop`，可通过 `--profile` 或 `QUETZALCOATL_DSH_PROFILE` 覆盖。
 pub const DEFAULT_PROFILE: &str = "web";
 /// 已发布到 registry 的适配包名；安装器可以用 `QUETZALCOATL_DSH_BUNDLE` 指向本地 `.tgz`。
-pub const BUNDLE_NAME: &str = "@quetzalcoatl/dsh-bundle";
+pub const BUNDLE_NAME: &str = "quetzalcoatl-dsh-bundle";
 
 /// 接上 dsh 所需的全部位置。
 #[derive(Clone, Debug)]
@@ -329,7 +329,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let root =
             std::env::temp_dir().join(format!("qz-dsh-bundle-{}", crate::daemon::now_unix_ms()));
-        let target = fake_dsh(&root, "web", "@quetzalcoatl/dsh-bundle")?;
+        let target = fake_dsh(&root, "web", "quetzalcoatl-dsh-bundle")?;
         std::fs::create_dir_all(&target.dsh_home)?;
         let theirs = "# my overrides\n- id: ui-theme\n  config:\n    fontSize: 14\n";
         std::fs::write(target.legacy_patch_path(), theirs)?;

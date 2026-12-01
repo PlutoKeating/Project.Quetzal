@@ -21,7 +21,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`qz connect` 会让 dsh 在一个 profile 里安装 `@quetzalcoatl/dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
+          text: "DeepSeek Harness 以标准 dsh 适配包的形式接上：`qz connect` 会让 dsh 在一个 profile 里安装 `quetzalcoatl-dsh-bundle`。它不碰你的补丁文件。已经开着的 dsh 重启后生效。默认的 profile 是 `web`；桌面版要用 `--profile desktop`：",
         },
         { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "照常启动宿主" },
@@ -72,7 +72,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "DeepSeek Harness is connected as a standard dsh bundle: `qz connect` has dsh install `@quetzalcoatl/dsh-bundle` into a profile. Your patch files are not touched. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
+          text: "DeepSeek Harness is connected as a standard dsh bundle: `qz connect` has dsh install `quetzalcoatl-dsh-bundle` into a profile. Your patch files are not touched. A running dsh picks it up after a restart. The default profile is `web`; for the desktop app use `--profile desktop`:",
         },
         { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "Start your host as usual" },

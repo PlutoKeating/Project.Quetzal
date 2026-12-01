@@ -1,7 +1,7 @@
 import { GITHUB_URL, INSTALL_COMMAND } from "~/i18n/core";
 import type { Messages } from "~/lib/content";
 
-const DSH = "dsh plugin --profile web add @quetzalcoatl/dsh-bundle";
+const DSH = "dsh plugin --profile web add quetzalcoatl-dsh-bundle";
 const BUILD = `git clone ${GITHUB_URL}\ncd Project.Quetzal\ncargo build -p quetzalcoatl-daemon --release`;
 
 export const messages: Messages = {

@@ -100,7 +100,7 @@ fn write_fake_claude(dir: &Path) -> std::io::Result<PathBuf> {
            dir=\"$DSH_HOME/profiles/$profile\"\n\
            mkdir -p \"$dir\"\n\
            if [ \"$verb\" = \"add\" ]; then\n\
-             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"@quetzalcoatl/dsh-bundle\"]}}}' > \"$dir/package.json\"\n\
+             printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\",\"quetzalcoatl-dsh-bundle\"]}}}' > \"$dir/package.json\"\n\
            else\n\
              printf '{\"dsh\":{\"profile\":{\"bundles\":[\"@deepseek-ai/dsh-base\"]}}}' > \"$dir/package.json\"\n\
            fi\n\
@@ -1424,7 +1424,7 @@ fn deepseek_harness_bundle_is_added_to_the_profile_and_removed_cleanly() -> Test
     assert!(said.contains("已接上 DeepSeek Harness"), "{said}");
     // 适配包进入了 profile 的 bundle 列表，用户自己的补丁一字未动。
     let manifest = fs::read_to_string(dsh_home.join("profiles/web/package.json"))?;
-    assert!(manifest.contains("@quetzalcoatl/dsh-bundle"), "{manifest}");
+    assert!(manifest.contains("quetzalcoatl-dsh-bundle"), "{manifest}");
     assert_eq!(
         fs::read_to_string(dsh_home.join("cordis.patch.yml"))?,
         theirs,
@@ -1441,7 +1441,7 @@ fn deepseek_harness_bundle_is_added_to_the_profile_and_removed_cleanly() -> Test
         String::from_utf8_lossy(&undo.stderr)
     );
     let manifest = fs::read_to_string(dsh_home.join("profiles/web/package.json"))?;
-    assert!(!manifest.contains("@quetzalcoatl/dsh-bundle"), "{manifest}");
+    assert!(!manifest.contains("quetzalcoatl-dsh-bundle"), "{manifest}");
     assert_eq!(
         fs::read_to_string(dsh_home.join("cordis.patch.yml"))?,
         theirs,

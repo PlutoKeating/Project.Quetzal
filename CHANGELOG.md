@@ -27,7 +27,7 @@
 
 ## 2.1.0
 
-- DeepSeek Harness 接入改为标准 dsh bundle（`@quetzalcoatl/dsh-bundle`），由 `dsh plugin --profile <p> add` 安装与移除；旧的家目录补丁与模板插件在首次连接时清理。
+- DeepSeek Harness 接入改为标准 dsh bundle（`quetzalcoatl-dsh-bundle`），由 `dsh plugin --profile <p> add` 安装与移除；旧的家目录补丁与模板插件在首次连接时清理。
 - 新增安装核心 `quetzalcoatl-install`：Ed25519 清单验签、逐文件 SHA-256、流式限长下载、回执校验与 Windows 登录计划任务。
 - Windows 端补齐 `qz.exe`、`quetzalcoatld.exe`、`quetzalcoatl-sandbox-exec.exe` 的编译链与 CI；新增 Velopack per-user 安装器（未启用 Authenticode，SmartScreen 可能提示）。
 - 发布资产新增 `windows-x64.zip`、`windows-x64-Setup.exe`、`windows-x64-full.nupkg` 与 `dsh-bundle.tgz`。

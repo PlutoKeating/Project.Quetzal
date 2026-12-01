@@ -1,6 +1,6 @@
 # Quetzalcoatl 的 dsh 适配包
 
-`@quetzalcoatl/dsh-bundle` 把 DeepSeek Harness（`dsh`）接到本机的 Quetzalcoatl 守护进程上。
+`quetzalcoatl-dsh-bundle` 把 DeepSeek Harness（`dsh`）接到本机的 Quetzalcoatl 守护进程上。
 它是标准 dsh bundle：一个 `package.json` 里的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，
 补丁往宿主树里插入一个 Cordis 插件（`./lib/index.js`）。
 
@@ -16,7 +16,7 @@
 2. **dsh 优先**（已有完整运行时的人）：
 
    ```sh
-   dsh plugin --profile <profile> add @quetzalcoatl/dsh-bundle
+   dsh plugin --profile <profile> add quetzalcoatl-dsh-bundle
    ```
 
    或直接装发布页挂出的 `.tgz`：
@@ -63,7 +63,7 @@ MCP 工具在插件启动时用 `ctx.mcpManager.register("quetzalcoatl", …)` �
 1. `QUETZALCOATL_QZ` 环境变量；
 2. `<QUETZALCOATL_HOME>/install/receipt.json` 里记下的路径（`<QUETZALCOATL_HOME>` 默认
    `~/.quetzalcoatl`，Windows 为 `%LOCALAPPDATA%\Quetzalcoatl`）；
-3. 平台子包 `@quetzalcoatl/dsh-bundle-<os>-<arch>` 携带的 `qz` / `qz.exe`（`require.resolve`）；
+3. 平台子包 `quetzalcoatl-dsh-bundle-<os>-<arch>` 携带的 `qz` / `qz.exe`（`require.resolve`）；
 4. `PATH` 里的 `qz` / `qz.exe`（最后的兜底，不作为可靠依赖）。
 
 找到后会把路径补写回已有的 `receipt.json`，让下一次不必再猜；回执不存在时不会新建，

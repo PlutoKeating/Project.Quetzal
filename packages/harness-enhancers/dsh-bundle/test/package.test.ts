@@ -37,7 +37,7 @@ test("补丁插入一个带注入的宿主插件", () => {
 });
 
 test("包清单与 dsh bundle 声明", () => {
-  assert.equal(manifest["name"], "@quetzalcoatl/dsh-bundle");
+  assert.equal(manifest["name"], "quetzalcoatl-dsh-bundle");
   assert.equal(manifest["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
   assert.equal(manifest["license"], "Apache-2.0");
   assert.equal(manifest["type"], "module");
@@ -70,7 +70,7 @@ test("平台子包带 os/cpu 约束", () => {
     const child: Record<string, unknown> = JSON.parse(
       readFileSync(join(root, "platform", dir, "package.json"), "utf8"),
     );
-    assert.equal(child["name"], `@quetzalcoatl/dsh-bundle-${dir}`);
+    assert.equal(child["name"], `quetzalcoatl-dsh-bundle-${dir}`);
     assert.equal(child["version"], JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
     assert.equal(child["license"], "Apache-2.0");
     assert.deepEqual(child["os"], constraint.os);
