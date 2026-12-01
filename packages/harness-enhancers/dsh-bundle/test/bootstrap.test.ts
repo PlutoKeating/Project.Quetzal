@@ -88,3 +88,43 @@ test("下载失败只写状态，不抛出", async () => {
   assert.equal(state.status, "failed");
   assert.match(state.error, /offline/);
 });
+
+test("Windows 请求 windows-x64.zip，Linux arm64 请求 linux-arm64.tar.gz", async () => {
+  for (const [platform, arch, expected] of [
+    ["win32", "x64", "quetzalcoatl-2.1.3-windows-x64.zip"],
+    ["linux", "arm64", "quetzalcoatl-2.1.3-linux-arm64.tar.gz"],
+  ] as const) {
+    const home = mkdtempSync(join(tmpdir(), "qz-asset-"));
+    const { privateKey, b64url } = keypair();
+    const body = Buffer.from("payload");
+    const sums = `${createHash("sha256").update(body).digest("hex")}  ${expected}\ncommit ${"b".repeat(40)} v2.1.3\n`;
+    const sig = sign(null, Buffer.from(sums), privateKey).toString("base64");
+    const requested: string[] = [];
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("SHA256SUMS")) return new Response(sums, { status: 200 });
+      if (url.endsWith("SHA256SUMS.sig")) return new Response(sig, { status: 200 });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    await bootstrap({ version: "2.1.3", env: { QUETZALCOATL_HOME: home }, platform, arch, pubkey: b64url, fetchImpl });
+    const asset = requested.find((url) => url.endsWith(".zip") || url.endsWith(".tar.gz"));
+    assert.equal(asset, `https://github.com/PlutoKeating/Project.Quetzal/releases/download/v2.1.3/${expected}`);
+  }
+});
+
+test("没有发布资产的平台直接失败并写明原因", async () => {
+  const home = mkdtempSync(join(tmpdir(), "qz-darwin-"));
+  const result = await bootstrap({
+    version: "2.1.3",
+    env: { QUETZALCOATL_HOME: home },
+    platform: "darwin",
+    arch: "arm64",
+    fetchImpl: (async () => {
+      throw new Error("must not be called");
+    }) as typeof fetch,
+  });
+  assert.equal(result, "failed");
+  const state = JSON.parse(readFileSync(join(home, "install", "bootstrap.json"), "utf8"));
+  assert.match(state.error, /没有发布的完整运行时/);
+});

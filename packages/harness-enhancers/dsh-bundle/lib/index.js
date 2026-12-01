@@ -73,8 +73,11 @@ export function apply(ctx, options = {}) {
     const located = (options.locate ?? (() => locateQz()))();
     const qzPath = located?.path ?? null;
     if (qzPath === null) {
-        warn(ctx, "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。");
-        if (!bootstrapStarted) {
+        const auto = options.autoBootstrap ?? (process.env["QUETZALCOATL_DSH_NO_BOOTSTRAP"] !== "1");
+        warn(ctx, auto
+            ? "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。后台开始拉取完整运行时。"
+            : "quetzalcoatl: 没找到 qz；钩子与 MCP 保持关闭，shell 守卫仍然生效。自动拉取已关闭。");
+        if (auto && !bootstrapStarted) {
             bootstrapStarted = true;
             void bootstrap({ version: VERSION });
         }

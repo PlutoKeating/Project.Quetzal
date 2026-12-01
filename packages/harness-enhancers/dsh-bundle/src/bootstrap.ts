@@ -56,6 +56,21 @@ export function verifyManifest(sums: Buffer, signature: Buffer, pubkeyBase64Url:
   return new RegExp(`^commit [0-9a-f]{40} ${expectedTag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m").test(text);
 }
 
+/** Node 的平台名到发布资产里的平台名：资产叫 `windows-x64.zip`，不是 `win32-x64.zip`。 */
+export function assetPlatform(platform: NodeJS.Platform): string | null {
+  switch (platform) {
+    case "linux":
+      return "linux";
+    case "win32":
+      return "windows";
+    case "darwin":
+      // macOS 目前没有发布资产；返回 null 让引导明确失败，而不是去下载一个不存在的包。
+      return null;
+    default:
+      return null;
+  }
+}
+
 export function sha256(data: Buffer): string {
   return createHash("sha256").update(data).digest("hex");
 }
@@ -85,8 +100,12 @@ function writeState(paths: RuntimePaths, value: Record<string, unknown>): void {
   writeFileSync(paths.state, `${JSON.stringify({ ...value, at: new Date().toISOString() }, null, 2)}\n`);
 }
 
-async function download(url: string, dest: string, fetchImpl: typeof fetch): Promise<Buffer> {
-  const res = await fetchImpl(url, { redirect: "follow" });
+/** 清单是小文件，给短时限；资产是几十 MB，给长时限。超时后只失败，不挂住宿主。 */
+const MANIFEST_TIMEOUT_MS = 60_000;
+const ASSET_TIMEOUT_MS = 15 * 60_000;
+
+async function download(url: string, dest: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Buffer> {
+  const res = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok || res.body === null) throw new Error(`HTTP ${res.status} for ${url}`);
   let total = 0;
   const stream = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
@@ -134,6 +153,12 @@ export async function bootstrap(options: BootstrapOptions): Promise<"ready" | "f
   const extract = options.extract ?? extractArchive;
   const install = options.runInstall ?? runInstall;
   const tag = `v${options.version}`;
+  // 先于任何网络请求判断平台：没有发布资产的平台不应该去下载清单。
+  const releasePlatform = assetPlatform(platform);
+  if (releasePlatform === null) {
+    writeState(paths, { status: "failed", version: options.version, error: `本平台 ${platform} 没有发布的完整运行时` });
+    return "failed";
+  }
   try {
     if (existsSync(paths.receipt)) {
       const raw: unknown = JSON.parse(readFileSync(paths.receipt, "utf8"));
@@ -147,16 +172,16 @@ export async function bootstrap(options: BootstrapOptions): Promise<"ready" | "f
     const base = `https://github.com/${RELEASE_REPO}/releases/download/${tag}`;
     const sumsPath = join(paths.home, "install", "SHA256SUMS");
     const sigPath = join(paths.home, "install", "SHA256SUMS.sig");
-    const sums = (await download(`${base}/SHA256SUMS`, sumsPath, fetchImpl)).toString("utf8");
-    const sig = await download(`${base}/SHA256SUMS.sig`, sigPath, fetchImpl);
+    const sums = (await download(`${base}/SHA256SUMS`, sumsPath, fetchImpl, MANIFEST_TIMEOUT_MS)).toString("utf8");
+    const sig = await download(`${base}/SHA256SUMS.sig`, sigPath, fetchImpl, MANIFEST_TIMEOUT_MS);
     if (!verifyManifest(Buffer.from(sums), Buffer.from(sig.toString("utf8").trim(), "base64"), options.pubkey ?? RELEASE_PUBKEY, tag)) {
       throw new Error("SHA256SUMS 签名或 tag 不符");
     }
-    const asset = `quetzalcoatl-${options.version}-${platform}-${arch}.${platform === "win32" ? "zip" : "tar.gz"}`;
+    const asset = `quetzalcoatl-${options.version}-${releasePlatform}-${arch}.${platform === "win32" ? "zip" : "tar.gz"}`;
     const expected = manifestDigest(sums, asset);
     if (expected === null) throw new Error(`清单里没有 ${asset}`);
     const archive = join(paths.home, "install", asset);
-    const bytes = await download(`${base}/${asset}`, archive, fetchImpl);
+    const bytes = await download(`${base}/${asset}`, archive, fetchImpl, ASSET_TIMEOUT_MS);
     if (sha256(bytes) !== expected) throw new Error(`${asset} 的 SHA-256 与清单不符`);
     await extract(archive, paths.installRoot, platform);
     const qzName = platform === "win32" ? "qz.exe" : "qz";

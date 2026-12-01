@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { apply } from "../lib/index.js";
+
+// 测试里绝不能在后台真的去 GitHub 下载运行时：那会让进程一直挂着。
+process.env["QUETZALCOATL_DSH_NO_BOOTSTRAP"] = "1";
 import type { DshContext, PromptContext } from "../lib/dsh-types.js";
 
 interface FakeContexts {

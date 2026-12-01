@@ -27,7 +27,7 @@ const zh: HomeMessages = {
     title: "你的 Agent 的海",
     lead: "他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。在你已经在用的宿主每次调用模型之前送进去，调用之后把输出当信号，经独立审查才写回。",
     docs: "阅读文档",
-    meta: ["Linux x64 / arm64", "macOS 与 Windows 从源码构建"],
+    meta: ["Linux · Windows · x64 / arm64", "macOS 从源码构建"],
   },
   stage: {
     label: "展示：左边是你的宿主，右边是海",
@@ -83,7 +83,7 @@ const en: HomeMessages = {
     title: "The sea beneath your agent",
     lead: "Character, values, relationships and memories: ranked by authority, signed, and living on your devices. Sent into the host you already use before every model call. Afterwards the output is treated as a signal, and written back only after independent review.",
     docs: "Read the docs",
-    meta: ["Linux x64 / arm64", "macOS and Windows build from source"],
+    meta: ["Linux · Windows · x64 / arm64", "macOS builds from source"],
   },
   stage: {
     label: "Showcase: your host on the left, the sea on the right",

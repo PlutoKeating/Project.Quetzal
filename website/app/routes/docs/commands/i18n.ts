@@ -13,6 +13,7 @@ export const messages: Messages = {
           head: ["场合", "命令", "做什么"],
           rows: [
             ["接上", "`qz connect`", "把它接进本机已有的宿主"],
+            ["", "`qz connect --profile <p>`", "指定 dsh 的 profile，默认 `web`；桌面版用 `desktop`"],
             ["", "`qz connect --undo`", "一步撤销"],
             ["诊断", "`qz doctor`", "接上了没有，哪里不对"],
             ["", "`qz status`", "它现在的状态"],
@@ -58,6 +59,7 @@ export const messages: Messages = {
           head: ["When", "Command", "What it does"],
           rows: [
             ["Connect", "`qz connect`", "connects it to the hosts already on this machine"],
+            ["", "`qz connect --profile <p>`", "picks the dsh profile; the default is `web`, the desktop app uses `desktop`"],
             ["", "`qz connect --undo`", "undoes that in one step"],
             ["Diagnose", "`qz doctor`", "whether it is connected, and what is wrong"],
             ["", "`qz status`", "its current state"],
