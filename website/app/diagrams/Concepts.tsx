@@ -23,7 +23,7 @@ const governance: Record<Lang, GovernanceLabels> = {
     pending: "新的一条",
     sign: "签署",
     waiting: "等你亲手签",
-    note: "只有看和签 · 没有输入框",
+    note: "治理面 · 看和签",
   },
   en: {
     aria: "Wireframe: the governance view. Nine pages on the left: Overview, Agent, Me, Us, Memories, Bottom lines, Hosts, Devices, Records. Read-only content on the right; signed bottom lines are framed with ice corner marks, and a new one waits for you to sign by hand. There is no chat box anywhere.",
@@ -33,7 +33,7 @@ const governance: Record<Lang, GovernanceLabels> = {
     pending: "A new one",
     sign: "Sign",
     waiting: "waits for your hand",
-    note: "look and sign · no input box",
+    note: "governance · look and sign",
   },
 };
 

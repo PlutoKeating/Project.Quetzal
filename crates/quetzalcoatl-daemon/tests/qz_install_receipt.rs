@@ -36,6 +36,18 @@ fn qz_install_writes_a_receipt_with_the_qz_binary() -> Result<(), Box<dyn std::e
     assert_eq!(receipt["install_root"], runtime.to_string_lossy().as_ref());
     let qz = receipt["qz_bin"].as_str().ok_or("qz_bin missing")?;
     assert!(std::path::Path::new(qz).is_file(), "{qz}");
+    // 安装入口必须真正启动守护进程，而不只是写回执。
+    let status = Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["status", "--json", "--home", home.to_str().ok_or("home")?])
+        .output()?;
+    let status_json: serde_json::Value = serde_json::from_slice(&status.stdout)?;
+    assert!(
+        status_json["pid"].as_u64().unwrap_or(0) > 0,
+        "{status_json}"
+    );
+    let _ = Command::new(env!("CARGO_BIN_EXE_qz"))
+        .args(["down", "--home", home.to_str().ok_or("home")?])
+        .output();
     let _ = fs::remove_dir_all(&root);
     Ok(())
 }

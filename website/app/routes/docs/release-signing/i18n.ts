@@ -92,11 +92,6 @@ export const messages: Messages = {
         { kind: "note", text: "先验签名，再核对校验值。顺序反过来，等于让一份还没验证过的清单决定什么算正确。安装器走的也是这个顺序。" },
         { kind: "h2", id: "mirror", text: "本站的下载地址" },
         { kind: "p", text: "安装包默认经本站下载。本站在转发每个文件时再核对一次校验值：对不上就中断，不把它交给你。即使本站被换掉，签名这一关仍然在你的机器上。" },
-        { kind: "h2", id: "never", text: "没有的东西" },
-        {
-          kind: "ul",
-          items: ["没有跳过校验的开关。", "没有「第一次用就默认信任」的模式。", "不提供未签名的构建。想试新代码，请从源码构建。"],
-        },
       ],
     },
   },
@@ -128,11 +123,6 @@ export const messages: Messages = {
         { kind: "note", text: "Verify the signature first, then the checksum. The other way round lets an unverified manifest decide what counts as correct. The installer follows the same order." },
         { kind: "h2", id: "mirror", text: "This site's download address" },
         { kind: "p", text: "Packages download through this site by default. The site checks each file's checksum again while relaying it: on a mismatch it stops and does not hand the file over. Even if this site were replaced, the signature check still happens on your machine." },
-        { kind: "h2", id: "never", text: "What does not exist" },
-        {
-          kind: "ul",
-          items: ["There is no switch to skip verification.", "There is no trust-on-first-use mode.", "There are no unsigned builds. To try new code, build from source."],
-        },
       ],
     },
   },

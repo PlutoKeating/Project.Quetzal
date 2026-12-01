@@ -106,11 +106,11 @@ jobs:
             ${{ runner.os }}-cargo-windows-
 
       - name: Build qz.exe, quetzalcoatld.exe and quetzalcoatl-sandbox-exec.exe
-        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec
+        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray
 
       - name: Portable crate unit tests
         run: |
-          cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-install
+          cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-install -p quetzalcoatl-tray
           # 守护进程的集成测试会拉起真实 Go Hub、git worktree 与 Unix 假宿主，属于 Linux 门禁；
           # Windows 只跑 lib 单元测试，证明平台代码可编译且行为一致。
           cargo test -p quetzalcoatl-daemon --lib

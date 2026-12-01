@@ -1558,9 +1558,11 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
                 .as_deref()
                 .and_then(Path::parent)
                 .map(Path::to_path_buf);
-            let daemon = exe_dir.as_ref().map(|d| d.join("quetzalcoatld.exe"));
+            let daemon = exe_dir
+                .as_ref()
+                .map(|d| d.join("bin").join("quetzalcoatld.exe"));
             if let (Some(root), Some(daemon)) = (runtime_root, daemon) {
-                let args = vec![
+                let mut args = vec![
                     String::from("--runtime-root"),
                     root.to_string_lossy().into_owned(),
                     String::from("--version"),
@@ -1571,6 +1573,20 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
                     String::from("--daemon"),
                     daemon.to_string_lossy().into_owned(),
                 ];
+                let tray = exe_dir
+                    .as_ref()
+                    .map(|d| {
+                        d.join("bin").join(if cfg!(windows) {
+                            "quetzalcoatl-tray.exe"
+                        } else {
+                            "quetzalcoatl-tray"
+                        })
+                    })
+                    .filter(|p| p.is_file());
+                if let Some(tray) = tray {
+                    args.push(String::from("--tray"));
+                    args.push(tray.to_string_lossy().into_owned());
+                }
                 if let Err(err) = run_install(&args) {
                     eprintln!("登记安装失败：{err}");
                 }
@@ -1602,8 +1618,18 @@ fn run_velopack_hook(hook: VelopackHook) -> Result<()> {
         }
         VelopackHook::Uninstall => {
             #[cfg(windows)]
-            if let Err(err) = quetzalcoatl_install::remove_logon_task("Quetzalcoatl Daemon") {
-                eprintln!("删除自启任务失败：{err}");
+            {
+                for task in ["Quetzalcoatl Daemon", "Quetzalcoatl Tray"] {
+                    if let Err(err) = quetzalcoatl_install::remove_logon_task(task) {
+                        eprintln!("删除自启任务失败：{err}");
+                    }
+                }
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/IM", "quetzalcoatl-tray.exe", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
             }
             if let Err(err) = run_connect(&[String::from("--undo")]) {
                 eprintln!("撤下宿主失败：{err}");
@@ -1664,6 +1690,7 @@ fn run_install(args: &[String]) -> Result<()> {
     let mut version: Option<String> = None;
     let mut entry = String::from("installer");
     let mut daemon: Option<PathBuf> = None;
+    let mut tray: Option<PathBuf> = None;
     let mut register = false;
     let mut home: Option<PathBuf> = None;
     let mut i = 0usize;
@@ -1679,6 +1706,7 @@ fn run_install(args: &[String]) -> Result<()> {
             "--version" => version = Some(parse_flag_value(args, &mut i, "--version")?.to_owned()),
             "--entry" => entry = parse_flag_value(args, &mut i, "--entry")?.to_owned(),
             "--daemon" => daemon = Some(PathBuf::from(parse_flag_value(args, &mut i, "--daemon")?)),
+            "--tray" => tray = Some(PathBuf::from(parse_flag_value(args, &mut i, "--tray")?)),
             "--register" => register = true,
             "--home" => home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?)),
             other => {
@@ -1726,10 +1754,34 @@ fn run_install(args: &[String]) -> Result<()> {
                 }
             })?;
             daemon_task = Some(name);
+            if let Some(tray) = tray.as_deref() {
+                quetzalcoatl_install::register_logon_task("Quetzalcoatl Tray", tray, &[]).map_err(
+                    |e| QuetzalcoatlError::StorageError {
+                        detail: e.to_string(),
+                    },
+                )?;
+            }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            let config_home = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+                .unwrap_or_else(|| qz_home.join(".config"));
+            quetzalcoatl_install::install_linux_user_services(
+                &config_home,
+                &qz_home,
+                &daemon,
+                tray.as_deref(),
+            )
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: e.to_string(),
+            })?;
+        }
+        #[cfg(all(not(windows), not(target_os = "linux")))]
         {
             let _ = daemon;
+            let _ = tray;
         }
     }
     let receipt = quetzalcoatl_install::Receipt {
@@ -1747,6 +1799,28 @@ fn run_install(args: &[String]) -> Result<()> {
             detail: e.to_string(),
         })?;
     println!("已登记安装：{}", receipt.version);
+    // 启动失败必须让调用方失败；dsh 引导据此只写 failed，绝不假装 ready。
+    // 保留调用方给的 home，不能在这里退回默认家目录。
+    run_up(&[
+        String::from("--home"),
+        qz_home.to_string_lossy().into_owned(),
+    ])?;
+    if let Some(tray) = tray {
+        // Linux 的托盘由刚启用的 systemd 用户服务启动；这里只负责 Windows。
+        if cfg!(windows) && tray.is_file() {
+            let mut command = Command::new(tray);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt as _;
+                command.creation_flags(0x0800_0000);
+            }
+            let _ = command.spawn();
+        }
+    }
     Ok(())
 }
 

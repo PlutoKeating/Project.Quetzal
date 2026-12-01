@@ -21,7 +21,7 @@ export const messages: Messages = {
         { kind: "cmd", head: "Terminal", text: "qz pair join --code <配对码>" },
         { kind: "h2", id: "approve", step: 4, text: "回到已有的设备确认" },
         { kind: "cmd", head: "Terminal", text: "qz pair approve --code <配对码>" },
-        { kind: "p", text: "新设备是不是你的，由你在已有的设备上确认。确认之后开始同步。再在新设备上接上宿主：" },
+        { kind: "p", text: "在已有设备上确认新设备，随后开始同步。再在新设备上接上宿主：" },
         { kind: "cmd", head: "Terminal", text: "qz connect" },
         { kind: "h2", id: "sees", text: "Hub 看得到什么" },
         { kind: "p", text: "只有密文。数据是端到端加密的，Hub 负责转发，但看不到内容。更完整的说明在[安全与信任](/docs/guide/trust)。" },

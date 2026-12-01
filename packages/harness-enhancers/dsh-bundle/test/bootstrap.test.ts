@@ -59,6 +59,7 @@ test("完整引导：验签、解包、调用 qz install 并写含 qz_bin 的状
       mkdirSync(join(dir, "bin"), { recursive: true });
       writeFileSync(join(dir, "bin", "qz"), "");
       writeFileSync(join(dir, "bin", "quetzalcoatld"), "");
+      writeFileSync(join(dir, "bin", "quetzalcoatl-tray"), "");
     },
     runInstall: async (qz, args) => {
       calls.push([qz, ...args]);
@@ -67,6 +68,7 @@ test("完整引导：验签、解包、调用 qz install 并写含 qz_bin 的状
   assert.equal(result, "ready");
   assert.equal(calls.length, 1);
   assert.ok(calls[0]?.includes("dsh-bootstrap"));
+  assert.ok(calls[0]?.includes("--tray"));
   const state = JSON.parse(readFileSync(join(home, "install", "bootstrap.json"), "utf8"));
   assert.equal(state.status, "ready");
   assert.match(state.qz_bin, /bin[\\/]qz$/);

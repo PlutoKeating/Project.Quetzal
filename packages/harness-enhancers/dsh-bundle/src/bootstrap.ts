@@ -189,10 +189,14 @@ export async function bootstrap(options: BootstrapOptions): Promise<"ready" | "f
     const qz = findRuntime(paths.installRoot, qzName);
     const daemon = findRuntime(paths.installRoot, daemonName);
     if (qz === null || daemon === null) throw new Error("解包后找不到 qz 或 quetzalcoatld");
-    await install(qz, [
+    const trayName = platform === "win32" ? "quetzalcoatl-tray.exe" : "quetzalcoatl-tray";
+    const tray = findRuntime(paths.installRoot, trayName);
+    const installArgs = [
       "install", "--runtime-root", paths.installRoot, "--version", options.version,
       "--entry", "dsh-bootstrap", "--register", "--daemon", daemon,
-    ]);
+    ];
+    if (tray !== null) installArgs.push("--tray", tray);
+    await install(qz, installArgs);
     writeState(paths, { status: "ready", version: options.version, qz_bin: qz, runtime: relative(paths.home, paths.installRoot) });
     return "ready";
   } catch (error) {

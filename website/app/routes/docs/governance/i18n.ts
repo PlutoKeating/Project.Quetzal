@@ -5,7 +5,7 @@ export const messages: Messages = {
     metaTitle: "治理面",
     doc: {
       title: "治理面",
-      lead: "一块只有「看」和「签」的界面。它没有输入框；想聊，去你的宿主。",
+      lead: "治理面负责看和签：查看他、设备、往事与记录，亲手签署底线。",
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "打开" },
@@ -27,8 +27,6 @@ export const messages: Messages = {
         { kind: "h2", id: "sign", text: "亲手签下你的底线" },
         { kind: "p", text: "底线是无论谁说什么都不变的那几条。它在权威等级的最上面，只能由你亲手签署。" },
         { kind: "p", text: "这是治理面存在的首要理由：有些事不该由一次对话决定，也不该由他自己决定。" },
-        { kind: "h2", id: "no-input", text: "为什么没有输入框" },
-        { kind: "p", text: "对话属于宿主。治理面上的每一处，要么给你看，要么等你签。所以它不会变成另一个聊天框。" },
       ],
     },
   },
@@ -36,7 +34,7 @@ export const messages: Messages = {
     metaTitle: "Governance view",
     doc: {
       title: "Governance view",
-      lead: "An interface with only two verbs: look and sign. It has no input box. To talk, go to your host.",
+      lead: "The governance view is for looking and signing: review your agent, devices, memories and records, and sign bottom lines yourself.",
       blocks: [
         { kind: "figure", id: "governance" },
         { kind: "h2", id: "open", text: "Open it" },
@@ -58,8 +56,6 @@ export const messages: Messages = {
         { kind: "h2", id: "sign", text: "Sign your bottom lines by hand" },
         { kind: "p", text: "Bottom lines are the few things that do not change, whoever says otherwise. They sit at the top of the authority levels, and only you can sign them." },
         { kind: "p", text: "This is the first reason the governance view exists: some things should not be decided by one conversation, nor by your agent alone." },
-        { kind: "h2", id: "no-input", text: "Why there is no input box" },
-        { kind: "p", text: "Conversation belongs to the host. Everything in the governance view is either shown to you or waiting for your signature. So it never turns into another chat box." },
       ],
     },
   },

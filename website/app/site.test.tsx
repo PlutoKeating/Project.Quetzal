@@ -295,9 +295,9 @@ describe("copy matches the product", () => {
 
   it("states the positioning on the home page", () => {
     const zh = pages.find((p) => p.path === "/")?.text ?? "";
-    for (const phrase of ["人格、价值、关系与记忆", "带权威等级并签名", "跟着你的设备走", "经独立审查才写回", "不是什么"]) expect(zh).toContain(phrase);
+    for (const phrase of ["人格、价值、关系与记忆", "带权威等级并签名", "跟着你的设备走", "经独立审查才写回", "手边只有四层"]) expect(zh).toContain(phrase);
     const en = pages.find((p) => p.path === "/en")?.text ?? "";
-    for (const phrase of ["ranked by authority", "signed", "independent review", "What it is not"]) expect(en).toContain(phrase);
+    for (const phrase of ["ranked by authority", "signed", "independent review", "Four places within reach"]) expect(en).toContain(phrase);
   });
 
   it("puts the install command in one command bar on the home and download pages", () => {

@@ -44,9 +44,9 @@ const zh: DownloadMessages = {
   },
   steps: {
     title: "安装器做的三件事",
-    lead: "顺序固定。前一步对不上，后一步不会发生。",
+    lead: "顺序固定，每一步通过后才继续。",
     cells: [
-      { num: "01", title: "验证签名", text: "安装包的清单带签名，公钥写在安装器里。签名对不上，什么都不会装。" },
+      { num: "01", title: "验证签名", text: "安装包的清单带签名，公钥写在安装器里，验签通过才安装。" },
       { num: "02", title: "核对内容", text: "下载到的每个文件，都和签过名的清单逐一核对。" },
       { num: "03", tone: "ice", title: "接上宿主", text: "安装的最后一步，自动把它接进本机已有的宿主。", accent: true },
     ],
@@ -82,9 +82,9 @@ const en: DownloadMessages = {
   },
   steps: {
     title: "Three things the installer does",
-    lead: "The order is fixed. If one step does not match, the next never happens.",
+    lead: "The order is fixed; each step must pass before the next begins.",
     cells: [
-      { num: "01", title: "Verify the signature", text: "The package manifest is signed, and the public key is written into the installer. If the signature does not match, nothing is installed." },
+      { num: "01", title: "Verify the signature", text: "The package manifest is signed and the public key is written into the installer; installation starts after verification passes." },
       { num: "02", title: "Check the contents", text: "Every downloaded file is checked against the signed manifest." },
       { num: "03", tone: "ice", title: "Connect the host", text: "As its last step, the installer connects it to the hosts already on this machine.", accent: true },
     ],

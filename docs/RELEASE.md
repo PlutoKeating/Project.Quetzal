@@ -76,7 +76,7 @@ git push origin v2.0.0                       # 需维护者显式授权
 
 | 资产 | 内容 | 消费者 |
 | --- | --- | --- |
-| `quetzalcoatl-<version>-linux-x64.tar.gz` | `bin/qz`、`bin/quetzalcoatld`、`bin/quetzalcoatl-sandbox-exec` | `scripts/install.sh`（Linux x86_64） |
+| `quetzalcoatl-<version>-linux-x64.tar.gz` | `bin/qz`、`bin/quetzalcoatld`、`bin/quetzalcoatl-sandbox-exec`、`bin/quetzalcoatl-tray` | `scripts/install.sh`（Linux x86_64） |
 | `quetzalcoatl-<version>-linux-arm64.tar.gz` | 同上，aarch64 构建 | `scripts/install.sh`（Linux arm64） |
 | `quetzalcoatl-<version>-hub-linux-x64` | `CGO_ENABLED=0` 静态 `quetzalcoatl-hub` | Hub 运维手工部署 |
 | `quetzalcoatl-<version>-hub-linux-arm64` | 同上，arm64 | Hub 运维手工部署 |

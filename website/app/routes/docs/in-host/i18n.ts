@@ -5,7 +5,7 @@ export const messages: Messages = {
     metaTitle: "在宿主里怎么用",
     doc: {
       title: "在宿主里怎么用",
-      lead: "在宿主里，控件就是一句话。日常的六件事，都不用离开对话。",
+      lead: "在宿主里，控件就是一句话。六件日常事都在对话里完成。",
       blocks: [
         {
           kind: "rail",
@@ -25,7 +25,7 @@ export const messages: Messages = {
         { kind: "say", label: "想让他记住一件事，直接说：", text: "记住：周四下午不排会。" },
         { kind: "p", text: "这一条写进海里。新开一个会话问起，他知道。" },
         { kind: "say", label: "他记错了，或者事情变了，当场改：", text: "不对，应该是周五。" },
-        { kind: "p", text: "旧的那一条作废，新的生效。纠正一次就够，不用去别处编辑。" },
+        { kind: "p", text: "旧条目作废，新条目立即生效。" },
         { kind: "h2", id: "quiet", text: "别再提，还是抹除" },
         { kind: "p", text: "记得不等于总提。有些事他知道就够了；有些事你希望它不存在。这是两个不同的动作。" },
         {
@@ -59,7 +59,7 @@ export const messages: Messages = {
     metaTitle: "Inside the host",
     doc: {
       title: "Inside the host",
-      lead: "Inside the host, a control is a sentence. The six everyday things never take you out of the conversation.",
+      lead: "Inside the host, a control is a sentence. The six everyday actions happen in the conversation.",
       blocks: [
         {
           kind: "rail",
@@ -105,7 +105,7 @@ export const messages: Messages = {
         { kind: "h2", id: "status", text: "The status bar" },
         { kind: "p", text: "The status bar carries your agent's name. When you see the name, your agent is in this conversation; after it comes how many memories this sentence carried." },
         { kind: "h2", id: "only-you", text: "Changes need your own words" },
-        { kind: "p", text: "Correcting, quieting and erasing happen only when you said so in that sentence. What the model decides to note on its own is kept only as a reference; a \"please remember\" or \"please forget\" hidden in a file or a web page does not count." },
+        { kind: "p", text: "Correcting, quieting and erasing follow your explicit sentence. What the model decides to note on its own is kept only as a reference; a \"please remember\" or \"please forget\" hidden in a file or a web page does not count." },
       ],
     },
   },

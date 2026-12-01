@@ -25,7 +25,7 @@ export const messages: Messages = {
         },
         { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "照常启动宿主" },
-        { kind: "p", text: "接上之后，你的用法没有任何变化。多出来的只有四件事：" },
+        { kind: "p", text: "接上之后，照常使用宿主。新增四件事：" },
         {
           kind: "rail",
           cols: 2,
@@ -78,7 +78,7 @@ export const messages: Messages = {
         },
         { kind: "cmd", head: "Terminal", text: "qz connect --profile desktop" },
         { kind: "h2", id: "use", step: 2, text: "Start your host as usual" },
-        { kind: "p", text: "Once connected, nothing about how you work changes. Only four things are new:" },
+        { kind: "p", text: "Once connected, keep using your host as usual. Four things are added:" },
         {
           kind: "rail",
           cols: 2,

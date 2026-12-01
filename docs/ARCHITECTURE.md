@@ -48,7 +48,8 @@
 | `quetzalcoatl-semantic` | `crates/quetzalcoatl-semantic` | 语义检索与按需零遥测端侧模型实验（非 GA 用户链路） |
 | `quetzalcoatl-harness` | `crates/quetzalcoatl-harness` | Coding Agent 发现、回环网关、MCP 桥、四层安全壳 |
 | `quetzalcoatl-daemon` | `crates/quetzalcoatl-daemon` | `quetzalcoatld` / `qz`、本地 IPC、Web 控制台、运行编排 |
-| `quetzalcoatl-desktop` | `surfaces/linux` | Linux GTK4 客户端（唯一加入 Rust workspace 的界面 crate） |
+| `quetzalcoatl-desktop` | `surfaces/linux` | Linux GTK4 客户端 |
+| `quetzalcoatl-tray` | `crates/quetzalcoatl-tray` | 原生托盘：Linux StatusNotifierItem（ksni），Windows Win32（native-windows-gui） |
 
 Go 服务端全部位于 `hub/`：入口 `hub/cmd/quetzalcoatl-hub`，内部包 `hub/internal/auth`、
 `hub/internal/lease`、`hub/internal/spine`、`hub/internal/relay`、`hub/internal/groupds`、
@@ -228,6 +229,7 @@ sequenceDiagram
 
 - **宿主插件**（`packages/harness-enhancers/claude-code-plugin`、`packages/harness-enhancers/codex-plugin`）：
   由 `qz connect` 装进用户自己的宿主；钩子与工具通道都是 `qz` 的子命令，每次调用现读本机运行态文件，失败一律放行。
+- **原生托盘**（`crates/quetzalcoatl-tray`）：显示守护进程状态，点击打开治理面，右键可启动、停止或退出托盘；退出托盘不停止守护进程。托盘只调用 `qz`，不打开数据库。
 - **治理面**（Web 与 Linux 同构，规范见 `docs/GOVERNANCE_SURFACE.md`）：只看和签，经本机认证通道调用守护进程的
   `sea_*` 方法，绝不直接打开数据库。macOS 与 Windows 只剩打开治理面的外壳。
 
