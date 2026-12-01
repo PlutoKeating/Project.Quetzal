@@ -4311,7 +4311,6 @@ name = "quetzalcoatl-sandbox"
 version = "2.1.5"
 dependencies = [
  "blake3",
- "mxc-sdk",
  "quetzalcoatl-crypto",
  "quetzalcoatl-types",
  "rand_core 0.6.4",
@@ -4320,6 +4319,15 @@ dependencies = [
  "tokio",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "quetzalcoatl-sandbox-mxc"
+version = "2.1.5"
+dependencies = [
+ "mxc-sdk",
+ "quetzalcoatl-sandbox",
+ "serde_json",
 ]
 
 [[package]]

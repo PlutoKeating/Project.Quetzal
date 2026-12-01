@@ -188,6 +188,21 @@ fn build_windows_sandbox_plan_with_ro_locks(
 }
 
 fn find_windows_launcher() -> Option<(WindowsSandboxTier, PathBuf)> {
+    // 首选随包发布的辅助进程；它不是用户需要另装的第三方启动器。
+    if let Some(path) = std::env::var_os("QUETZALCOATL_MXC_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
+        return Some((WindowsSandboxTier::MxcAppContainer, path));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundled = dir.join("quetzalcoatl-sandbox-mxc.exe");
+        if bundled.is_file() {
+            return Some((WindowsSandboxTier::MxcAppContainer, bundled));
+        }
+    }
     if let Some(path_os) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_os) {
             let mxc = dir.join("mxc-sandbox.exe");
@@ -205,21 +220,6 @@ fn find_windows_launcher() -> Option<(WindowsSandboxTier, PathBuf)> {
 
 /// 探测当前 Windows 宿主可用沙箱等级。
 pub fn probe_windows() -> Result<SandboxProbeReport> {
-    #[cfg(windows)]
-    if let Ok(probe) = mxc_sdk::v1::probe(None)
-        && probe.error.is_none()
-    {
-        return Ok(SandboxProbeReport {
-            backend: SandboxBackendKind::WindowsMxcAppContainer,
-            available: true,
-            binary_path: None,
-            supports_network_isolation: true,
-            supports_readonly_bind: true,
-            supports_seccomp_clone3_enosys: false,
-            apparmor_userns_restricted: false,
-            detail: String::from("mxc-sdk ProcessContainer 可用（进程内，无外部启动器）"),
-        });
-    }
     if let Some((tier, bin)) = find_windows_launcher() {
         let backend = match tier {
             WindowsSandboxTier::MxcAppContainer => SandboxBackendKind::WindowsMxcAppContainer,
@@ -244,143 +244,9 @@ pub fn probe_windows() -> Result<SandboxProbeReport> {
             supports_readonly_bind: false,
             supports_seccomp_clone3_enosys: false,
             apparmor_userns_restricted: false,
-            detail: String::from("未检测到 mxc-sdk AppContainer 或 srt-win 受限令牌启动器"),
+            detail: String::from("未找到随包的 quetzalcoatl-sandbox-mxc.exe 或旧版外部启动器"),
         })
     }
-}
-
-#[cfg(windows)]
-fn windows_command_line(program: &str, args: &[String]) -> String {
-    fn quote(value: &str) -> String {
-        if !value.is_empty() && !value.contains([' ', '\t', '"']) {
-            return value.to_owned();
-        }
-        let mut out = String::from("\"");
-        let mut slashes = 0;
-        for ch in value.chars() {
-            if ch == '\\' {
-                slashes += 1;
-            } else if ch == '"' {
-                out.push_str(&"\\".repeat(slashes * 2 + 1));
-                out.push('"');
-                slashes = 0;
-            } else {
-                out.push_str(&"\\".repeat(slashes));
-                out.push(ch);
-                slashes = 0;
-            }
-        }
-        out.push_str(&"\\".repeat(slashes * 2));
-        out.push('"');
-        out
-    }
-    std::iter::once(quote(program))
-        .chain(args.iter().map(|arg| quote(arg)))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// 直接经微软 `mxc-sdk` 的 ProcessContainer 执行，不依赖外部启动器在 PATH 上。
-#[cfg(windows)]
-fn execute_windows_mxc(
-    spec: &SandboxExecSpec,
-    command: &SandboxCommand,
-    inherit_stdio: bool,
-) -> Result<SandboxExecutionOutput> {
-    use mxc_sdk::v1::{
-        self, Containment, FilesystemPolicy, NetworkAction, NetworkEgressPolicy,
-        NetworkPolicy as MxcNetworkPolicy, RunOptions, SpawnExtendedOptions, SpawnStdio, UiPolicy,
-        WaitResult,
-    };
-
-    let plan = build_windows_sandbox_plan(spec, command, true)?;
-    let cwd = command.current_dir.as_ref().unwrap_or(&spec.workspace_dir);
-    let env_map = build_sanitized_env(spec, command);
-    let mut readwrite = vec![spec.workspace_dir.to_string_lossy().into_owned()];
-    let mut readonly = Vec::new();
-    let mut denied = Vec::new();
-    for entry in &plan.acl_entries {
-        let path = entry.path.to_string_lossy().into_owned();
-        match entry.access {
-            WindowsAccessDisposition::AllowReadWrite => readwrite.push(path),
-            WindowsAccessDisposition::AllowReadExecute => readonly.push(path),
-            WindowsAccessDisposition::DenyWrite | WindowsAccessDisposition::DenyAll => {
-                denied.push(path)
-            }
-        }
-    }
-    let request = v1::ContainerRequest {
-        command: windows_command_line(&plan.program, &plan.args),
-        filesystem: Some(FilesystemPolicy {
-            readwrite_paths: readwrite,
-            readonly_paths: readonly,
-            denied_paths: denied,
-            clear_policy_on_exit: Some(true),
-        }),
-        network: Some(MxcNetworkPolicy {
-            egress: Some(NetworkEgressPolicy {
-                default: Some(match spec.network_policy {
-                    NetworkPolicy::AllowHostNetwork => NetworkAction::Allow,
-                    NetworkPolicy::Isolated => NetworkAction::Deny,
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ui: Some(UiPolicy::default()),
-        timeout_ms: None,
-        containment: Containment::Process,
-        container_name: None,
-        working_directory: Some(cwd.to_string_lossy().into_owned()),
-        environment: Some(env_map.into_iter().collect()),
-        inherit_default_environment: Some(false),
-    };
-    if inherit_stdio {
-        let mut options = SpawnExtendedOptions::default();
-        options.stdio = SpawnStdio::Inherit;
-        let mut process = v1::spawn_with_extended_options(request, options).map_err(|e| {
-            QuetzalcoatlError::SandboxViolation {
-                detail: format!("mxc-sdk 启动失败: {e}"),
-            }
-        })?;
-        let outcome = process
-            .wait()
-            .map_err(|e| QuetzalcoatlError::SandboxViolation {
-                detail: format!("mxc-sdk 等待失败: {e}"),
-            })?;
-        return Ok(SandboxExecutionOutput {
-            exit_code: match outcome {
-                WaitResult::Exited(code) => code,
-                WaitResult::TimedOut => 124,
-            },
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        });
-    }
-    let output = v1::run(request, RunOptions::default()).map_err(|e| {
-        QuetzalcoatlError::SandboxViolation {
-            detail: format!("mxc-sdk 执行失败: {e}"),
-        }
-    })?;
-    Ok(SandboxExecutionOutput {
-        exit_code: match output.outcome {
-            WaitResult::Exited(code) => code,
-            WaitResult::TimedOut => 124,
-        },
-        stdout: output.stdout,
-        stderr: output.stderr,
-    })
-}
-
-#[cfg(not(windows))]
-fn execute_windows_mxc(
-    _spec: &SandboxExecSpec,
-    _command: &SandboxCommand,
-    _inherit_stdio: bool,
-) -> Result<SandboxExecutionOutput> {
-    Err(QuetzalcoatlError::SandboxViolation {
-        detail: String::from("mxc-sdk 仅在 Windows 上可用"),
-    })
 }
 
 /// 在 Windows 分级沙箱中执行目标命令。
@@ -389,17 +255,9 @@ pub fn execute_windows(
     command: &SandboxCommand,
     inherit_stdio: bool,
 ) -> Result<SandboxExecutionOutput> {
-    // 优先使用进程内 mxc-sdk；只有 SDK 不能服务这次请求时才尝试旧的外部启动器。
-    let sdk_error = match execute_windows_mxc(spec, command, inherit_stdio) {
-        Ok(output) => return Ok(output),
-        Err(error) => error.detail().map(str::to_owned),
-    };
     let (tier, launcher_bin) =
         find_windows_launcher().ok_or_else(|| QuetzalcoatlError::SandboxViolation {
-            detail: format!(
-                "Windows 沙箱不可用（{}），拒绝无沙箱裸跑",
-                sdk_error.unwrap_or_else(|| String::from("未知错误"))
-            ),
+            detail: String::from("Windows 宿主缺少 mxc-sdk / srt-win 沙箱启动器，拒绝无沙箱裸跑"),
         })?;
     let protection_guard = prepare_workspace_protections(spec)?;
     let plan = build_windows_sandbox_plan_with_ro_locks(

@@ -106,9 +106,14 @@ jobs:
             ${{ runner.os }}-cargo-windows-
 
       - name: Build qz.exe, quetzalcoatld.exe and quetzalcoatl-sandbox-exec.exe
-        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray
+        run: cargo build --release -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
+
+      - name: Build the in-process MXC helper for the real execution test
+        run: cargo build -p quetzalcoatl-sandbox-mxc
 
       - name: Portable crate unit tests
+        env:
+          QUETZALCOATL_MXC_BIN: ${{ github.workspace }}\target\debug\quetzalcoatl-sandbox-mxc.exe
         run: |
           cargo test -p quetzalcoatl-types -p quetzalcoatl-crypto -p quetzalcoatl-spine -p quetzalcoatl-ewave -p quetzalcoatl-kernel -p quetzalcoatl-sandbox -p quetzalcoatl-harness -p quetzalcoatl-install -p quetzalcoatl-tray
           # 守护进程的集成测试会拉起真实 Go Hub、git worktree 与 Unix 假宿主，属于 Linux 门禁；

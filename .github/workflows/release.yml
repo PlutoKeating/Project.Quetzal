@@ -390,7 +390,7 @@ jobs:
           path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-windows-x64/bin/web
 
       - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
-        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray
+        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
 
       - name: Stage, zip and pack the installer
         shell: bash
@@ -404,6 +404,7 @@ jobs:
           cp target/release/quetzalcoatld.exe "$stage/bin/quetzalcoatld.exe"
           cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
           cp target/release/quetzalcoatl-tray.exe "$stage/bin/quetzalcoatl-tray.exe"
+          cp target/release/quetzalcoatl-sandbox-mxc.exe "$stage/bin/quetzalcoatl-sandbox-mxc.exe"
           cp "$stage/bin/qz.exe" "$stage/qz.exe"
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
           tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-x64.zip" -C "$stage" .
@@ -473,7 +474,7 @@ jobs:
           path: stage/quetzalcoatl-${{ needs.prepare.outputs.version }}-windows-arm64/bin/web
 
       - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
-        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray
+        run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
 
       - name: Stage, zip and pack the installer
         shell: bash
@@ -487,6 +488,7 @@ jobs:
           cp target/release/quetzalcoatld.exe "$stage/bin/quetzalcoatld.exe"
           cp target/release/quetzalcoatl-sandbox-exec.exe "$stage/bin/quetzalcoatl-sandbox-exec.exe"
           cp target/release/quetzalcoatl-tray.exe "$stage/bin/quetzalcoatl-tray.exe"
+          cp target/release/quetzalcoatl-sandbox-mxc.exe "$stage/bin/quetzalcoatl-sandbox-mxc.exe"
           cp "$stage/bin/qz.exe" "$stage/qz.exe"
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
           tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-arm64.zip" -C "$stage" .

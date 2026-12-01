@@ -1,0 +1,22 @@
+[package]
+name = "quetzalcoatl-sandbox-mxc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "随 Quetzalcoatl 发布的 Windows ProcessContainer 执行辅助进程（mxc-sdk）"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "quetzalcoatl-sandbox-mxc"
+path = "src/main.rs"
+
+[dependencies]
+quetzalcoatl-sandbox.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+mxc-sdk = "1.1.0"

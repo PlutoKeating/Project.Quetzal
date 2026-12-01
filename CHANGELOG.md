@@ -2,7 +2,7 @@
 
 ## 2.1.5
 
-- Windows 沙箱优先直接调用微软 `mxc-sdk` 的 ProcessContainer，不再依赖 PATH 上不存在的 `mxc-sandbox.exe` / `srt-win.exe`；旧启动器只保留兼容回退。
+- Windows 沙箱优先通过随包发布的 `quetzalcoatl-sandbox-mxc.exe` 调用微软 `mxc-sdk` ProcessContainer，不再依赖 PATH 上不存在的 `mxc-sandbox.exe` / `srt-win.exe`；旧启动器只保留兼容回退。
 - Windows CI 增加真实 ProcessContainer 命令执行用例。
 - dsh 适配包以无 scope 名称 `quetzalcoatl-dsh-bundle` 发布到 npm，避免 scope 权限问题。
 
