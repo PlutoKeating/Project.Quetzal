@@ -5,7 +5,7 @@
 //! 这些测试只驱动真实实现：快照用图原语按 SayIt `compile.ts` 的层级构造，
 //! 合入走 `SerpentineGraph::ingest_sayit_subtree`，不另写影子逻辑。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use quetzalcoatl_ewave::{
@@ -322,6 +322,12 @@ fn validate_accepts_handoff_2_1_and_returns_embedding_meta() -> TestResult {
     let meta = validate_sayit_snapshot(&built.snapshot, SESSION_ID)?;
     assert_eq!(meta.emb_model_id, "sayit-embed-64d-v1");
     assert_eq!(meta.emb_dim, 64);
+
+    // handoff 2.1 的 version=1 兼容分支也必须放行。
+    let mut legacy_version = built.snapshot.clone();
+    legacy_version.version = 1;
+    let legacy_meta = validate_sayit_snapshot(&legacy_version, SESSION_ID)?;
+    assert_eq!(legacy_meta, meta);
     Ok(())
 }
 
@@ -662,6 +668,235 @@ fn new_snapshot_sha_invalidates_old_exclusive_projection_but_keeps_shared_branch
         assert_node_source(graph.get(&leaf.id).ok_or("新叶子丢失")?, 32)?;
     }
 
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn same_label_user_record_branch_is_not_merged_and_source_text_is_kept() -> TestResult {
+    let mut graph = main_graph()?;
+    let user_project = graph.add_branch(BranchOptions {
+        id: Some(String::from("user_project")),
+        label: Some(String::from("工作")),
+        text: Some(String::from("用户自己的项目分支")),
+        data: Some(json!({ "role": "project" })),
+        time: Some(time_input(SLICE_ID)),
+        ..BranchOptions::default()
+    })?;
+    let user_record = graph.add_branch(BranchOptions {
+        id: Some(String::from("user_record")),
+        label: Some(String::from("周记")),
+        text: Some(String::from("用户自己写的记录正文")),
+        parent: Some(user_project.id.clone()),
+        data: Some(json!({ "role": "record" })),
+        time: Some(time_input(SLICE_ID)),
+        ..BranchOptions::default()
+    })?;
+
+    let built = default_built()?;
+    let ingest =
+        graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_user_label", 71))?;
+    let merge = ingest.merge_result.ok_or("缺少 MergeResult")?;
+
+    assert_eq!(
+        merge.node_map.get(&built.project_a),
+        Some(&user_project.id),
+        "项目分支允许跨会话共享，仍需复用用户项目"
+    );
+    let source_record = merge
+        .node_map
+        .get(&built.record)
+        .ok_or("缺少来源记录映射")?;
+    assert_ne!(
+        source_record, &user_record.id,
+        "同标签但无 sessionId 的用户记录分支不得吞并来源记录"
+    );
+    assert_eq!(
+        graph
+            .get(source_record)
+            .ok_or("来源记录丢失")?
+            .text
+            .as_deref(),
+        Some("记录一句话说明"),
+        "来源记录正文不得因同名用户分支而静默丢失"
+    );
+    assert_eq!(
+        graph
+            .get(&user_record.id)
+            .ok_or("用户记录丢失")?
+            .text
+            .as_deref(),
+        Some("用户自己写的记录正文"),
+        "用户自己的正文必须原样保留"
+    );
+    assert!(
+        graph.get(&user_record.id).ok_or("用户记录丢失")?.is_valid(),
+        "用户记录分支不得被来源重编译失效"
+    );
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn ledger_accumulates_exclusive_nodes_and_edges_across_revisions() -> TestResult {
+    let mut graph = main_graph()?;
+    let v1 = default_built()?;
+    let ingest_v1 =
+        graph.ingest_sayit_subtree(v1.snapshot, ingest_context("sha_cumulative_v1", 81))?;
+    let merge_v1 = ingest_v1.merge_result.ok_or("v1 缺少 MergeResult")?;
+    let v1_node_ids: Vec<NodeId> = merge_v1
+        .added_branches
+        .iter()
+        .chain(merge_v1.added_leaves.iter())
+        .map(|node| node.id.clone())
+        .collect();
+    let v1_edge_keys = merge_v1.added_edge_keys.clone();
+    let ledger_v1 = ledger_record(&graph)?;
+    assert_eq!(
+        ledger_v1
+            .exclusive_node_ids
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .len(),
+        ledger_v1.exclusive_node_ids.len(),
+        "首版账本不得重复"
+    );
+
+    let v2 = build_snapshot(
+        "健康",
+        "旅行",
+        "周记",
+        &[String::from("第一篇新正文")],
+        &[String::from("新条目一")],
+        SLICE_ID,
+        "sayit-embed-64d-v1",
+        64,
+        true,
+    )?;
+    let ingest_v2 =
+        graph.ingest_sayit_subtree(v2.snapshot, ingest_context("sha_cumulative_v2", 82))?;
+    let merge_v2 = ingest_v2.merge_result.ok_or("v2 缺少 MergeResult")?;
+    let v2_node_ids: Vec<NodeId> = merge_v2
+        .added_branches
+        .iter()
+        .chain(merge_v2.added_leaves.iter())
+        .map(|node| node.id.clone())
+        .collect();
+    let v2_edge_keys = merge_v2.added_edge_keys.clone();
+
+    let ledger_v2 = ledger_record(&graph)?;
+    for id in v1_node_ids.iter().chain(v2_node_ids.iter()) {
+        assert!(
+            ledger_v2.exclusive_node_ids.contains(id),
+            "两版来源节点 {id} 都必须留在累计账本中"
+        );
+    }
+    for key in v1_edge_keys.iter().chain(v2_edge_keys.iter()) {
+        assert!(
+            ledger_v2.exclusive_edge_keys.contains(key),
+            "两版来源边 {key} 都必须留在累计账本中"
+        );
+    }
+    let node_set: BTreeSet<&NodeId> = ledger_v2.exclusive_node_ids.iter().collect();
+    assert_eq!(
+        node_set.len(),
+        ledger_v2.exclusive_node_ids.len(),
+        "累计节点集合不得重复"
+    );
+    let edge_set: BTreeSet<&String> = ledger_v2.exclusive_edge_keys.iter().collect();
+    assert_eq!(
+        edge_set.len(),
+        ledger_v2.exclusive_edge_keys.len(),
+        "累计边集合不得重复"
+    );
+
+    // 旧版逻辑边已从图里移除，但账本仍保留键供 Task 3 枚举。
+    let old_edge_key = v1_edge_keys
+        .iter()
+        .find(|key| key.starts_with("link:"))
+        .ok_or("v1 缺少逻辑边键")?;
+    assert!(
+        ledger_v2.exclusive_edge_keys.contains(old_edge_key),
+        "已删除的旧来源边键必须继续留在账本"
+    );
+
+    // 确定性：同 sha 幂等重放不改变累计账本。
+    let ledger_before_replay = ledger_v2.clone();
+    let replay = graph.ingest_sayit_subtree(
+        build_snapshot(
+            "健康",
+            "旅行",
+            "周记",
+            &[String::from("第一篇新正文")],
+            &[String::from("新条目一")],
+            SLICE_ID,
+            "sayit-embed-64d-v1",
+            64,
+            true,
+        )?
+        .snapshot,
+        ingest_context("sha_cumulative_v2", 82),
+    )?;
+    assert_eq!(replay.status, SayItIngestStatus::DuplicateNoOp);
+    assert_eq!(ledger_record(&graph)?, ledger_before_replay);
+
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn refile_removes_invalidated_offline_nodes_from_pending_reembed() -> TestResult {
+    let mut graph = main_graph()?;
+    graph.set_embedder_online(false);
+
+    let v1 = default_built()?;
+    let ingest_v1 =
+        graph.ingest_sayit_subtree(v1.snapshot, ingest_context("sha_pending_v1", 91))?;
+    let merge_v1 = ingest_v1.merge_result.ok_or("v1 缺少 MergeResult")?;
+    let old_node_ids: Vec<NodeId> = merge_v1
+        .added_branches
+        .iter()
+        .chain(merge_v1.added_leaves.iter())
+        .map(|node| node.id.clone())
+        .collect();
+    assert!(
+        old_node_ids
+            .iter()
+            .all(|id| graph.pending_reembed_ids().contains(id)),
+        "离线首版节点应全部进入待重算队列"
+    );
+
+    let v2 = build_snapshot(
+        "健康",
+        "旅行",
+        "周记",
+        &[String::from("第一篇新正文")],
+        &[String::from("新条目一")],
+        SLICE_ID,
+        "sayit-embed-64d-v1",
+        64,
+        true,
+    )?;
+    let ingest_v2 =
+        graph.ingest_sayit_subtree(v2.snapshot, ingest_context("sha_pending_v2", 92))?;
+    assert_eq!(ingest_v2.status, SayItIngestStatus::RefiledUpdated);
+    assert!(
+        old_node_ids
+            .iter()
+            .all(|id| !graph.pending_reembed_ids().contains(id)),
+        "失效的旧版节点必须从待重算队列移除"
+    );
+    assert!(
+        !graph.pending_reembed_ids().is_empty(),
+        "新版离线节点仍应等待补算"
+    );
+    assert_eq!(graph.verify(), Vec::<String>::new());
+
+    graph.set_embedder_online(true);
+    let count = graph.reembed_pending()?;
+    assert!(count >= 1);
+    assert!(graph.pending_reembed_ids().is_empty());
     graph.verify_strict()?;
     Ok(())
 }

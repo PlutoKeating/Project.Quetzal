@@ -1399,7 +1399,8 @@ impl SerpentineGraph {
         let queued = std::mem::take(&mut self.pending_reembed);
         let mut count = 0usize;
         for id in queued {
-            let text_opt = self.nodes.get(&id).and_then(|n| {
+            // 已双时态失效的节点不再补算向量，避免把算力花在墓碑上。
+            let text_opt = self.nodes.get(&id).filter(|n| n.is_valid()).and_then(|n| {
                 n.text
                     .clone()
                     .or_else(|| n.label.clone())
@@ -1413,6 +1414,8 @@ impl SerpentineGraph {
                     node.meta.remove("reembed_pending");
                     count += 1;
                 }
+            } else if let Some(node) = self.nodes.get_mut(&id) {
+                node.meta.remove("reembed_pending");
             }
         }
         if count > 0 {
@@ -2696,7 +2699,10 @@ impl SerpentineGraph {
         if let Some(node) = self.nodes.get_mut(id) {
             node.time.invalid_at = Some(at_ms);
             node.updated_at = at_ms;
+            node.meta.remove("reembed_pending");
         }
+        self.pending_reembed
+            .retain(|pending| pending.as_str() != id);
         self.updated_at = self.updated_at.max(at_ms);
         self.rebuild()?;
         self.nodes

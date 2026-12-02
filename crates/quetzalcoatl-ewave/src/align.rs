@@ -283,13 +283,16 @@ fn extract_node_session(node: &GraphNode) -> Option<&str> {
 }
 
 /// 记录与篇章按会话划分来源；项目分支允许跨会话共享，不做会话隔离。
+///
+/// 来源记录/篇章必须与目标同时带 `sessionId` 且相等才允许合并。目标缺少
+/// `sessionId` 时视为用户自建分支，不能吞并来源节点（否则正文会静默丢失）。
 fn branches_share_source_scope(src: &GraphNode, tgt: &GraphNode) -> bool {
     if !matches!(extract_node_role(src), Some("record" | "section")) {
         return true;
     }
     match (extract_node_session(src), extract_node_session(tgt)) {
         (Some(a), Some(b)) => a == b,
-        _ => true,
+        _ => false,
     }
 }
 
@@ -1184,14 +1187,14 @@ impl SerpentineGraph {
         });
 
         let mut staged = self.clone();
-        let (is_refile, invalidated_node_ids) =
-            if let Some(existing) = staged.sayit_records.get(&record_key).cloned() {
-                staged.remove_sayit_exclusive_edges(&existing.exclusive_edge_keys)?;
-                let invalidated = staged.invalidate_sayit_exclusive_nodes(&existing, ctx.now_ms)?;
-                (true, invalidated)
-            } else {
-                (false, Vec::new())
-            };
+        let existing_record = staged.sayit_records.get(&record_key).cloned();
+        let (is_refile, invalidated_node_ids) = if let Some(existing) = existing_record.as_ref() {
+            staged.remove_sayit_exclusive_edges(&existing.exclusive_edge_keys)?;
+            let invalidated = staged.invalidate_sayit_exclusive_nodes(existing, ctx.now_ms)?;
+            (true, invalidated)
+        } else {
+            (false, Vec::new())
+        };
 
         // 来源投影必须按来源独占条目叶子，禁止与图中他来源的同文叶子去重合并。
         let mut merge_options = ctx.merge_options.clone();
@@ -1208,6 +1211,31 @@ impl SerpentineGraph {
         }
         let new_exclusive_edge_keys = merge_res.added_edge_keys.clone();
 
+        // 账本按来源累计：旧版失效节点/已删边仍要能被 Task 3 的来源删除与红act 枚举到。
+        // 用插入序 + 去重集合保持确定性，重复合入不会制造重复项。
+        let mut exclusive_node_ids: Vec<NodeId> = Vec::new();
+        let mut seen_node_ids: BTreeSet<NodeId> = BTreeSet::new();
+        for id in existing_record
+            .iter()
+            .flat_map(|record| record.exclusive_node_ids.iter())
+            .chain(new_exclusive_ids.iter())
+        {
+            if seen_node_ids.insert(id.clone()) {
+                exclusive_node_ids.push(id.clone());
+            }
+        }
+        let mut exclusive_edge_keys: Vec<String> = Vec::new();
+        let mut seen_edge_keys: BTreeSet<String> = BTreeSet::new();
+        for key in existing_record
+            .iter()
+            .flat_map(|record| record.exclusive_edge_keys.iter())
+            .chain(new_exclusive_edge_keys.iter())
+        {
+            if seen_edge_keys.insert(key.clone()) {
+                exclusive_edge_keys.push(key.clone());
+            }
+        }
+
         staged.sayit_records.insert(
             record_key,
             SayItSessionRecord {
@@ -1217,8 +1245,8 @@ impl SerpentineGraph {
                 snapshot_sha256: ctx.snapshot_sha256,
                 change_rev: ctx.change_rev,
                 compiled_at_ms: ctx.compiled_at_ms,
-                exclusive_node_ids: new_exclusive_ids,
-                exclusive_edge_keys: new_exclusive_edge_keys,
+                exclusive_node_ids,
+                exclusive_edge_keys,
                 ingested_at_ms: ctx.now_ms,
             },
         );
