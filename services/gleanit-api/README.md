@@ -2,6 +2,8 @@
 
 GleanIt 的云端元数据与发行读取 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本候选提供官方域的 R2 读取合同；未绑定生产桶或 Route。
 
+同一 Worker 的窄写路由、生产者命令、独立撤回/清理、初始化和最终验收见 [release writer v1](RELEASE_WRITER.md)。
+
 ## 边界与已完成切片
 
 ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。本 Worker 当前只实现

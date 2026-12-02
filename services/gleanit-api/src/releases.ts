@@ -4,9 +4,9 @@ const ORIGIN = "https://gleanit.plutokeating.beer";
 const PUBLIC_KEY = "QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8";
 const CHANNELS = ["stable", "preview"] as const;
 type Channel = (typeof CHANNELS)[number];
-type Slot = { version: string; sequence: number; manifestSha256: string };
+export type Slot = { version: string; sequence: number; manifestSha256: string };
 const id = "(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)";
-const tag = new RegExp(`^v(?:0|[1-9]\\d*)(?:\\.(?:0|[1-9]\\d*)){2}(?:-${id}(?:\\.${id})*)?$`);
+export const tag = new RegExp(`^v(?:0|[1-9]\\d*)(?:\\.(?:0|[1-9]\\d*)){2}(?:-${id}(?:\\.${id})*)?$`);
 const hex = /^[a-f0-9]{64}$/;
 // Packaging workflow's file roles. Match the entire suffix after the exact
 // version so a signed prerelease filename cannot masquerade as a GA file.
@@ -19,8 +19,7 @@ function check(value: unknown): asserts value {
 }
 const positive = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 
-async function slots(bucket: R2Bucket) {
-  const obj = await bucket.get("channels.json");
+export async function readIndex(obj: R2ObjectBody | null) {
   check(obj && obj.size < 8192);
   const index = await obj.json<
     { schemaVersion: number; product: string; generation: number } & Record<Channel, Slot | null>
@@ -49,14 +48,7 @@ function checked<T extends R2Object>(obj: T | null, digest: string): T {
 }
 const prefix = (s: Slot) => `files/${s.version}/`;
 const publicUrl = (s: Slot, name: string) => `${ORIGIN}/dl/${s.version}/${name}`;
-async function manifest(bucket: R2Bucket, slot: Slot) {
-  const path = prefix(slot);
-  const [raw, sig] = await Promise.all(["SHA256SUMS", "SHA256SUMS.sig"].map((n) => bucket.get(path + n)));
-  check(raw && sig && raw.size <= 16384 && sig.size <= 128);
-  checked(raw, slot.manifestSha256);
-  const sigDigest = sig.checksums.toJSON().sha256;
-  check(sigDigest);
-  const bytes = await raw.arrayBuffer();
+export async function signedInventory(version: string, bytes: ArrayBuffer, signatureText: string) {
   const key = await crypto.subtle.importKey(
     "jwk",
     { kty: "OKP", crv: "Ed25519", x: PUBLIC_KEY },
@@ -64,16 +56,16 @@ async function manifest(bucket: R2Bucket, slot: Slot) {
     false,
     ["verify"],
   );
-  const signature = Uint8Array.from(atob(await sig.text()), (c) => c.charCodeAt(0));
+  const signature = Uint8Array.from(atob(signatureText), (c) => c.charCodeAt(0));
   check(await crypto.subtle.verify("Ed25519", key, signature, bytes));
   const lines = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes).split("\n");
   check(lines.pop() === "");
   const commit = /^commit ([0-9a-f]{40}) (\S+)$/.exec(lines.pop() ?? "");
-  check(commit && commit[2] === slot.version && lines.length > 0 && lines.length <= 32);
+  check(commit && commit[2] === version && lines.length > 0 && lines.length <= 32);
   const names = new Set<string>();
   const entries = lines.map((line) => {
     const m = /^([a-f0-9]{64})  ([A-Za-z0-9.-]+)$/.exec(line);
-    const stem = `quetzalcoatl-${slot.version.slice(1)}-`;
+    const stem = `quetzalcoatl-${version.slice(1)}-`;
     check(
       m && m[1] && m[2] && m[2].startsWith(stem) && role.test(m[2].slice(stem.length)) && !names.has(m[2]),
     );
@@ -81,9 +73,19 @@ async function manifest(bucket: R2Bucket, slot: Slot) {
     return { name: m[2], sha256: m[1] };
   });
   for (const arch of ["x64", "arm64"]) {
-    const windows = `quetzalcoatl-${slot.version.slice(1)}-windows-${arch}`;
+    const windows = `quetzalcoatl-${version.slice(1)}-windows-${arch}`;
     check(names.has(`${windows}-Setup.exe`) === names.has(`${windows}-full.nupkg`));
   }
+  return { commit: commit[1], entries };
+}
+export async function manifest(bucket: R2Bucket, slot: Slot) {
+  const path = prefix(slot);
+  const [raw, sig] = await Promise.all(["SHA256SUMS", "SHA256SUMS.sig"].map((n) => bucket.get(path + n)));
+  check(raw && sig && raw.size <= 16384 && sig.size <= 128);
+  checked(raw, slot.manifestSha256);
+  const sigDigest = sig.checksums.toJSON().sha256;
+  check(sigDigest);
+  const { entries } = await signedInventory(slot.version, await raw.arrayBuffer(), await sig.text());
   const files: FileEntry[] = await Promise.all(
     entries.map(async (e) => ({ ...e, size: checked(await bucket.head(path + e.name), e.sha256).size })),
   );
@@ -150,7 +152,7 @@ export async function releaseResponse(req: Request, bucket?: R2Bucket) {
   if (!head && !exact && !list && !latest) return status(404);
   if (!bucket) return status(503);
   try {
-    const idx = await slots(bucket);
+    const idx = await readIndex(await bucket.get("channels.json"));
     if (head) {
       const s = idx[head[1] as Channel];
       const found =

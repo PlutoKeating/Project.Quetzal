@@ -1,7 +1,7 @@
 name: Release
 
 # 签名发版流水线：
-#   * 新 tag v* → 一次构建与签名 → 两个独立发布 job（R2 writer 未接线时明确失败）；
+#   * 新 tag v* → 一次构建与签名 → GitHub 留档与 gleanit-api 发行写入两个独立 job；
 #   * workflow_dispatch → 同一套构建与签名演练（不创建 Release），用于验证发版门禁。
 #
 # 信任根：Secret `RELEASE_SIGNING_KEY`（PKCS#8 PEM 的 Ed25519 私钥）。它只交给 sign job，
@@ -828,6 +828,9 @@ jobs:
   publish-r2:
     if: github.event_name == 'push'
     needs: sign
+    environment: gleanit-official-release
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -846,7 +849,9 @@ jobs:
         run: |
           python3 scripts/release_producer.py r2-plan dist --tag "$GITHUB_REF_NAME" \
             --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --artifact-id "$ARTIFACT_ID" > "$RUNNER_TEMP/gleanit-release.json"
-      - name: Stop until the release-only writer is approved and integrated
+      - name: Publish the verified artifact through gleanit-api
+        env:
+          GLEANIT_WRITER_ORIGIN: https://gleanit.plutokeating.beer
+          GLEANIT_PUBLISH_TOKEN: ${{ secrets.GLEANIT_PUBLISH_TOKEN }}
         run: |
-          echo '::error::BLOCKED: no approved GleanIt release writer. No R2 objects or channels were written.'
-          exit 1
+          python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" dist

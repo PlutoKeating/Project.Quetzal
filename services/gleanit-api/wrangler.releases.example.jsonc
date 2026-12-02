@@ -1,0 +1,13 @@
+// Isolated LOCAL acceptance only: run `wrangler dev --local -c wrangler.releases.example.jsonc`.
+// For approved rollout merge ONLY the private r2_buckets binding into the existing gleanit-api config.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gleanit-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "APP_ENV": "development" },
+  "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "gleanit-release-local-fixture" }]
+}

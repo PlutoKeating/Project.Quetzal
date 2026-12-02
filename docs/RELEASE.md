@@ -75,9 +75,9 @@ git push origin v2.0.0                       # 需维护者显式授权
 在 Actions 中打开原 run 的失败发布 job，选择 **Re-run this job**（或 `gh run rerun <run-id> --job <job-id>`）。核对 tag、commit、run ID、`sign` 输出的 artifact ID；不新派发 workflow、不重跑所有 job、不从另一个目的地取包。签名包过期（保留 30 天）、签名前失败或无法确认 ID 即停止，由维护者决定后续版本，不移动原 tag。
 
 - GitHub：先建 draft；同名对象只有状态为 uploaded、大小与服务端 SHA-256 全部相符才复用。只补缺失文件，回读确认全部 15 件后再公开。冲突、starter、摘要缺失或应答中断时停止；检查该 release 的资产与原 artifact 后，仅重试 GitHub。脚本不删除或覆盖资产，R2 状态不变。
-- **R2 当前阻塞，不得用此候选打双目标生产 tag**。`scripts/release_producer.py r2-plan` 只在 runner 本地生成 writer 输入；随后的 job 明确失败。没有 writer endpoint、凭据、Worker 部署或 R2 写操作。原 run 重试使用原 workflow，不能靠重试为旧 tag 安装新 writer；须在第一个双目标生产 tag 前接线并验收。
+- **R2 已在本地接线，生产未验收、未切换**。`publish-r2` 在同一个 job 内生成 plan，再调用 `python3 scripts/release_writer.py publish "$RUNNER_TEMP/gleanit-release.json" dist`。仅该步骤取得 `gleanit-official-release` environment 的 `GLEANIT_PUBLISH_TOKEN`，经正式域写入现有 `gleanit-api`。受保护 environment 的 tag 限制、逐批审批、私有 `RELEASES` 绑定与发行窄路由须由维护者另行配置，不创建 Worker。仅重试原 run 的失败目标；旧 run 不会获得新 workflow。
 - Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`runId`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。15 个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。原签名文本不转码，plan 不作为第 16 个发布对象。run / artifact ID 作追踪，不是凭据或发布序号。
-- 后续已批准的 writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。不得使用业务桶、用户桶或 GitHub 作为 R2 的输入；本地 plan 不证明对象或索引已发布。
+- writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。初始化、发布/撤回/清理的凭据隔离与故障恢复见[写入合同](../services/gleanit-api/RELEASE_WRITER.md)。
 
 ## 4. 资产清单（名称稳定，安装器依赖）
 
@@ -154,24 +154,21 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
 
 ### 发行联合验收
 
-待 writer 合入同一候选后执行。记录最终 commit、writer commit、两版签名清单的 commit 行和摘要、索引 generation/sequence、实测架构与退出码；不要用以前分支的结果代替。
+从最终集成提交执行，当前未验。记录最终 commit、writer commit、两版签名清单的 commit 行和摘要、索引 generation/sequence、实测架构与退出码；不要用以前分支的结果代替。
 
-本地集成顺序：`2e8aa30f`（reader + installer）与 `5ebf41af`（主题）合为 `54de0f4f`，再以 `54de0f4f`、`02f6b9d5`（发行生产者）为双亲合入留档流程。此候选未接入 R2 writer、设备注册或 JellIt 行为消费线。集中验收按[逐面主题清单](../packages/design-system/THEME-QA.md)补录深色与晨光偏好、官网安装命令及断开公网后的本机治理面；GitHub 留档不作为运行时下载源。
+本地集成基线 `a647eadb` 已含 reader、installer、主题和发行生产者；本次合入 writer `35115de9` 并接入独立的 R2 job。未合入并行的设备、行为或传输分支。集中验收按[逐面主题清单](../packages/design-system/THEME-QA.md)补录深色与晨光偏好、官网安装命令及断开公网后的本机治理面；GitHub 留档不作为运行时下载源。
 
 1. **离线夹具与构建入口**：Linux、Node 24/npm、Bash、curl 和 GNU wget、Python 3、tar、OpenSSL（Ed25519）、Perl、sha256sum、util-linux（flock/unshare）、iproute2、strace；需要允许用户及网络命名空间，能运行本地 workerd。先准备锁定依赖，从最终提交的仓库根执行（均不部署）：
 
    ```bash
-   set -eu
-   (cd website && npm ci && npm run build:pages)
-   cmp scripts/install.sh website/pages-build/client/install
-   export GLEANIT_INSTALLER="$PWD/website/pages-build/client/install"
-   (cd services/gleanit-api && npm ci && npm run build:worker)
-   bash scripts/tests/install_network.test.sh
+   bash scripts/tests/official_release_final.sh fixtures
    ```
 
    `build:pages` 含产物检查；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `qz`，不能证明真实发行包可装。
 
 2. **实包联通**：准备首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需公钥，无需生产签名私钥。用最终 writer 导入独立本地 R2 或获准的隔离测试桶，按原件 SHA-256 上传，校验全部对象后发布两槽索引。不要指向生产桶。将隔离测试机的正式主机名解析到测试 TLS 入口，证书须受该机信任；`/install`、下载页接 Pages 产物，发行路径接绑定该桶的 reader。不改公网 DNS、Pages Git 设置或生产 Route。
+
+   按[写入合同](../services/gleanit-api/RELEASE_WRITER.md)准备空的本地绑定、回环 origin 与临时发布令牌，再运行 `bash scripts/tests/official_release_final.sh archives "$A_PLAN" "$A_DIST" "$B_PLAN" "$B_DIST"`。此入口经真实 runner 导入并逐件核对 30 个对象，拒绝指向生产。
 
 3. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`QZ_RELEASE_BASE` 或伪造架构；用隔离 HOME、`QZ_SKIP_SERVICE=1 QZ_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `qz --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
 
