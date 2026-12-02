@@ -392,6 +392,18 @@ jobs:
       - name: Build qz.exe, quetzalcoatld.exe and sandbox wrapper
         run: cargo build --release --locked -p quetzalcoatl-daemon --bins -p quetzalcoatl-sandbox --bin quetzalcoatl-sandbox-exec -p quetzalcoatl-tray -p quetzalcoatl-sandbox-mxc
 
+      - name: Build the WinUI 3 governance shell (GleanIt window)
+        working-directory: surfaces/windows
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$GITHUB_WORKSPACE/stage/quetzalcoatl-$VERSION-windows-x64"
+          dotnet publish src/Quetzalcoatl.App/Quetzalcoatl.App.csproj \
+            -c Release -p:Platform=x64 -r win-x64 --self-contained true \
+            -o "$stage"
+
       - name: Stage, zip and pack the installer
         shell: bash
         env:
@@ -406,9 +418,10 @@ jobs:
           cp target/release/quetzalcoatl-tray.exe "$stage/bin/quetzalcoatl-tray.exe"
           cp target/release/quetzalcoatl-sandbox-mxc.exe "$stage/bin/quetzalcoatl-sandbox-mxc.exe"
           cp "$stage/bin/qz.exe" "$stage/qz.exe"
+          test -f "$stage/Quetzalcoatl.App.exe" || { echo "::error::WinUI governance shell missing from stage"; exit 1; }
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
           tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-x64.zip" -C "$stage" .
-          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle Quetzalcoatl --packAuthors Quetzalcoatl             --outputDir velopack
+          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe Quetzalcoatl.App.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
           setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
           [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
           cp "$setup" "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe"
@@ -425,11 +438,12 @@ jobs:
           set -euo pipefail
           target="$RUNNER_TEMP/qz-install"
           # Velopack 会调用 qz.exe --veloapp-install；未实现该钩子时 Setup 可能以非零退出，
-          # 但安装本身已完成。以磁盘布局与 qz 可执行为准。
+          # 但安装本身已完成。以磁盘布局（含 GleanIt 治理外壳）与 qz 可执行为准。
           set +e
           "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
           set -e
           test -f "$target/current/qz.exe"
+          test -f "$target/current/Quetzalcoatl.App.exe"
           test -f "$target/Update.exe"
           "$target/current/qz.exe" --version
           if [ "$DRY_RUN" != "true" ]; then
@@ -492,7 +506,9 @@ jobs:
           cp "$stage/bin/qz.exe" "$stage/qz.exe"
           test -f "$stage/bin/web/index.html" || { echo "::error::web console missing"; exit 1; }
           tar.exe -a -c -f "dist/quetzalcoatl-$VERSION-windows-arm64.zip" -C "$stage" .
-          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle Quetzalcoatl --packAuthors Quetzalcoatl             --outputDir velopack
+          # WinUI 3 的 arm64 构建仍按 docs/RELEASE.md 记为 Deferred：arm64 包保持 CLI/tray，
+          # x64 包才带 GleanIt 治理外壳。恢复 arm64 验证机后再把 mainExe 换成该外壳。
+          vpk pack --packId Quetzalcoatl.App --packVersion "$VERSION" --packDir "$stage"             --mainExe qz.exe --packTitle GleanIt --packAuthors GleanIt             --outputDir velopack
           setup=$(find velopack -maxdepth 1 -name '*-Setup.exe' | head -n1)
           [ -n "$setup" ] || { echo "::error::Velopack Setup.exe missing"; exit 1; }
           cp "$setup" "dist/quetzalcoatl-$VERSION-windows-arm64-Setup.exe"
@@ -752,7 +768,7 @@ jobs:
             fi
           else
             gh release create "$TAG" dist/* \
-              --title "Quetzalcoatl $VERSION" \
+              --title "GleanIt $VERSION" \
               --notes-file RELEASE_NOTES.md \
               --verify-tag \
               "${prerelease[@]}"

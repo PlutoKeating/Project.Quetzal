@@ -85,7 +85,7 @@ git push origin v2.0.0                       # 需维护者显式授权
 | `quetzalcoatl-<version>-hub-linux-arm64` | 同上，arm64 | Hub 运维手工部署 |
 | `quetzalcoatl-<version>-linux-desktop-x64.tar.gz` | `bin/quetzalcoatl-desktop`、`share/applications/*.desktop`、`share/icons/...` | Linux 桌面用户手工安装 |
 | `quetzalcoatl-<version>-web.tar.gz` | `surfaces/web` 的 `npm run build` 输出全部静态文件（根为 `index.html`） | 自托管 Web 控制台 |
-| `quetzalcoatl-<version>-windows-x64.zip` | Windows 完整运行时（`qz.exe`、`quetzalcoatld.exe`、沙箱包装器、Web 治理面） | Windows 便携使用 |
+| `quetzalcoatl-<version>-windows-x64.zip` | Windows 完整运行时（`Quetzalcoatl.App.exe` 治理外壳、`qz.exe`、`quetzalcoatld.exe`、沙箱包装器、Web 治理面） | Windows 便携使用 |
 | `quetzalcoatl-<version>-windows-x64-Setup.exe` | Velopack per-user 安装器 | Windows 双击安装 |
 | `quetzalcoatl-<version>-windows-x64-full.nupkg` | Velopack 更新包 | 自动更新 |
 | `quetzalcoatl-<version>-dsh-bundle.tgz` | 标准 dsh 适配包 | `dsh plugin add` |
@@ -93,7 +93,8 @@ git push origin v2.0.0                       # 需维护者显式授权
 | `SHA256SUMS.sig` | `SHA256SUMS` 的 Ed25519 签名（base64 文本） | 安装器、人工复核 |
 
 - **Windows 发布完整运行时与安装器**：x64 与 arm64 都产出便携 zip、Velopack `Setup.exe` 与
-  `full.nupkg`；未启用 Authenticode，下载页与 Release 正文写明 SmartScreen 可能提示。
+  `full.nupkg`；x64 的 `Setup.exe` 以 `Quetzalcoatl.App.exe`（GleanIt 窗口）为主入口，
+  arm64 的 WinUI 外壳仍待验证机。未启用 Authenticode，下载页与 Release 正文写明 SmartScreen 可能提示。
 - **macOS 本轮也不发二进制资产**：SwiftPM 构建由 `macos-15` CI 验证，但 Developer ID 签名
   与公证未接入；Release 只有 Linux/Web/Hub/Windows 资产。
 - **Web 资产是治理面**：`quetzalcoatl-<version>-web.tar.gz` 是守护进程同源托管的治理面静态资源（`qz open` 打开）。
