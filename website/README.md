@@ -1,6 +1,6 @@
 # website/
 
-Quetzalcoatl 的官网与发布镜像。构建产物是静态 HTML + 一个 Cloudflare Worker；没有任何运行时服务端。
+GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布 Worker 继续提供安装脚本、版本列表和资产镜像。
 
 ## 结构
 
@@ -57,25 +57,22 @@ npm run check      # typecheck + test + build
 
 ## 部署
 
-按 ADR-019 拆成 Pages 静态站 + 同域 Worker：
-
-- Pages 项目 `gleanit-web` 直接上传 `build/client`（含 `/install`、`_headers`、`_redirects`），
-  自定义域 `gleanit.plutokeating.beer`。
-- Worker `services/gleanit-api` 接管同域 `/api/*` 与 `/dl/*`，D1 `gleanit`
-  （`681b6ae5-7874-4091-a39b-141efc817202`）只存账号、设备登记与删除墓碑。
+### 仅构建独立 Pages 官网
 
 ```bash
-npm run build
-npm run deploy:pages   # npx wrangler pages deploy build/client --project-name gleanit-web
+npm ci
+npm run build:pages
 ```
 
-Pages 自定义域在 Cloudflare 控制台的 Settings → Domains & Routes 添加，不写进 `wrangler.jsonc`。
-Worker Route 与 Pages 自定义域必须在同一个 Cloudflare 账号与 zone 下验证。
+从 `website/` 执行。只交付 `pages-build/client/` 给 Pages 项目 `gleanit-web`，不要上传父目录。构建检查上传目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。构建不申请绑定、不上传，也不改变旧站的 `build/client/`。
 
-切换前旧 Worker `quetzalcoatl`（`wrangler.jsonc` 的 `name`）继续托管静态资源与发布代理，
-不要删除；旧域 `quetzal.plutokeating.beer` 只对网站路径做 301，API 与 `/dl/*` 单独处理。
-`npx wrangler deploy` 仍然部署这个旧 Worker，供回滚窗口使用；新 Worker 的部署与迁移见
-`../services/gleanit-api/README.md`。
+本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是旧 Worker，不用于这项验收。
+
+Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，沿用返回的 `/dl/` 资产链接、Worker 的版本封顶与完整性检查。发布源不可用时页面显示重试，不回退到未封顶的 GitHub 列表。安装命令和 canonical 继续使用 `quetzal.plutokeating.beer`；无需设备 API、Worker Route、D1 或 DNS 切换。`npm run deploy:pages` 是单独的远程发布动作，仅在获得授权后使用。
+
+### 旧 Worker 构建
+
+`npm run build` 仍生成 `build/client/`，下载页默认优先请求同源 `/api/releases`。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
 
 需要 Cloudflare 凭据（`wrangler login` 或 `CLOUDFLARE_API_TOKEN`，不要写进仓库）。
 

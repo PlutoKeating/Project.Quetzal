@@ -14,7 +14,7 @@ import {
 import { Inline, Rail } from "~/components/Blocks";
 import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
-import { INSTALL_COMMAND, langFromPath, localized, useLang } from "~/i18n/core";
+import { INSTALL_COMMAND, SITE_ORIGIN, langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
 import { type DownloadMessages, type Os, messages } from "./i18n";
 
@@ -98,16 +98,17 @@ export function releaseStatus(
   return size ? `${m.release.size} ${size}` : m.release.signed;
 }
 
-/** 先走同源 Worker 的镜像（带版本封顶），失败再直连 GitHub API。 */
-async function loadReleases(): Promise<Release[]> {
+/** Pages 只消费现有发布镜像；原 Worker 构建保留同源优先的历史回退。 */
+export async function loadReleases(): Promise<Release[]> {
+  const pages = import.meta.env.VITE_GLEANIT_PAGES === "1";
   try {
-    const res = await fetch("/api/releases", { headers: { Accept: "application/json" } });
-    if (res.ok) {
-      const data: unknown = await res.json();
-      if (Array.isArray(data)) return data as Release[];
-    }
-  } catch {
-    /* 下面退回 GitHub */
+    const res = await fetch(`${pages ? SITE_ORIGIN : ""}/api/releases`, { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`Release API ${res.status}`);
+    const data: unknown = await res.json();
+    if (!Array.isArray(data)) throw new Error("Expected a release list");
+    return data as Release[];
+  } catch (error) {
+    if (pages) throw error;
   }
   const res = await fetch(`${GITHUB_RELEASES_API}?per_page=30`, { headers: { Accept: "application/vnd.github+json" } });
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);

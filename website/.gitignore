@@ -1,5 +1,6 @@
 node_modules/
 build/
+pages-build/
 .wrangler/
 .react-router/
 worker/generated/

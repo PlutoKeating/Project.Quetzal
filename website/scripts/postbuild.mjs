@@ -16,8 +16,11 @@ import { copyFileSync, existsSync, readFileSync, readdirSync, statSync, writeFil
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const client = fileURLToPath(new URL("../build/client", import.meta.url));
-const origin = process.env.SITE_ORIGIN ?? "https://quetzal.plutokeating.beer";
+const standalone = process.env.VITE_GLEANIT_PAGES === "1";
+const client = fileURLToPath(new URL(standalone ? "../pages-build/client" : "../build/client", import.meta.url));
+const officialOrigin = "https://quetzal.plutokeating.beer";
+const origin = standalone ? officialOrigin : process.env.SITE_ORIGIN ?? officialOrigin;
+const connectSrc = `connect-src 'self' ${standalone ? officialOrigin : "https://api.github.com https://registry.npmjs.org"}`;
 
 // 两种语言各一份 404.html：Workers 静态资源对不存在的地址取「最近的」404.html，/en/ 下的取英文那一份。
 for (const dir of ["", "en"]) {
@@ -38,7 +41,7 @@ const CF_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self' https://api.github.com https://registry.npmjs.org",
+  connectSrc,
   "object-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
@@ -104,7 +107,7 @@ for (const file of pages) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self' https://api.github.com https://registry.npmjs.org",
+    connectSrc,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -174,3 +177,14 @@ for (const name of ["install", "_headers", "_redirects"]) {
 }
 
 console.log(`postbuild: ${touched} pages got a per-page CSP and passed the shell check, ${urls.length} URLs in sitemap.xml, ${moved.length * 2} redirects`);
+
+// Pages 会把 _worker.js 当作可执行入口；只接受预渲染页面和本站实际使用的静态资源。
+if (standalone) {
+  const allowed = /^(?:_headers|_redirects|favicon\.svg|install|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
+  for (const entry of readdirSync(client, { recursive: true, withFileTypes: true })) {
+    const path = relative(client, join(entry.parentPath, entry.name));
+    if (entry.isDirectory() && /^(?:assets|en|docs|download|404)(?:\/[a-z0-9-]+)*$/.test(path)) continue;
+    if (!entry.isFile() || !allowed.test(path)) throw new Error(`Unexpected Pages artifact: ${path}`);
+  }
+  console.log(`Pages static upload directory: ${client}`);
+}
