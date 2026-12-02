@@ -1,0 +1,128 @@
+{
+  "schema_version": "jellit.behavior.v1",
+  "description": "JellIt → GleanIt 行为结果流的公开字段。消费者按本夹具校验事件与快照，生产者用同一夹具做测试。",
+  "authorities": [
+    "user_behavior",
+    "delivery_receipt",
+    "reality_receipt",
+    "model_interpretation",
+    "draft",
+    "system_fact"
+  ],
+  "scope_purpose": "behavior_evidence",
+  "frozen_fields": {
+    "event_page": [
+      "schema_version",
+      "after",
+      "limit",
+      "head_cursor",
+      "oldest_cursor",
+      "next_after",
+      "has_more",
+      "events"
+    ],
+    "event": [
+      "schema_version",
+      "event_id",
+      "cursor",
+      "aggregate_type",
+      "aggregate_id",
+      "kind",
+      "authority",
+      "revision",
+      "occurred_at",
+      "recorded_at",
+      "source",
+      "scope",
+      "payload",
+      "tombstone"
+    ],
+    "tombstone": [
+      "schema_version",
+      "event_id",
+      "cursor",
+      "aggregate_type",
+      "aggregate_id",
+      "kind",
+      "revision",
+      "occurred_at",
+      "recorded_at",
+      "tombstone"
+    ],
+    "snapshot_page": [
+      "schema_version",
+      "generation",
+      "head_cursor",
+      "oldest_cursor",
+      "generated_at",
+      "items"
+    ],
+    "snapshot_item": [
+      "item_id",
+      "status",
+      "revision",
+      "updated_at",
+      "due_at",
+      "muted",
+      "source"
+    ],
+    "source": [
+      "source_product",
+      "source_item_id",
+      "source_revision"
+    ],
+    "deletion_receipt": [
+      "deleted",
+      "deleted_at",
+      "kind",
+      "version",
+      "state"
+    ]
+  },
+  "forbidden_by_default": [
+    "title",
+    "raw_text",
+    "chat_text",
+    "memory_content",
+    "agent_memories",
+    "comment",
+    "content",
+    "text"
+  ],
+  "limits": {
+    "default": 100,
+    "max": 500
+  },
+  "errors": {
+    "missing_after": 400,
+    "cursor_too_old": 410,
+    "cursor_ahead": 409
+  },
+  "endpoints": {
+    "snapshot": { "method": "GET", "path": "/v1/behavior/snapshot", "scope": "jellit.behavior.read" },
+    "events": { "method": "GET", "path": "/v1/behavior/events?after=&limit=", "scope": "jellit.behavior.read" },
+    "delivery": { "method": "POST", "path": "/v1/behavior/delivery", "scope": "jellit.behavior.write" },
+    "feedback": { "method": "POST", "path": "/v1/feedback", "scope": "jellit.feedback.write" },
+    "deletion": { "method": "GET", "path": "/v1/behavior/deletion/{sub_hash}", "auth": "none", "credential": "sub_hash" }
+  },
+  "write_scopes": {
+    "delivery": "jellit.behavior.write",
+    "feedback": "jellit.feedback.write",
+    "read_consumer_cannot_write": true
+  },
+  "rules": {
+    "snapshot_is_current_state_only": true,
+    "snapshot_has_no_side_effects": true,
+    "events_are_append_only": true,
+    "events_ordered_by_cursor": true,
+    "consumer_advances_cursor_only_after_local_persistence": true,
+    "same_event_id_replays": true,
+    "delivery_receipt_is_not_completion": true,
+    "tombstone_contains_no_content": true,
+    "jennifer_private_content_excluded": true,
+    "deletion_receipt_survives_token_invalidation_and_purge": true,
+    "deletion_receipt_is_d1_capability": true,
+    "deletion_receipt_state_is_scheduled_until_purge_completes": true,
+    "item_updated_payload_has_no_content": true
+  }
+}

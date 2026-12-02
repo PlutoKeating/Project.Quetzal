@@ -17,6 +17,7 @@ pub mod host_hook;
 pub mod host_mcp;
 pub mod host_sessions;
 pub mod ingress_key;
+pub mod jellit_behavior;
 pub mod local_ipc;
 pub mod platform_crypto;
 /// 官方 Hub 的地址：`qz login` 不给 `--hub` 时用它。

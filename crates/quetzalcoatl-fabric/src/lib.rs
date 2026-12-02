@@ -5,6 +5,7 @@
 //! 密文 Packfile 双模同步器、两态围栏动态 `Router` 租约协调器与跨机异构 `RemoteWorkerPool`。
 
 pub mod endpoint;
+pub mod jellit;
 pub mod lease_router;
 pub mod sayit;
 pub mod sync_actor;

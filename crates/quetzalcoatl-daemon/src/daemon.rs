@@ -2950,6 +2950,21 @@ pub struct DaemonHandle {
 }
 
 impl DaemonHandle {
+    /// In-process integration only. The owner/OIDC adapter must verify the grant
+    /// before calling. Never expose this as an IPC accepting caller-asserted claims.
+    pub async fn jellit_behavior(
+        &mut self,
+        binding: crate::jellit_behavior::Binding,
+        operation: crate::jellit_behavior::Operation<'_>,
+    ) -> Result<crate::jellit_behavior::Outcome> {
+        if self.core.is_none() || self.runtime_info.agent_id != binding.agent_id {
+            return Err(QuetzalcoatlError::CredentialRejected {
+                detail: "JellIt connection requires its running owner agent".into(),
+            });
+        }
+        crate::jellit_behavior::run(&self.qz_home, binding, operation).await
+    }
+
     #[must_use]
     pub const fn runtime_info(&self) -> &DaemonRuntimeInfo {
         &self.runtime_info
