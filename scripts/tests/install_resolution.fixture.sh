@@ -20,8 +20,12 @@ export REAL_CURL=$(command -v curl) OFFICIAL=https://gleanit.plutokeating.beer B
 cat >"$WORK/shims/curl" <<'SH'
 #!/usr/bin/env bash
 url=${!#}
-printf '%s\n' "$url" >>"$WORK/requests"
+printf '%s\n' "$url" >>"$WORK/requests${FIXTURE_RUN:-}"
 case "$url" in "$OFFICIAL"/*) ;; *) echo "$url" >>"$WORK/forbidden"; exit 22 ;; esac
+if [[ -n ${PAUSE_ARCHIVE:-} && $url = *.tar.gz ]]; then
+  echo ready >"$WORK/archive-ready"
+  read -r -t 30 _ <"$WORK/archive-resume" || exit 1
+fi
 # Any redirect accidentally followed goes through a loopback-only proxy (including CONNECT).
 exec "$REAL_CURL" "${@:1:$#-1}" "$BASE${url#"$OFFICIAL"}"
 SH
@@ -31,12 +35,12 @@ done
 chmod +x "$WORK/shims/"*
 official_install() { # home arch [flags]
   local home=$1 arch=$2; shift 2
-  : >"$WORK/requests"
+  : >"$WORK/requests${FIXTURE_RUN:-}"
   HOME="$home" PATH="${FIXTURE_PATH:-$WORK/shims:$PATH}" QZ_ARCH="$arch" QZ_OS=Linux QZ_SKIP_SERVICE=1 \
     QZ_PREFIX="$home/.local" QUETZALCOATL_HOME="$home/qzhome" QZ_SKIP_CONNECT=0 QUETZALCOATL_VERSION='' QZ_RELEASE_BASE='' QZ_TEST_RELEASE_PUBKEY='' \
     no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 http_proxy="$BASE" https_proxy="$BASE" ALL_PROXY="$BASE" \
     QZ_SITE=https://invalid.example QZ_CN_MIRROR=https://invalid.example QUETZALCOATL_CN=1 \
-    bash "${FIXTURE_INSTALLER:-$WORK/signed-fixture-installer}" "$@" >"$WORK/stdout" 2>"$WORK/stderr"
+    bash "${FIXTURE_INSTALLER:-$WORK/signed-fixture-installer}" "$@" >"$WORK/stdout${FIXTURE_RUN:-}" 2>"$WORK/stderr${FIXTURE_RUN:-}"
 }
 exact_requests() {
   printf "$OFFICIAL/api/distribution/v1/%s\n" "$@" | diff -u - "$WORK/requests"
@@ -49,6 +53,24 @@ s="$WORK/official-stable"; p="$WORK/official-preview"; bad="$WORK/official-rejec
 FIXTURE_NETNS="$WORK/host.netns" check 'default --cn uses the stable x64 head' official_install "$s" x64 --cn
 check 'host attachment ran without access to installer network namespace' bash -c 'test -s "$WORK/host.netns" && test "$(cat "$WORK/host.netns")" != "$(readlink /proc/self/ns/net)"'
 check 'stable resolution and all three downloads use only the official origin' release_requests "$stable" x64 channels/stable/linux-x64
+
+# Pause default stable *after* its optimistic version check. While it is in flight,
+# a second installer publishes preview to the same prefix. No wall-clock sleeps.
+concurrent_upgrade() (
+  local home="$WORK/concurrent" rc=0
+  mkfifo "$WORK/archive-ready" "$WORK/archive-resume" || return 1
+  exec 7<>"$WORK/archive-ready" 8<>"$WORK/archive-resume"
+  FIXTURE_RUN=-older PAUSE_ARCHIVE=1 official_install "$home" x64 & local older=$!
+  read -r -t 15 -u 7 || rc=1
+  if [ "$rc" = 0 ]; then PROBE_PREFIX_LOCK="$WORK/lock-at-health" official_install "$home" x64 --channel preview || rc=1; fi
+  printf 'resume\n' >&8
+  if wait "$older"; then echo 'delayed stable installer overwrote preview'; return 1; fi
+  [ "$rc" = 0 ] && grep -Fxq held "$WORK/lock-at-health" &&
+    grep -Fq "keeping installed v$preview" "$WORK/stderr-older" &&
+    grep -Fxq "$preview" "$home/.local/share/quetzalcoatl/installed-version" &&
+    [ "$("$home/.local/bin/qz" --version)" = "qz $preview" ]
+)
+check 'delayed default install refuses to overwrite concurrent preview binary and receipt' concurrent_upgrade
 check 'stable absent for arm64 selects the signed arm64 preview' official_install "$WORK/arm-preview" arm64 --no-cn
 check 'fallback reason and actual tag go to stderr' expect_contains "$WORK/stderr" "no stable package for linux-arm64; selecting preview v$preview"
 check 'fallback fetches exactly two same-arch heads and one preview release' release_requests "$preview" arm64 channels/stable/linux-arm64 channels/preview/linux-arm64
@@ -106,7 +128,7 @@ rm "$SRV/redirect-head"
 if command -v wget >/dev/null; then
   # Exercise the alternate transport, including HTTP redirect handling, without curl in PATH.
   mkdir "$WORK/wget-only"
-  for tool in awk bash cat chmod cmp cp cut dirname grep head ls mkdir mktemp mv od openssl readlink rm sed sha256sum sleep tail tar timeout tr gzip unshare basename; do
+  for tool in awk bash cat chmod cmp cp cut dirname flock grep head ls mkdir mktemp mv od openssl readlink rm sed sha256sum sleep tail tar timeout tr gzip unshare basename; do
     target=$(command -v "$tool") && ln -s "$target" "$WORK/wget-only/$tool"
   done
   export REAL_WGET=$(command -v wget)
@@ -117,6 +139,21 @@ if command -v wget >/dev/null; then
   FIXTURE_PATH="$WORK/wget-only" check 'wget also refuses cross-origin redirect' expect_nonzero official_install "$bad" x64
   check 'wget stops at redirect' exact_requests channels/stable/linux-x64
   rm "$SRV/redirect-head"
+  head_record stable arm64 none
+  for driver in curl wget; do
+    if [ "$driver" = wget ]; then driver_path="$WORK/wget-only"; else driver_path="$WORK/shims:$PATH"; fi
+    for resource in channels/stable/linux-arm64 "releases/v$stable/SHA256SUMS" "releases/v$stable/SHA256SUMS.sig"; do
+      printf '/api/distribution/v1/%s\n' "$resource" >"$SRV/partial-path"
+      case "$resource" in
+        channels/*) args=(arm64); requests=("$resource") ;;
+        */SHA256SUMS) args=(x64 --version "$stable"); requests=("$resource") ;;
+        *) args=(x64 --version "$stable"); requests=("releases/v$stable/SHA256SUMS" "$resource") ;;
+      esac
+      FIXTURE_PATH="$driver_path" check "$driver rejects HTTP 206 for $resource" expect_nonzero official_install "$WORK/partial-$driver" "${args[@]}"
+      check "$driver does not continue after partial metadata" exact_requests "${requests[@]}"
+    done
+  done
+  rm "$SRV/partial-path"
 fi
 FIXTURE_INSTALLER=$INSTALLER check 'production key refuses the synthetic release' expect_nonzero official_install "$bad" x64
 check 'signature failure stops before asset or preview' exact_requests channels/stable/linux-x64 "releases/v$stable/SHA256SUMS" "releases/v$stable/SHA256SUMS.sig"

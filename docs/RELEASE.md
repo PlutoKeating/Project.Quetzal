@@ -133,11 +133,15 @@ Worker 与下载页共用 `website/shared/releases.ts`：只有同时满足
 | `/releases/<tag>/SHA256SUMS` 及同目录 `SHA256SUMS.sig` | 200；同一不可变 tag 的原始签名清单及其 Ed25519 base64 签名。 |
 | `/releases/<tag>/quetzalcoatl-<去v版本>-linux-<arch>.tar.gz` | 200；允许对同一文件续传（206）。返回签名清单中同名文件的原始字节。 |
 
+curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。即使 206 的正文恰好是完整的 `none` 记录，也必须停止；只有包下载接受 206 续传。
+
 频道由维护者按发行顺序在索引中指定。首迁分配 stable=`v2.1.5`、preview=`v2.1.6`。`tag` 是 `v` 加三段 SemVer，可带预发布标识，不含 `+` 构建元数据；后缀不决定频道。`none` 仅表示完整发布快照确认该频道当前无本架构包；存储故障、签名/对象不完整或无法读取索引一律返回错误。更新顺序：先发布验签完成的不可变对象，再切换索引。错误（含 404）不能翻译为 `none`。
 
 默认查询 stable，仅在匹配的 `none` 时查询同架构 preview，并在安装前向 stderr 报实际 tag 与原因。`--channel preview` 不尝试 stable。`--version [v]X.Y.Z[-预发布]` 跳过索引，严格按 tag 取三个文件；命令行优先于 `QUETZALCOATL_VERSION`。自动选版不会覆盖已登记的较高版本；要降级须显式钉住目标版本。旧收据跨 prefix 共用，所以升级前会隔离运行目标 `qz --version` 核对收据。缺少 `timeout`、无法创建网络命名空间或收据不符时也须显式钉住。
 
 `--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带新旧官网 HTTPS origin（`gleanit.plutokeating.beer` 或 `quetzal.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`QZ_SITE`、`QZ_CN_MIRROR`、`QUETZALCOATL_CN` 不能改源。打包 CI 的 `QZ_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`；清单 tag、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
+
+并发安装可以分别下载和验签。写入同一 prefix 前，安装器用 Linux `flock`（util-linux）独占锁定该目录，在锁内重新核对已装版本。备份、替换、健康检查、失败回滚及成功写入版本收据都在锁内完成；取锁失败不替换程序。
 
 安装后自动接入会调用第三方宿主 CLI（dsh 可尝试按包名取插件）。仅在隔离外网的 Linux 用户/网络命名空间内执行这个可选步骤；隔离不可用或宿主缺插件时可稍后单独运行 `qz connect`，后者可能访问网络。已启动守护进程的正常运行流量不属于发行下载协议。
 

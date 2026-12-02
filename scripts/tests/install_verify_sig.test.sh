@@ -88,7 +88,12 @@ mk_release() {
   if [ "$healthy" = 1 ]; then
     cat >"$stage/bin/qz" <<STUB
 #!/bin/sh
-if [ "\${1:-}" = "--version" ]; then printf 'qz $reported\n'; exit 0; fi
+if [ "\${1:-}" = "--version" ]; then
+  if [ -n "\${PROBE_PREFIX_LOCK:-}" ]; then
+    if flock -n "\$QZ_PREFIX" true; then echo unlocked; else echo held; fi >"\$PROBE_PREFIX_LOCK"
+  fi
+  printf 'qz $reported\n'; exit 0
+fi
 printf '%s\n' "\$*" >>"\$0.calls"
 if [ "\${1:-}" = connect ] && [ -n "\${FIXTURE_NETNS:-}" ]; then readlink /proc/self/ns/net >"\$FIXTURE_NETNS"; fi
 if [ "\${1:-}" = "connect" ] && [ -n "\${STUB_CONNECT_FAILS:-}" ]; then exit 7; fi
@@ -155,6 +160,15 @@ import sys
 
 class ReleaseFixture(SimpleHTTPRequestHandler):
     def do_GET(self):
+        part = Path(self.directory) / 'partial-path'
+        if part.exists() and self.path == part.read_text().strip():
+            data = Path(self.translate_path(self.path)).read_bytes()
+            self.send_response(206)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Content-Range', f'bytes 0-{len(data)-1}/{len(data)+1}')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if (Path(self.directory) / 'redirect-head').exists() and '/channels/' in self.path:
             self.send_response(302)
             self.send_header('Location', 'https://github.com/should-never-be-contacted')

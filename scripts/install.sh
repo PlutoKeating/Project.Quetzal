@@ -84,6 +84,7 @@ advise_missing() { # what apt-pkg dnf-pkg pacman-pkg apk-pkg brew-pkg
 }
 
 require_tools() {
+  have flock || die 'flock (util-linux) is required to serialize installs into this prefix'
   if ! have curl && ! have wget; then
     advise_missing "curl or wget" curl curl curl curl curl
     die "cannot download the release without curl or wget"
@@ -185,10 +186,20 @@ resolve_paths() {
 
 # ---------------------------------------------------------------- network
 fetch_file() { # url dest [timeout]
-  local url=$1 dest=$2 t=${3:-300} status
+  local url=$1 dest=$2 t=${3:-300} status line
   if have curl; then
     status=$(curl -q -fsS -m "$t" -w '%{http_code}' -o "$dest" "$url" 2>>"$LOG") && [ "$status" = 200 ]
-  elif have wget; then wget --no-config --max-redirect=0 -q -T "$t" -O "$dest" "$url" 2>>"$LOG"
+  elif have wget; then
+    # wget exits zero on 206. Inspect the final response's actual status line (not
+    # arbitrary header fields or a diagnostic log), then copy its body byte-for-byte.
+    wget --no-config --max-redirect=0 --save-headers -q -T "$t" -O "$TMP/http-response" "$url" 2>>"$LOG" || return 1
+    {
+      IFS= read -r line && [[ ${line%$'\r'} =~ ^HTTP/[0-9.]+[[:blank:]]+200([[:blank:]]|$) ]] || return 1
+      while IFS= read -r line; do
+        if [[ -z ${line%$'\r'} ]]; then cat >"$dest"; return; fi
+      done
+      return 1
+    } <"$TMP/http-response"
   else return 1; fi
 }
 # The release archive is tens of megabytes. A fixed wall-clock cap fails slow but
@@ -694,11 +705,17 @@ do_install() {
   tar -xzf "$TMP/$ASSET" -C "$TMP/stage" >>"$LOG" 2>&1 || die "could not extract $ASSET"
   [ -f "$TMP/stage/bin/qz" ] || die "unexpected archive layout: bin/qz missing"
 
+  # The optimistic pre-download check can be stale. Lock the prefix directory's
+  # inode (also shared by path aliases); never unlink a lock another process awaits.
+  mkdir -p "$PREFIX" || die "could not create $PREFIX"
+  exec 9<"$PREFIX" || die "could not open $PREFIX for locking"
+  flock -x 9 || die "could not lock $PREFIX"
+  guard_downgrade 9<&-
   local fresh=1
   if [ -d "$PREFIX/bin" ] && [ -n "$(ls -A "$PREFIX/bin" 2>/dev/null)" ]; then fresh=0; fi
   backup_current
   install_binaries "$TMP/stage"
-  if ! health_check; then
+  if ! health_check 9<&-; then
     if [ -d "$STATE_DIR/backup/bin" ]; then
       warn "the new version did not pass its health check; rolling back"
       restore_backup || die "health check failed and the rollback failed too; your previous binaries were not replaced safely"
@@ -714,7 +731,8 @@ do_install() {
 
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
   mkdir -p "$QZ_HOME" 2>/dev/null && chmod 700 "$QZ_HOME" 2>/dev/null || true
-  printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version"
+  printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version" || die 'could not record installed version'
+  exec 9<&-
   write_service_linux
   write_desktop_entry
   connect_hosts
