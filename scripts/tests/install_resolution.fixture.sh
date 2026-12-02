@@ -140,6 +140,13 @@ if command -v wget >/dev/null; then
   check 'wget stops at redirect' exact_requests channels/stable/linux-x64
   rm "$SRV/redirect-head"
   head_record stable arm64 none
+  : >"$SRV/cut-index"
+  FIXTURE_PATH="$WORK/wget-only" check 'wget aborts when a 200 stable index is cut short' expect_nonzero official_install "$WORK/cut" arm64
+  check 'wget made one full index GET without a Range retry' diff -u <(printf 'full\n') "$SRV/cut-index"
+  check 'truncated stable index never triggers preview lookup' exact_requests channels/stable/linux-arm64
+  check 'truncated index installed no binary' expect_absent "$WORK/cut/.local/bin/qz"
+  check 'truncated index wrote no receipt' expect_absent "$WORK/cut/.local/share/quetzalcoatl/installed-version"
+  rm "$SRV/cut-index"
   for driver in curl wget; do
     if [ "$driver" = wget ]; then driver_path="$WORK/wget-only"; else driver_path="$WORK/shims:$PATH"; fi
     for resource in channels/stable/linux-arm64 "releases/v$stable/SHA256SUMS" "releases/v$stable/SHA256SUMS.sig"; do

@@ -160,6 +160,28 @@ import sys
 
 class ReleaseFixture(SimpleHTTPRequestHandler):
     def do_GET(self):
+        cut = Path(self.directory) / 'cut-index'
+        if cut.exists() and self.path == '/api/distribution/v1/channels/stable/linux-arm64':
+            data = Path(self.translate_path(self.path)).read_bytes()
+            requested = self.headers.get('Range')
+            with cut.open('a') as log:
+                print(requested or 'full', file=log)
+            if requested is None:
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:len(data)//2])
+                self.close_connection = True
+            elif requested == f'bytes={len(data)//2}-':
+                start = len(data)//2
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes {start}-{len(data)-1}/{len(data)}')
+                self.send_header('Content-Length', str(len(data)-start))
+                self.end_headers()
+                self.wfile.write(data[start:])
+            else:
+                self.send_error(416)
+            return
         part = Path(self.directory) / 'partial-path'
         if part.exists() and self.path == part.read_text().strip():
             data = Path(self.translate_path(self.path)).read_bytes()

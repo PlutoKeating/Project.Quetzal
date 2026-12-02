@@ -192,7 +192,8 @@ fetch_file() { # url dest [timeout]
   elif have wget; then
     # wget exits zero on 206. Inspect the final response's actual status line (not
     # arbitrary header fields or a diagnostic log), then copy its body byte-for-byte.
-    wget --no-config --max-redirect=0 --save-headers -q -T "$t" -O "$TMP/http-response" "$url" 2>>"$LOG" || return 1
+    # A retry could append a 206 body under the saved headers of an interrupted 200.
+    wget --no-config --tries=1 --max-redirect=0 --save-headers -q -T "$t" -O "$TMP/http-response" "$url" 2>>"$LOG" || return 1
     {
       IFS= read -r line && [[ ${line%$'\r'} =~ ^HTTP/[0-9.]+[[:blank:]]+200([[:blank:]]|$) ]] || return 1
       while IFS= read -r line; do
