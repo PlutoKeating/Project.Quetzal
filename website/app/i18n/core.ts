@@ -6,7 +6,7 @@ export type Lang = (typeof LANGS)[number];
 export const DEFAULT_LANG: Lang = "zh";
 export const HTML_LANG: Record<Lang, string> = { zh: "zh-CN", en: "en" };
 
-export const SITE_ORIGIN = "https://quetzal.plutokeating.beer";
+export const SITE_ORIGIN = "https://gleanit.plutokeating.beer";
 export const GITHUB_URL = "https://github.com/PlutoKeating/Project.Quetzal";
 export const INSTALL_COMMAND = `curl -fsSL ${SITE_ORIGIN}/install | bash`;
 export const SOURCE_BUILD_COMMAND = `git clone ${GITHUB_URL} && cd Project.Quetzal && cargo build -p quetzalcoatl-daemon --release`;

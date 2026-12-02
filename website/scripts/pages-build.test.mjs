@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 const output = new URL('../pages-build/client/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, output), 'utf8');
-const canonical = 'https://quetzal.plutokeating.beer';
+const canonical = 'https://gleanit.plutokeating.beer';
 
 test('website scripts do not publish directly to Pages or Workers', () => {
   const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -22,6 +22,10 @@ test('download pages retain the canonical origin and permit requests to the rele
     const html = read(`${path}/index.html`);
     assert.ok(html.includes(`<link rel="canonical" href="${canonical}/${path}">`));
     assert.ok(html.includes(`connect-src 'self' ${canonical}`));
+    assert.ok(html.includes(path.startsWith('en/') ? 'Stable (recommended)' : '稳定版（推荐）'));
+    assert.ok(html.includes(path.startsWith('en/') ? 'Preview' : '预览版'));
   }
   assert.ok(read('_headers').includes(`connect-src 'self' ${canonical}`));
+  const js = readdirSync(new URL('assets/', output)).filter(file => file.endsWith('.js')).map(file => read(`assets/${file}`)).join('\n');
+  assert.doesNotMatch(js, /api\.github\.com|registry\.npmjs\.org|quetzal\.plutokeating\.beer\/api\/releases/);
 });

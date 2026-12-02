@@ -13,7 +13,7 @@ import {
 import { csv, DEFAULTS, type Env } from "./config";
 import { createDevice, getDevices, removeDevice, revoke } from "./devices";
 import { me } from "./me";
-import { delegateRelease, type Ctx } from "./releases";
+import { releaseResponse } from "./releases";
 
 export type AppEnv = {
   Bindings: Env;
@@ -90,15 +90,6 @@ export function requireScope(scope: string): MiddlewareHandler<AppEnv> {
   };
 }
 
-function releaseCtx(c: Context<AppEnv>): Ctx {
-  try {
-    const ctx = c.executionCtx;
-    return { waitUntil: (promise) => ctx.waitUntil(promise) };
-  } catch {
-    return { waitUntil: () => {} };
-  }
-}
-
 export function makeApp(env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const allowed = allowedHosts(env.ALLOWED_HOSTS);
@@ -128,11 +119,8 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), removeDevice);
   app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), revoke);
 
-  // 发布代理与官网 Worker 共用 website/worker/release.ts；只接管发布路径。
-  const release = async (c: Context<AppEnv>) => {
-    const response = await delegateRelease(c.req.raw, c.env, releaseCtx(c));
-    return response ?? c.json({ detail: "not found" }, 404);
-  };
+  const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);
+  app.all("/api/distribution/v1/*", release);
   app.all("/api/releases", release);
   app.all("/api/releases/latest", release);
   app.all("/dl/*", release);

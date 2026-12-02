@@ -236,8 +236,8 @@ describe("page shell", () => {
 
   it("keeps the names that installed clients and the release pipeline depend on", () => {
     // 品牌换成 GleanIt，但光学脚本全局名、安装入口、发布 API 与 npm 包名都是兼容契约。
-    expect(INSTALL_COMMAND).toBe("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
-    expect(SITE_ORIGIN).toBe("https://quetzal.plutokeating.beer");
+    expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
+    expect(SITE_ORIGIN).toBe("https://gleanit.plutokeating.beer");
     expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.Quetzal/releases");
     expect(NPM_PACKAGE).toBe("@plutokeating/quetzalcoatl");
     expect(readFileSync(here("./root.tsx"), "utf8")).toContain("QuetzalcoatlOptics");
@@ -377,7 +377,7 @@ describe("copy matches the product", () => {
     for (const path of ["/", "/en", "/download", "/en/download"]) {
       const html = pages.find((p) => p.path === path)?.html ?? "";
       expect(count(html, 'class="qz-command-bar"'), path).toBe(1);
-      expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
+      expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
     }
   });
 
@@ -387,7 +387,7 @@ describe("copy matches the product", () => {
         <CommandBar command={INSTALL_COMMAND} />
       </MemoryRouter>,
     );
-    expect(html).toMatch(/https:\/\/<wbr\s*\/?>quetzal\.plutokeating\.beer<wbr\s*\/?>\/install \| bash/);
+    expect(html).toMatch(/https:\/\/<wbr\s*\/?>gleanit\.plutokeating\.beer<wbr\s*\/?>\/install \| bash/);
     expect(html).not.toContain("plutokeating.b<wbr");
     const mobile = designCss.slice(designCss.indexOf("@media (max-width: 720px)"));
     expect(mobile).toMatch(/\.qz-command-bar code \{[^}]*white-space: pre-wrap/);

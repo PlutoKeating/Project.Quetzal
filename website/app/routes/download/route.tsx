@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
-  GITHUB_RELEASES_API,
   findPlatformAsset,
   isInstallableRelease,
   assetsOf,
-  isPrerelease,
-  pickLatest,
   type PlatformId,
   type Release,
   type ReleaseAsset,
@@ -51,7 +48,7 @@ export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMe
 }
 
 /** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
-function windowsSetup(release: Release | undefined, platform: PlatformId = "windows-x64"): ReleaseAsset | undefined {
+function windowsSetup(release: Release | undefined, platform: PlatformId): ReleaseAsset | undefined {
   if (!release) return undefined;
   const version = String(release.tag_name ?? "").replace(/^v/, "");
   if (!version) return undefined;
@@ -72,7 +69,8 @@ function formatBytes(size: unknown): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit] ?? "B"}`;
 }
 
-export type LoadState = { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
+export type LoadState =
+  { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
 
 /** 加载中的版本区是 live region；请求结束（成功或失败）后把三个属性全部移除。 */
 export function releaseRegionProps(loading: boolean): {
@@ -98,22 +96,44 @@ export function releaseStatus(
   return size ? `${m.release.size} ${size}` : m.release.signed;
 }
 
-/** Pages 只消费现有发布镜像；原 Worker 构建保留同源优先的历史回退。 */
+type Channel = "stable" | "preview";
+type OfficialRelease = Release & { channel: Channel };
+
+export function offerFor(platform: PlatformId, channel: Channel, selected?: Release, preview?: Release) {
+  const pick = (r?: Release) =>
+    !r
+      ? undefined
+      : platform.startsWith("windows")
+        ? windowsSetup(r, platform)
+        : findPlatformAsset(r, platform);
+  const asset = pick(selected);
+  if (asset || channel === "preview") return { release: selected, asset, fallback: false };
+  const alternative = pick(preview);
+  return { release: alternative ? preview : selected, asset: alternative, fallback: !!alternative };
+}
+
 export async function loadReleases(): Promise<Release[]> {
-  const pages = import.meta.env.VITE_GLEANIT_PAGES === "1";
-  try {
-    const res = await fetch(`${pages ? SITE_ORIGIN : ""}/api/releases`, { headers: { Accept: "application/json" } });
-    if (!res.ok) throw new Error(`Release API ${res.status}`);
-    const data: unknown = await res.json();
-    if (!Array.isArray(data)) throw new Error("Expected a release list");
-    return data as Release[];
-  } catch (error) {
-    if (pages) throw error;
-  }
-  const res = await fetch(`${GITHUB_RELEASES_API}?per_page=30`, { headers: { Accept: "application/vnd.github+json" } });
-  if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+  const res = await fetch(`${SITE_ORIGIN}/api/releases`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (!res.ok) throw new Error(`Release API ${res.status}`);
   const data: unknown = await res.json();
-  return Array.isArray(data) ? (data as Release[]) : [];
+  if (
+    !Array.isArray(data) ||
+    data.length > 2 ||
+    new Set(data.map((r) => r.channel)).size !== data.length ||
+    !data.every(
+      (r: OfficialRelease) =>
+        r &&
+        ["stable", "preview"].includes(r.channel) &&
+        isInstallableRelease(r) &&
+        assetsOf(r).every((a) => a.browser_download_url === `${SITE_ORIGIN}/dl/${r.tag_name}/${a.name}`),
+    )
+  )
+    throw new Error("Invalid official release list");
+  return data;
 }
 
 export default function Download() {
@@ -121,6 +141,7 @@ export default function Download() {
   const m = messages[lang];
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [os, setOs] = useState<Os>("linux");
+  const [channel, setChannel] = useState<Channel>("stable");
   const link = (path: string) => localized(lang, path);
 
   const load = useCallback(() => {
@@ -132,17 +153,18 @@ export default function Download() {
 
   useEffect(() => load(), [load]);
 
-  const installable = state.status === "ready" ? state.releases.filter(isInstallableRelease) : [];
-  const latest = pickLatest(installable) ?? installable[0];
+  const releases = state.status === "ready" ? (state.releases as OfficialRelease[]) : [];
+  const latest = releases.find((r) => r.channel === channel);
+  const preview = releases.find((r) => r.channel === "preview");
   const version = latest ? String(latest.tag_name ?? "").replace(/^v/, "") : "";
   const published = latest ? String(latest.published_at ?? "").slice(0, 10) : "";
   const packaged = PACKAGED[os];
-  const command = INSTALL_COMMAND;
+  const command = channel === "stable" ? INSTALL_COMMAND : `${INSTALL_COMMAND} -s -- --channel preview`;
   const loading = state.status === "loading";
   const under = m.under[os];
 
   const releaseMeta = latest
-    ? [m.release.signed, isPrerelease(latest) ? m.release.prerelease : "", published].filter(Boolean).join(" · ")
+    ? [channel, m.release.signed, published].filter(Boolean).join(" · ")
     : loading
       ? m.release.loading
       : "";
@@ -162,7 +184,20 @@ export default function Download() {
           <p className="qz-lead">{m.lead}</p>
 
           <div className="qz-action-stack">
-            <div className="qz-action-row">
+            <div className="qz-actions">
+              {(["stable", "preview"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className="qz-btn-outline"
+                  aria-pressed={c === channel}
+                  onClick={() => setChannel(c)}
+                >
+                  {m.release[c]}
+                </button>
+              ))}
+            </div>
+            <div className="qz-actions">
               {(["linux", "windows"] as const).map((choice) => (
                 <button
                   key={choice}
@@ -180,19 +215,7 @@ export default function Download() {
                 <CommandBar command={command} />
               </div>
             ) : (
-              <div className="qz-action-stack">
-                <div className="qz-action-row">
-                  {(() => {
-                    const setup = windowsSetup(latest);
-                    return setup ? (
-                      <AssetDownload asset={setup} m={m} />
-                    ) : (
-                      <span className="qz-meta">{releaseStatus(state, latest, undefined, m)}</span>
-                    );
-                  })()}
-                </div>
-                <p className="qz-meta">{m.windows.note}</p>
-              </div>
+              <p className="qz-meta">{m.windows.note}</p>
             )}
             <p className="qz-meta-line">
               {under.flatMap((item, i) => [
@@ -218,16 +241,16 @@ export default function Download() {
             </div>
             <div className="qz-rail is-2">
               {packaged.map((platform) => {
-                const asset = latest
-                  ? platform.startsWith("windows")
-                    ? windowsSetup(latest, platform) ?? findPlatformAsset(latest, platform)
-                    : findPlatformAsset(latest, platform)
-                  : undefined;
+                const { release, asset, fallback } = offerFor(platform, channel, latest, preview);
                 const url = asset ? String(asset.browser_download_url ?? "") : "";
                 return (
                   <div key={platform} className="qz-cell">
                     <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
-                    <p>{releaseStatus(state, latest, asset, m)}</p>
+                    <p>
+                      {fallback
+                        ? `${m.release.fallback} ${release?.tag_name}`
+                        : releaseStatus(state, release, asset, m)}
+                    </p>
                     {asset && url ? (
                       <div className="site-cell-action">
                         <AssetDownload asset={asset} m={m} />

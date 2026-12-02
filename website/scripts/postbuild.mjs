@@ -18,9 +18,9 @@ import { fileURLToPath } from "node:url";
 
 const standalone = process.env.VITE_GLEANIT_PAGES === "1";
 const client = fileURLToPath(new URL(standalone ? "../pages-build/client" : "../build/client", import.meta.url));
-const officialOrigin = "https://quetzal.plutokeating.beer";
+const officialOrigin = "https://gleanit.plutokeating.beer";
 const origin = standalone ? officialOrigin : process.env.SITE_ORIGIN ?? officialOrigin;
-const connectSrc = `connect-src 'self' ${standalone ? officialOrigin : "https://api.github.com https://registry.npmjs.org"}`;
+const connectSrc = `connect-src 'self' ${officialOrigin}`;
 
 // 两种语言各一份 404.html：Workers 静态资源对不存在的地址取「最近的」404.html，/en/ 下的取英文那一份。
 for (const dir of ["", "en"]) {

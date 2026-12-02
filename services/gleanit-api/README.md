@@ -1,6 +1,6 @@
 # services/gleanit-api
 
-GleanIt 的云端元数据与发布镜像 Worker。`gleanit.plutokeating.beer` 的静态官网、文档和下载页已由 Git Pages 项目 `gleanit-site` 提供。下载页和安装器仍使用 `quetzal.plutokeating.beer` 的发布镜像；本配置不接管任何生产 Route。
+GleanIt 的云端元数据与发行读取 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本候选提供官方域的 R2 读取合同；未绑定生产桶或 Route。
 
 ## 边界与已完成切片
 
@@ -32,7 +32,9 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | GET | `/api/devices` | scope `gleanit.devices.read`；只列本账号活跃设备 |
 | DELETE | `/api/devices/:id` | scope `gleanit.devices.write`；删除本账号设备，跨账号 404 |
 | POST | `/api/devices/:id/revoke` | scope `gleanit.devices.write`；撤销本账号设备，跨账号 404；保留公钥/显示名并写独立撤销指纹 |
-| GET | `/api/releases`, `/api/releases/latest`, `/dl/*` | 复用 `website/worker/release.ts` 的签名发布代理；不复制 SHA-256 校验或缓存 |
+| GET | `/api/releases`, `/api/releases/latest` | 当前渠道和整版资产清单；latest 优先 stable |
+| GET | `/api/distribution/v1/channels/{stable,preview}/linux-{x64,arm64}` | 单行 `v1 <channel> <platform> <tag或none>\n`；只有明确空槽或签名清单缺该架构才是 none |
+| GET/HEAD | `/api/distribution/v1/releases/<tag>/<file>`、`/dl/<tag>/<file>` | 同版原件，包括 `SHA256SUMS` 和 `.sig`；不跳转、不跨版 |
 
 访问令牌先验 RS256 签名、issuer、受众与客户端；`deleted_subs` 有墓碑时返回 410。缺少 scope 时 403，
 令牌缺失/无效时 401。公开的发布代理不要求登录，但同样受 Host allowlist 约束。
@@ -67,8 +69,9 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
 | 迁移 | `0000_meta.sql` + `0001_revoked_device_keys.sql` + `0002_revoked_key_aliases.sql`（additive） |
 
-R2 与 Durable Object 不在本 Worker 绑定；GleanIt 的 P2P payload 不经过云端。`GITHUB_TOKEN` 是可选的
-Worker Secret，用于提高发布代理的 GitHub API 限额，不写进仓库。
+发行读取仅依赖私有 R2 `RELEASES`。`channels.json` 含 `schemaVersion:1`、`product:"gleanit"`、正整数 `generation` 和两个必填字段 `stable`、`preview`；空槽显式为 `null`。非空槽为 `{version,sequence,manifestSha256}`：version 含 `v`，sequence 为正整数，两槽并存时 stable 序号较小；manifestSha256 为原始 `SHA256SUMS` 的小写十六进制 SHA-256。渠道由槽位决定，与版本后缀无关。
+
+`files/<version>/` 下是 `scripts/gen-sums.sh` 的原始签名清单、base64 签名及所有签名产物。每次上传必须指定 R2 的 SHA-256 校验值（非 custom metadata）。读取先核对槽中清单摘要、内置 Ed25519 公钥、签名 commit 行的 tag、每个文件的名称和 R2 校验和，再发送整版列表或指定对象。读取失败/不一致为 503；未授权 tag 或未列文件为 404；所有响应禁止共享缓存，每次重新鉴权，包括 Range 和条件请求。不读取用户桶或账号库，不需要 GitHub 或 npm。
 
 ## 尚未实现（完整 Task 4 未通过）
 
@@ -141,8 +144,8 @@ npx wrangler d1 migrations apply gleanit --remote
 | Build command | `npm ci && npm run build:worker`（使用本目录 `package-lock.json`，执行测试、类型检查与 Wrangler dry-run） |
 | Deploy command | `npm run deploy`（只在获准发布时启用；本目录 `wrangler.jsonc` 的目标为 `gleanit-api`） |
 
-保留整个仓库 checkout。根目录是命令工作目录；打包通过相对路径读取 `website/worker/{release,sha256}.ts` 和 `website/shared/releases.ts`，无需安装官网依赖、生成 `website/worker/generated/` 或准备任何静态构建目录。若设置构建监视路径，除服务目录外须包含共享发布源码。CI 先独立构建 Worker，再构建 Pages；两者均不部署。
+保留整个仓库 checkout：测试读取 `scripts/install.sh` 核对信任根。读候选脚本做完整安装验收时，设置 `GLEANIT_INSTALLER` 为该文件的绝对路径。构建无需官网依赖或静态产物。
 
-**仅发布镜像的后续 Route**：维护者另行批准后，才在 `gleanit.plutokeating.beer` 逐项绑定 `/api/releases`、`/api/releases/latest`、`/dl/*`；不要绑定 `/api/*`。验证版本封顶、同源资产链接、两个 Linux 架构的完整 GET 与 GitHub tag 的 SHA-256，再按[发版说明](../../docs/RELEASE.md#5-验证签名任何人不依赖-github-账号)核验签名清单与整包。确认 `/`、`/docs`、`/download`、`/install` 仍由 Pages 提供。仅挂 Route 不会改变现有下载页使用的发布源或 canonical。
+**仅发行路由**：生产切换须另获授权。先完成整版上传与验签，绑定独立发行桶，清理旧缓存，才在 `gleanit.plutokeating.beer` 绑定 `/api/distribution/v1/*`、`/api/releases`、`/api/releases/latest`、`/dl/*` 并验收。不要绑定 `/api/*`。官网与安装器候选应一起切换；不要发布基线中的旧脚本。
 
 **账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、撤销与删除；签名设备名册、租约和发现仍未实现。不要因镜像可下载而开放这些端点。

@@ -1,6 +1,4 @@
-import type { CacheLike } from "./releases";
-
-/** Worker 绑定与公开配置。密钥（GITHUB_TOKEN）只经 wrangler secret 提供，不写进仓库。 */
+/** Worker 绑定与公开配置。 */
 export interface Env {
   /** D1：账号索引、设备登记、删除墓碑与回执。生产必须绑定。 */
   DB?: D1Database;
@@ -15,12 +13,8 @@ export interface Env {
   /** production 时只认 ALLOWED_HOSTS；localhost 仅在非生产放行。 */
   APP_ENV?: string;
   APP_VERSION?: string;
-  /** 可选：提高 GitHub API 限额。 */
-  GITHUB_TOKEN?: string;
-  /** Workers 的 caches.default；测试注入内存实现。 */
-  CACHE?: CacheLike;
-  /** 测试注入的上游 fetch；生产用全局 fetch。 */
-  FETCH?: typeof fetch;
+  /** 只读发行桶；不能绑定用户数据桶。 */
+  RELEASES?: R2Bucket;
 }
 
 export const DEFAULTS = {

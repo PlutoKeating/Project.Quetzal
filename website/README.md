@@ -70,11 +70,11 @@ npm run build:pages
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是旧 Worker，不用于这项验收。
 
-Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，沿用返回的 `/dl/` 资产链接、Worker 的版本封顶与完整性检查。发布源不可用时页面显示重试，不回退到未封顶的 GitHub 列表。安装命令和 canonical 继续使用 `quetzal.plutokeating.beer`；无需设备 API、Worker Route、D1 或 DNS 切换。新发布镜像的独立构建和 Route 验收见 [gleanit-api](../services/gleanit-api/README.md#workers-builds-与发布镜像验收)。
+本候选的下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/releases`，默认 stable，可选 preview；目标架构明确缺包时先显示补位原因和实际版本。失败显示重试，不访问其他发行源。上线前须合入官方安装器并完成 [gleanit-api R2 验收](../services/gleanit-api/README.md#workers-builds-与发布镜像验收)；本地构建不表示已切换线上服务。
 
 ### 旧 Worker 构建
 
-`npm run build` 仍生成 `build/client/`，下载页默认优先请求同源 `/api/releases`。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
+`npm run build` 仍生成 `build/client/`。以下说明仅适用于旧 Worker 的历史路由；新官网和 `gleanit-api` 不调用该镜像。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
 
 **下载返回 `502 release metadata unavailable` 时**：先看发布 Worker 的 `release tag lookup` 日志。日志只记录 HTTP 状态、网络错误或无效 JSON；本机能读 GitHub tag、官网列表返回 200，都不能说明 Worker 能读该 tag。`X-Upstream: stale` 是供页面展示的七天副本，不能验证安装包。
 
@@ -91,7 +91,7 @@ Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，�
 npx wrangler secret put GITHUB_TOKEN   # 提高 GitHub API 限额；不设也能工作
 ```
 
-`sitemap.xml` 与 canonical 使用 `SITE_ORIGIN`（默认 `https://quetzal.plutokeating.beer`）：
+`sitemap.xml` 与 canonical 使用 `SITE_ORIGIN`（默认 `https://gleanit.plutokeating.beer`）：
 
 ```bash
 SITE_ORIGIN=https://example.com npm run build
