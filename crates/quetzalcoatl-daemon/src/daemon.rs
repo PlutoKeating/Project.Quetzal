@@ -1226,6 +1226,7 @@ pub(crate) struct SharedDaemonCore {
     pub(crate) state: Mutex<DaemonMutableState>,
     /// 串行化 SayIt 拉取：IPC 手动拉取与后台线程不能交错写连接文件。
     pub(crate) sayit_pull: Mutex<()>,
+    jellit: Mutex<crate::jellit_behavior::LocalConnections>,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
@@ -1867,6 +1868,36 @@ impl SharedDaemonCore {
                 match self.decide_approval(&id, approve) {
                     Ok(outcome) => (IpcResponse::ApprovalDecide(outcome), false),
                     Err(err) => ipc_error_response(err),
+                }
+            }
+            IpcRequest::JellitBehavior { binding, command } => {
+                if self.runtime_info.agent_id != binding.agent_id {
+                    return ipc_error_response(QuetzalcoatlError::PermissionDenied {
+                        detail: "JellIt 连接不属于当前 Agent".into(),
+                    });
+                }
+                let result = (|| {
+                    let mut connections =
+                        self.jellit
+                            .lock()
+                            .map_err(|_| QuetzalcoatlError::StorageError {
+                                detail: "JellIt 连接锁不可用".into(),
+                            })?;
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|_| QuetzalcoatlError::StorageError {
+                            detail: "JellIt 只读运行时不可用".into(),
+                        })?;
+                    rt.block_on(connections.handle(
+                        &self.config.quetzalcoatl_home,
+                        binding,
+                        command,
+                    ))
+                })();
+                match result {
+                    Ok(status) => (IpcResponse::JellitBehavior(status), false),
+                    Err(e) => ipc_error_response(e),
                 }
             }
             IpcRequest::SayItPull => match self.pull_sayit() {
@@ -2950,21 +2981,6 @@ pub struct DaemonHandle {
 }
 
 impl DaemonHandle {
-    /// In-process integration only. The owner/OIDC adapter must verify the grant
-    /// before calling. Never expose this as an IPC accepting caller-asserted claims.
-    pub async fn jellit_behavior(
-        &mut self,
-        binding: crate::jellit_behavior::Binding,
-        operation: crate::jellit_behavior::Operation<'_>,
-    ) -> Result<crate::jellit_behavior::Outcome> {
-        if self.core.is_none() || self.runtime_info.agent_id != binding.agent_id {
-            return Err(QuetzalcoatlError::CredentialRejected {
-                detail: "JellIt connection requires its running owner agent".into(),
-            });
-        }
-        crate::jellit_behavior::run(&self.qz_home, binding, operation).await
-    }
-
     #[must_use]
     pub const fn runtime_info(&self) -> &DaemonRuntimeInfo {
         &self.runtime_info
@@ -3227,6 +3243,7 @@ impl QuetzalcoatlDaemon {
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
             sayit_pull: Mutex::new(()),
+            jellit: Mutex::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
         });
 

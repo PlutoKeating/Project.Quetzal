@@ -9,21 +9,21 @@ use uuid::Uuid;
 const V1: &str = "jellit.behavior.v1";
 pub const READ_SCOPE: &str = "jellit.behavior.read";
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
     pub agent_id: AgentId,
     pub connection_id: Uuid,
 }
 
-/// Trusted in-process inputs from the future owner consent + verified CausallyID
-/// adapter. The authenticated local owner subject is independent of the JellIt
+/// Produced inside master IPC from the Luwu owner consent flow, never deserialized.
+/// The authenticated local owner subject is independent of the JellIt
 /// access token. No Debug, Deserialize, token file or refresh path.
-pub struct AuthorizedRead<'a> {
+struct AuthorizedRead<'a> {
     pub owner_sub: &'a str,
     pub access_token: &'a str,
 }
 
-pub enum Operation<'a> {
+enum Operation<'a> {
     Bind(AuthorizedRead<'a>),
     BindWithRetainedHistory(AuthorizedRead<'a>),
     Pull(AuthorizedRead<'a>),
@@ -31,7 +31,7 @@ pub enum Operation<'a> {
     CheckDeletion,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Outcome {
     Observed {
         cursor: u64,
@@ -42,6 +42,8 @@ pub enum Outcome {
     NoCompletedDeletion,
     DeletionPending,
     SourceErased,
+    ReceiptIndeterminate,
+    Disconnected,
 }
 
 fn invalid() -> QuetzalcoatlError {
@@ -51,7 +53,9 @@ fn invalid() -> QuetzalcoatlError {
 }
 fn rejected() -> QuetzalcoatlError {
     QuetzalcoatlError::CredentialRejected {
-        detail: "JellIt owner / connection / read grant mismatch".into(),
+        detail:
+            "JellIt 连接、所有者 sub 或独立 jellit.behavior.read 授权不匹配；产品登录不能代替该授权"
+                .into(),
     }
 }
 fn io(_: std::io::Error) -> QuetzalcoatlError {
@@ -223,6 +227,12 @@ struct Ledger {
     binding: Binding,
     capability: String,
     bound_at_ms: i64,
+    #[serde(default)]
+    receipt_absent_at_bind: bool,
+    #[serde(default)]
+    receipt_indeterminate: bool,
+    #[serde(default)]
+    revoked: bool,
     needs_reauth: bool,
     cursor: u64,
     items: BTreeMap<String, Item>,
@@ -370,14 +380,16 @@ async fn check_deletion(
             if receipt.state == "scheduled" {
                 return Ok(Outcome::DeletionPending);
             }
-            // An old completed data wipe can survive a later explicit grant.
-            if receipt.kind == "user_data_delete"
-                && ledger.is_none_or(|l| receipt.deleted_at < l.bound_at_ms)
-            {
-                return Ok(Outcome::NoCompletedDeletion);
-            }
-            if ledger.is_none() {
-                return Err(rejected());
+            let Some(bound) = ledger else {
+                return Ok(Outcome::ReceiptIndeterminate);
+            };
+            // v1 is keyed only by sub_hash. Neither timestamp alone nor an
+            // account_purged kind proves a deletion belongs to a fresh binding.
+            if !bound.receipt_absent_at_bind || receipt.deleted_at <= bound.bound_at_ms {
+                let mut committed = load(path, bound.binding)?.ok_or_else(invalid)?;
+                committed.receipt_indeterminate = true;
+                committed.save(path)?;
+                return Ok(Outcome::ReceiptIndeterminate);
             }
             fs::remove_file(path).map_err(io)?;
             Ok(Outcome::SourceErased)
@@ -393,10 +405,12 @@ async fn pause(client: &BehaviorClient, path: &Path, binding: Binding) -> Result
     if let Some(mut committed) = load(path, binding)? {
         committed.needs_reauth = true;
         committed.save(path)?;
-        if check_deletion(client, path, &committed.capability, Some(&committed)).await?
-            == Outcome::SourceErased
-        {
-            return Ok(Outcome::SourceErased);
+        let checked = check_deletion(client, path, &committed.capability, Some(&committed)).await?;
+        if matches!(
+            checked,
+            Outcome::SourceErased | Outcome::ReceiptIndeterminate
+        ) {
+            return Ok(checked);
         }
     }
     Ok(Outcome::NeedsReauth)
@@ -429,15 +443,138 @@ fn apply_page(ledger: &mut Ledger, page: Page, after: u64, limit: u64, target: u
     Ok(cursor)
 }
 
-pub(crate) async fn run(
-    home: &Path,
-    binding: Binding,
-    operation: Operation<'_>,
-) -> Result<Outcome> {
-    let path = home
-        .join("jellit")
+fn ledger_path(home: &Path, binding: Binding) -> std::path::PathBuf {
+    home.join("jellit")
         .join(binding.agent_id.to_string())
-        .join(format!("{}.json", binding.connection_id));
+        .join(format!("{}.json", binding.connection_id))
+}
+
+fn disconnect(home: &Path, binding: Binding) -> Result<Outcome> {
+    let path = ledger_path(home, binding);
+    let mut committed = load(&path, binding)?.ok_or_else(rejected)?;
+    committed.revoked = true;
+    committed.save(&path)?;
+    Ok(Outcome::Disconnected)
+}
+
+/// Only master IPC can operate these temporary access tokens. Neither the export
+/// path nor a general-purpose credential lookup can obtain them. A restart drops them.
+#[derive(Default)]
+pub(crate) struct LocalConnections(BTreeMap<Uuid, (String, zeroize::Zeroizing<String>)>);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Command {
+    Authorize {
+        owner: quetzalcoatl_fabric::jellit::CodeProof,
+        behavior: quetzalcoatl_fabric::jellit::CodeProof,
+        renew: bool,
+        history: bool,
+    },
+    Pull,
+    Disconnect,
+    CheckDeletion,
+    Status,
+}
+
+impl LocalConnections {
+    pub(crate) async fn handle(
+        &mut self,
+        home: &Path,
+        binding: Binding,
+        cmd: Command,
+    ) -> Result<String> {
+        let id = binding.connection_id;
+        let prior = load(&ledger_path(home, binding), binding)?;
+        let outcome = match cmd {
+            Command::Status => {
+                let state = match &prior {
+                    None => "not_bound",
+                    Some(l) if l.revoked => "locally_revoked",
+                    Some(l) if l.receipt_indeterminate => "receipt_indeterminate",
+                    Some(l) if l.needs_reauth || !self.0.contains_key(&id) => "needs_reauth",
+                    Some(_) => "bound_grant_in_memory", // may expire; does not claim connectivity
+                };
+                return Ok(format!(
+                    "{state}; cursor={:?}; receipt_indeterminate={}",
+                    prior.as_ref().map(|l| l.cursor),
+                    prior.as_ref().is_some_and(|l| l.receipt_indeterminate)
+                ));
+            }
+            Command::Disconnect => {
+                self.0.remove(&id);
+                disconnect(home, binding)?
+            }
+            Command::CheckDeletion => run(home, binding, Operation::CheckDeletion).await?,
+            Command::Authorize {
+                owner,
+                behavior,
+                renew,
+                history,
+            } => {
+                if prior.is_some() != renew
+                    || prior.as_ref().is_some_and(|l| l.revoked)
+                    || (renew && history)
+                {
+                    return Err(rejected());
+                }
+                let client = BehaviorClient::new()?;
+                let subject = client.owner_subject(&owner).await?;
+                let token = client.redeem(&behavior).await?;
+                let grant = AuthorizedRead {
+                    owner_sub: &subject,
+                    access_token: &token,
+                };
+                let op = if renew {
+                    Operation::Reauthorize(grant)
+                } else if history {
+                    Operation::BindWithRetainedHistory(grant)
+                } else {
+                    Operation::Bind(grant)
+                };
+                let result = run(home, binding, op).await?;
+                if matches!(result, Outcome::Observed { .. }) {
+                    self.0.insert(id, (subject, token));
+                }
+                result
+            }
+            Command::Pull => {
+                if prior.as_ref().is_none_or(|l| l.revoked) {
+                    return Err(rejected());
+                }
+                let Some((subject, token)) = self.0.get(&id) else {
+                    return Err(QuetzalcoatlError::CredentialRejected {
+                        detail: "NeedsReauth: use qz jellit reauthorize".into(),
+                    });
+                };
+                run(
+                    home,
+                    binding,
+                    Operation::Pull(AuthorizedRead {
+                        owner_sub: subject,
+                        access_token: token,
+                    }),
+                )
+                .await?
+            }
+        };
+        if matches!(
+            outcome,
+            Outcome::NeedsReauth
+                | Outcome::SourceErased
+                | Outcome::ReceiptIndeterminate
+                | Outcome::DeletionPending
+        ) {
+            self.0.remove(&id);
+        }
+        if outcome == Outcome::NeedsReauth {
+            return Err(QuetzalcoatlError::CredentialRejected {detail:"JellIt 未接受此只读授权；检查 Luwu 行为 scope、edge 读端客户端登记或重新授权。未更新行为数据".into()});
+        }
+        Ok(format!("{outcome:?}"))
+    }
+}
+
+async fn run(home: &Path, binding: Binding, operation: Operation<'_>) -> Result<Outcome> {
+    let path = ledger_path(home, binding);
     let prior = load(&path, binding)?;
     let client = BehaviorClient::new()?;
     let history = matches!(operation, Operation::BindWithRetainedHistory(_));
@@ -446,20 +583,25 @@ pub(crate) async fn run(
             let ledger = prior.as_ref().ok_or_else(rejected)?;
             return check_deletion(&client, &path, &ledger.capability, Some(ledger)).await;
         }
+        _ if prior.as_ref().is_some_and(|l| l.revoked) => return Ok(Outcome::Disconnected),
         Operation::Bind(g) | Operation::BindWithRetainedHistory(g) if prior.is_none() => g,
         Operation::Pull(g) if prior.as_ref().is_some_and(|l| !l.needs_reauth) => g,
         Operation::Pull(_) if prior.is_some() => return Ok(Outcome::NeedsReauth),
-        Operation::Reauthorize(g) if prior.as_ref().is_some_and(|l| l.needs_reauth) => g,
+        Operation::Reauthorize(g) if prior.is_some() => g,
         _ => return Err(rejected()),
     };
     let capability = grant.capability()?;
     if prior.as_ref().is_some_and(|l| l.capability != capability) {
         return Err(rejected());
     }
-    match check_deletion(&client, &path, &capability, prior.as_ref()).await? {
-        Outcome::NoCompletedDeletion => (),
+    let absent_before = match check_deletion(&client, &path, &capability, prior.as_ref()).await? {
+        Outcome::NoCompletedDeletion if prior.as_ref().is_some_and(|l| l.receipt_indeterminate) => {
+            return Ok(Outcome::ReceiptIndeterminate);
+        }
+        Outcome::NoCompletedDeletion => true,
+        Outcome::ReceiptIndeterminate if prior.is_none() => false,
         status => return Ok(status),
-    }
+    };
     drop(prior);
 
     // A retention race may invalidate the first snapshot's oldest_cursor while
@@ -482,10 +624,15 @@ pub(crate) async fn run(
         let at = chrono::DateTime::parse_from_rfc3339(&snapshot.generated_at)
             .map_err(|_| invalid())?
             .timestamp_millis();
-        let mut ledger = load(&path, binding)?.unwrap_or_else(|| Ledger {
+        let loaded = load(&path, binding)?;
+        let first_bind = loaded.is_none();
+        let mut ledger = loaded.unwrap_or_else(|| Ledger {
             binding,
             capability: capability.clone(),
             bound_at_ms: at,
+            revoked: false,
+            receipt_indeterminate: false,
+            receipt_absent_at_bind: false,
             needs_reauth: false,
             cursor: if history {
                 snapshot.oldest_cursor.saturating_sub(1)
@@ -532,6 +679,24 @@ pub(crate) async fn run(
         }
         ledger.cursor = target;
         ledger.needs_reauth = false;
+        if first_bind {
+            match check_deletion(&client, &path, &capability, None).await? {
+                Outcome::NoCompletedDeletion if absent_before => {
+                    ledger.receipt_absent_at_bind = true
+                }
+                Outcome::NoCompletedDeletion | Outcome::ReceiptIndeterminate => {
+                    // A receipt already existed or changed while binding. Keep only
+                    // the unresolved connection marker, not a possibly pre-wipe batch.
+                    ledger.items.clear();
+                    ledger.observations.clear();
+                    ledger.cursor = 0;
+                    ledger.receipt_indeterminate = true;
+                    ledger.save(&path)?;
+                    return Ok(Outcome::ReceiptIndeterminate);
+                }
+                status => return Ok(status),
+            }
+        }
         ledger.save(&path)?;
         return Ok(Outcome::Observed {
             cursor: target,
@@ -562,6 +727,9 @@ mod tests {
             },
             capability: String::new(),
             bound_at_ms: 1,
+            revoked: false,
+            receipt_indeterminate: false,
+            receipt_absent_at_bind: true,
             needs_reauth: false,
             cursor: 0,
             items: BTreeMap::from([("i".into(), item)]),

@@ -66,6 +66,8 @@ Commands:
   group       openmls 群组：create | invite | join | leave | list | send | members | revoke-steward
   channel     七大通道族：list | enable <name> | disable <name> | status | send <name> --text <...>
   sayit       SayIt: connect (personal token) | pull | disconnect
+  jellit      Local behavior connection: connect | pull | reauthorize | status | disconnect | check-deletion
+              --agent-id UUID; after connect also --connection-id UUID. Optional --history on connect.
   webhook     零知识 Webhook 入站：pull [--limit N] | status | register | rotate
   domain      五大首发领域包：list | show <id> | use <id>
               本版本仅完成领域包的声明、校验与切换审计；
@@ -2373,6 +2375,106 @@ fn run_domain(args: &[String]) -> Result<()> {
     }
 }
 
+fn jellit_code(scope: &str, purpose: &str) -> Result<quetzalcoatl_fabric::jellit::CodeProof> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use rand_core::{OsRng, RngCore};
+    use sha2::{Digest, Sha256};
+    let mut entropy = [0u8; 32];
+    OsRng.fill_bytes(&mut entropy);
+    let verifier = URL_SAFE_NO_PAD.encode(entropy);
+    let state = uuid::Uuid::new_v4().to_string();
+    let url = quetzalcoatl_fabric::jellit::consent_url(
+        scope,
+        &URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+        &state,
+    )?;
+    eprintln!(
+        "{purpose}。在系统浏览器打开：\n{url}\n只粘贴本次 xyz.causally.gleanit://auth 回调地址到下面的隐藏输入，不要作为命令参数。若显示 invalid_scope，停止：生产 Luwu 未登记只读授权。"
+    );
+    let callback = zeroize::Zeroizing::new(read_passphrase(false, "回调地址：")?);
+    quetzalcoatl_fabric::jellit::callback_proof(&callback, &state, verifier)
+}
+
+fn run_jellit(args: &[String]) -> Result<()> {
+    use quetzalcoatl_daemon::jellit_behavior::{Binding, Command, READ_SCOPE};
+    let usage = || {
+        QuetzalcoatlError::invalid_id(
+            "qz jellit",
+            "connect [--history] | pull | status | reauthorize | disconnect | check-deletion；必须 --agent-id UUID；已有连接必须 --connection-id UUID",
+        )
+    };
+    let action = args.first().map(String::as_str).ok_or_else(usage)?;
+    let (mut home, mut agent, mut connection, mut history) = (None, None, None, false);
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--agent-id" if agent.is_none() => {
+                agent = Some(
+                    parse_flag_value(args, &mut i, "--agent-id")?
+                        .parse::<AgentId>()
+                        .map_err(|_| usage())?,
+                )
+            }
+            "--connection-id" if connection.is_none() => {
+                connection = Some(
+                    parse_flag_value(args, &mut i, "--connection-id")?
+                        .parse::<uuid::Uuid>()
+                        .map_err(|_| usage())?,
+                )
+            }
+            "--history" if action == "connect" => history = true,
+            "--home" if home.is_none() => {
+                home = Some(PathBuf::from(parse_flag_value(args, &mut i, "--home")?))
+            }
+            _ => return Err(usage()),
+        }
+        i += 1;
+    }
+    let agent_id = agent.ok_or_else(usage)?;
+    let connection_id = match (action, connection) {
+        ("connect", None) => uuid::Uuid::new_v4(),
+        ("connect", Some(_)) | (_, None) => return Err(usage()),
+        (_, Some(id)) => id,
+    };
+    let binding = Binding {
+        agent_id,
+        connection_id,
+    };
+    let client =
+        require_daemon(&resolve_quetzalcoatl_home(home))?.with_timeout(Duration::from_secs(300));
+    let command = match action {
+        "connect" | "reauthorize" => {
+            eprintln!(
+                "目标 Agent: {agent_id}，本机连接 ID: {connection_id}。{}",
+                if history {
+                    "包含保留窗口内历史。"
+                } else {
+                    "不额外导入旧历史。"
+                }
+            );
+            Command::Authorize {
+                owner: jellit_code("openid", "确认本机绑定的 GleanIt 所有者身份")?,
+                behavior: jellit_code(READ_SCOPE, "向同一账号单独请求 JellIt 行为只读权限")?,
+                renew: action == "reauthorize",
+                history,
+            }
+        }
+        "pull" => Command::Pull,
+        "status" => Command::Status,
+        "disconnect" => Command::Disconnect,
+        "check-deletion" => Command::CheckDeletion,
+        _ => return Err(usage()),
+    };
+    match client.call(&IpcRequest::JellitBehavior { binding, command })? {
+        IpcResponse::JellitBehavior(status) => {
+            println!("{connection_id}: {status}");
+            Ok(())
+        }
+        IpcResponse::Error { code, detail } => Err(map_ipc_error_code(&code, detail)),
+        _ => Err(usage()),
+    }
+}
+
 /// `qz sayit connect|pull|disconnect`：SayIt 自动流入。
 fn run_sayit_link(action: &str, args: &[String]) -> Result<()> {
     let mut home: Option<PathBuf> = None;
@@ -3209,6 +3311,7 @@ fn dispatch_cli(raw_args: Vec<String>) -> Result<()> {
         "group" => run_group(rest),
         "channel" => run_channel(rest),
         "sayit" => run_sayit(rest),
+        "jellit" => run_jellit(rest),
         "import" => run_import(rest),
         "reflect" => run_reflect(rest),
         "bring" => run_bring(rest),
