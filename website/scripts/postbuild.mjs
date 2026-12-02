@@ -123,7 +123,7 @@ for (const file of pages) {
   }
   // 设计系统的页面骨架：两层光学层是 <body> 最前面的两个子元素，内容包在 .qz-page 里。
   if (!file.includes("__spa-fallback")) {
-    if (!/<body[^>]*><div class="qz-optical-horizon(?: is-reading)?" aria-hidden="true"><\/div><div class="qz-grain" aria-hidden="true"><\/div><div class="qz-page/.test(html)) {
+    if (!/<body[^>]*><div class="qz-optical-horizon(?: is-reading)? qz-dusk" aria-hidden="true"><\/div><div class="qz-grain" aria-hidden="true"><\/div><div class="qz-page/.test(html)) {
       throw new Error(`postbuild: ${file} does not start with the optical horizon, the grain and .qz-page`);
     }
     if ((html.match(/class="qz-btn-white/g) ?? []).length > 1) throw new Error(`postbuild: ${file} has more than one white primary button`);
@@ -156,6 +156,9 @@ for (const font of readdirSync(join(system, "fonts")).filter((name) => name.ends
     throw new Error(`postbuild: font ${font} in the build is not the design system's copy`);
   }
 }
+for (const license of ["LICENSE-jetbrains-mono.txt", "LICENSE-sora.txt"]) {
+  copyFileSync(join(system, "fonts", license), join(client, "assets", license));
+}
 
 const urls = pages
   .filter((f) => !isErrorPage(f))
@@ -180,7 +183,7 @@ console.log(`postbuild: ${touched} pages got a per-page CSP and passed the shell
 
 // Pages 会把 _worker.js 当作可执行入口；只接受预渲染页面和本站实际使用的静态资源。
 if (standalone) {
-  const allowed = /^(?:_headers|_redirects|favicon\.svg|install|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
+  const allowed = /^(?:_headers|_redirects|favicon\.svg|install|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/LICENSE-(?:jetbrains-mono|sora)\.txt|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
   for (const entry of readdirSync(client, { recursive: true, withFileTypes: true })) {
     const path = relative(client, join(entry.parentPath, entry.name));
     if (entry.isDirectory() && /^(?:assets|en|docs|download|404)(?:\/[a-z0-9-]+)*$/.test(path)) continue;

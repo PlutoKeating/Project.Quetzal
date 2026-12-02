@@ -19,6 +19,8 @@
 
 页、动作与状态与 Web 治理面同构；视觉 token 来自 `packages/design-system`。
 
+标题栏的「晨光主题」改变本进程所有窗口（含 GTK 托盘菜单与对话框），选择保存在桌面外观配置中。独立 StatusNotifier 项的菜单由系统面板绘制。
+
 ## 2. 数据路径
 
 - 只经本机认证 IPC 调用守护进程的 `sea_*` 方法，绝不直接打开 `spine.sqlite`。

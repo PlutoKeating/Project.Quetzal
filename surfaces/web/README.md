@@ -6,6 +6,8 @@ GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**�
 
 TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `quetzalcoatld` 同源托管，`qz open` 打开。
 
+导航旁的「晨光主题」只保存在本机治理面的浏览器来源下，和官网互不影响；首屏脚本 `assets/theme.js` 在样式前恢复选择。字体、许可与光效随包离线提供。
+
 ## 构建与测试
 
 ```bash

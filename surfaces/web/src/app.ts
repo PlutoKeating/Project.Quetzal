@@ -142,6 +142,8 @@ export class GovernanceApp {
   }
 
   async start(): Promise<void> {
+    const morning = h("input", { type: "checkbox", "data-role": "morning-theme", "data-gleanit-morning": "" });
+    morning.checked = document.documentElement.dataset.theme === "morning";
     this.#root.replaceChildren(
       h("a", { class: "qz-skip-link", href: "#sea-main", "data-role": "skip-link" }, "跳到正文"),
       h(
@@ -156,6 +158,7 @@ export class GovernanceApp {
             { class: "qz-app-bar" },
             h("div", { class: "qz-app-brand" }, this.#brand),
             h("nav", { class: "qz-sidenav", "aria-label": "页面" }, this.#navList),
+            h("label", { class: "qz-theme-choice" }, morning, "晨光主题"),
           ),
         ),
       ),

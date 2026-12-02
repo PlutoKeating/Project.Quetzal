@@ -44,6 +44,10 @@
 @define-color accent_fg_color #000000;
 @define-color accent_color #bae6fd;
 
+@define-color qz_inline_code #141414;
+@define-color qz_glass_control rgba(8, 8, 8, 0.72);
+@define-color qz_glass_bar rgba(8, 8, 8, 0.9);
+
 /* ── 基底 ─────────────────────────────────────────────────────────── */
 window.qz-window,
 window.qz-window .qz-root,
@@ -84,7 +88,7 @@ headerbar.qz-header windowcontrols button {
   font-family: "JetBrains Mono", monospace;
   font-size: 11px;
   letter-spacing: 1.6px;
-  color: @qz_ink_quiet;
+  color: @qz_ink_secondary;
 }
 
 /* ── 一行状态：守护进程联系不上 ───────────────────────────────────── */
@@ -126,7 +130,7 @@ button.qz-nav-item {
   box-shadow: none;
   border: none;
   border-left: 1.5px solid transparent;
-  color: #8f8f8f;
+  color: @qz_ink_secondary;
   font-size: 14px;
   font-weight: 400;
   transition: color 150ms, background-color 150ms;
@@ -156,7 +160,7 @@ button.qz-nav-item.is-current {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.5px;
-  color: @qz_ink_quiet;
+  color: @qz_ink_secondary;
   padding: 18px 12px 6px 12px;
 }
 
@@ -258,7 +262,7 @@ button.qz-nav-item.is-current {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #141414;
+  background: @qz_inline_code;
   color: @qz_ink_soft;
 }
 
@@ -266,7 +270,7 @@ button.qz-nav-item.is-current {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.5px;
-  color: @qz_ink_quiet;
+  color: @qz_ink_secondary;
 }
 
 /* ── 信号：状态词与圆点 ──────────────────────────────────────────── */
@@ -278,7 +282,7 @@ button.qz-nav-item.is-current {
 
 .qz-state.is-ice { color: @qz_ice; }
 .qz-state.is-amber { color: @qz_amber; }
-.qz-state.is-quiet { color: @qz_ink_quiet; }
+.qz-state.is-quiet { color: @qz_ink_secondary; }
 
 .qz-dot {
   min-width: 6px;
@@ -435,7 +439,7 @@ button.qz-btn-outline {
 
 button.qz-btn-outline:hover {
   border-color: @qz_line_hover;
-  background: rgba(255, 255, 255, 0.05);
+  background: @qz_fill_hover;
 }
 
 button.qz-btn-outline.is-compact {
@@ -495,13 +499,13 @@ button.qz-link-arrow:hover { color: @qz_ink; }
 .qz-input {
   border: 1px solid @qz_line_control;
   border-radius: 6px;
-  background: rgba(8, 8, 8, 0.9);
+  background: @qz_glass_bar;
   padding: 2px 10px;
   min-height: 0;
   transition: border-color 150ms;
 }
 
-.qz-input:hover { border-color: rgba(255, 255, 255, 0.24); }
+.qz-input:hover { border-color: @qz_line_mark; }
 
 .qz-input:focus-within {
   border-color: @qz_line_hover;
@@ -539,7 +543,7 @@ button.qz-link-arrow:hover { color: @qz_ink; }
 }
 
 .qz-input placeholder {
-  color: @qz_ink_quiet;
+  color: @qz_ink_secondary;
 }
 
 .qz-field-label {
@@ -563,7 +567,7 @@ button.qz-link-arrow:hover { color: @qz_ink; }
 .qz-segmented {
   border: 1px solid @qz_line_border;
   border-radius: 6px;
-  background: rgba(8, 8, 8, 0.72);
+  background: @qz_glass_control;
   padding: 3px;
 }
 
@@ -611,7 +615,7 @@ button.qz-link-arrow:hover { color: @qz_ink; }
 }
 
 .qz-timeline-item {
-  border-left: 1px solid rgba(255, 255, 255, 0.18);
+  border-left: 1px solid @qz_line_strong;
   margin-left: 2px;
   padding: 0 0 20px 22px;
 }
@@ -758,7 +762,7 @@ scale.qz-scale-input:focus-visible slider {
 
 .qz-cmd {
   background: @qz_well;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid @qz_line_border;
   border-radius: 6px;
   padding: 10px 16px;
 }

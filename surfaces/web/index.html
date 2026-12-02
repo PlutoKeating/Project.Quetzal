@@ -1,20 +1,21 @@
 <!doctype html>
-<html lang="zh-CN" dir="ltr">
+<html lang="zh-CN" dir="ltr" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
     />
     <title>GleanIt</title>
+    <script src="/assets/theme.js"></script>
     <link rel="stylesheet" href="/assets/styles.css" />
     <script src="/assets/optics.js" defer></script>
     <script type="module" src="/assets/app.js"></script>
   </head>
   <body>
-    <div class="qz-optical-horizon" aria-hidden="true"></div>
+    <div class="qz-optical-horizon qz-dusk" aria-hidden="true"></div>
     <div class="qz-grain" aria-hidden="true"></div>
     <div class="qz-page">
       <div id="app" class="qz-app" data-boot="pending" aria-busy="true">

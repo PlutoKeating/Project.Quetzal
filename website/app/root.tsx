@@ -4,6 +4,7 @@ import { isRouteErrorResponse, Link, Links, Meta, Outlet, Scripts, ScrollRestora
 import sora400 from "@design/fonts/sora-latin-400-normal.woff2?url";
 import sora500 from "@design/fonts/sora-latin-500-normal.woff2?url";
 import opticsSrc from "@design/scripts/optics.js?url&no-inline";
+import themeSrc from "@design/scripts/theme.js?url&no-inline";
 import systemHref from "@design/styles.css?url";
 import { OpticalLayers, SiteShell } from "./components/SiteShell";
 import { HTML_LANG, SITE_ORIGIN, alternatePath, chrome, langFromPath, localized } from "./i18n/core";
@@ -42,11 +43,12 @@ export function Layout({ children }: { children: ReactNode }) {
   const enHref = `${SITE_ORIGIN}${alternatePath(pathname, "en")}`;
   useOpticsOnNavigation(pathname);
   return (
-    <html lang={HTML_LANG[lang]} dir="ltr">
+    <html lang={HTML_LANG[lang]} dir="ltr" data-theme="dark" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="color-scheme" content="dark" />
+        <meta name="color-scheme" content="dark light" />
+        <script src={themeSrc} />
         {isKnownPath(pathname) ? (
           <>
             <link rel="alternate" hrefLang="zh-CN" href={zhHref} />

@@ -162,6 +162,12 @@ describe("site map", () => {
 });
 
 describe("page shell", () => {
+  it("exposes a labelled Morning preference on every localized page", () => {
+    for (const page of pages) {
+      expect(page.html, page.path).toMatch(/<label class="qz-theme-choice"><input[^>]*data-gleanit-morning=""[^>]*\/>/);
+      expect(page.html, page.path).toContain(page.lang === "en" ? "Morning theme</label>" : "晨光主题</label>");
+    }
+  });
   it("puts the optical horizon and the grain first, and wraps the content in .qz-page", () => {
     for (const page of pages) {
       expect(page.html, page.path).toMatch(/^<div class="qz-optical-horizon[^"]*" aria-hidden="true"><\/div><div class="qz-grain" aria-hidden="true"><\/div><div class="qz-page/);
@@ -179,7 +185,7 @@ describe("page shell", () => {
 
   it("uses reading mode on documentation pages and only there", () => {
     for (const page of pages) {
-      const reading = page.html.startsWith('<div class="qz-optical-horizon is-reading"');
+      const reading = page.html.startsWith('<div class="qz-optical-horizon is-reading qz-dusk"');
       expect(reading, page.path).toBe(page.kind === "doc");
       expect(page.html.includes("site-reading"), page.path).toBe(page.kind === "doc");
     }

@@ -5,6 +5,41 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="CanvasBrush" Color="#000000" />
+                    <SolidColorBrush x:Key="InkBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="InverseBrush" Color="#000000" />
+                    <SolidColorBrush x:Key="SecondaryBrush" Color="#8A8A8A" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#A3A3A3" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#FFFFFF" Opacity="0.88" />
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#000000" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#FFFFFF" Opacity="0.88" />
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="CanvasBrush" Color="#FFFCF7" />
+                    <SolidColorBrush x:Key="InkBrush" Color="#282039" />
+                    <SolidColorBrush x:Key="InverseBrush" Color="#FFF8ED" />
+                    <SolidColorBrush x:Key="SecondaryBrush" Color="#615362" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="#61545A" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#282039" Opacity="0.88" />
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFF8ED" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#282039" Opacity="0.88" />
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFF8ED" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="CanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="InkBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="InverseBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="SubtleBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>

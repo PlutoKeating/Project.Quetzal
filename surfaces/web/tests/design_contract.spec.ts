@@ -37,7 +37,7 @@ describe("页面骨架按设计系统的规范", () => {
 
   it("光学地平线与胶片颗粒是 body 最前面的两个元素，内容在 .qz-page 里", () => {
     const [first, second, third] = Array.from(page.body.children);
-    expect(first?.className).toBe("qz-optical-horizon");
+    expect(first?.className).toBe("qz-optical-horizon qz-dusk");
     expect(first?.getAttribute("aria-hidden")).toBe("true");
     expect(second?.className).toBe("qz-grain");
     expect(second?.getAttribute("aria-hidden")).toBe("true");
@@ -46,8 +46,12 @@ describe("页面骨架按设计系统的规范", () => {
     expect(page.body.children).toHaveLength(3);
   });
 
-  it("只有深色，没有浅色模式", () => {
-    expect(page.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("dark");
+  it("首屏默认深色，晨光只由显式选择开启", () => {
+    expect(page.documentElement.dataset.theme).toBe("dark");
+    expect(page.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("dark light");
+    const morning = read(join(DESIGN, "tokens/morning.css"));
+    expect(morning).toContain('html[data-theme="morning"]');
+    expect(morning).not.toContain("prefers-color-scheme");
   });
 
   it("没有内联脚本、内联样式和远程依赖", () => {
@@ -62,13 +66,14 @@ describe("页面骨架按设计系统的规范", () => {
     expect(read(join(WEB, "index.html"))).not.toMatch(/https?:\/\/|\/\/cdn|@import/u);
   });
 
-  it("脚本只有两份：应用本身，和设计系统的光学脚本", () => {
+  it("首屏先恢复主题，只加载同源的主题、光学与应用脚本", () => {
     const scripts = Array.from(page.querySelectorAll("script")).map((script) => ({
       src: script.getAttribute("src"),
       type: script.getAttribute("type"),
       defer: script.hasAttribute("defer"),
     }));
     expect(scripts).toEqual([
+      { src: "/assets/theme.js", type: null, defer: false },
       { src: "/assets/optics.js", type: null, defer: true },
       { src: "/assets/app.js", type: "module", defer: false },
     ]);

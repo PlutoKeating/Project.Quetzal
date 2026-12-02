@@ -34,6 +34,7 @@
   --qz-ink-invert: #000000;     /* text on white or on a light accent      */
 
   /* ── Lines (white at low alpha; always 1px unless stated) ─────────── */
+  --qz-line-rgb: 255, 255, 255;
   --qz-line-ghost: rgba(255, 255, 255, 0.045);   /* diagram grid columns   */
   --qz-hairline: rgba(255, 255, 255, 0.075);     /* structural divisions   */
   --qz-line-edge: rgba(255, 255, 255, 0.08);     /* diagram canvas edges   */

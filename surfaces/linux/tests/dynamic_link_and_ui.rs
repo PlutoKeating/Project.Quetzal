@@ -1083,6 +1083,11 @@ fn css_parse_errors() -> Vec<String> {
         ));
     });
     provider.load_from_string(governance_css());
+    provider.load_from_string(&format!(
+        "{}\n{}",
+        governance_css(),
+        include_str!("../src/style/morning.css")
+    ));
 
     errors.borrow().clone()
 }
