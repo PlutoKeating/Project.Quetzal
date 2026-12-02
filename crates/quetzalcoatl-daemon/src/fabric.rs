@@ -27,10 +27,9 @@ use quetzalcoatl_fabric::{
     FabricNode, FabricNodeConfig, FabricRelaySettings, FabricRpcHandler, FabricRpcRequest,
     FabricRpcResponse, FencedLeaseCoordinator, HubClient, HubClientConfig, LeaseCoordinatorConfig,
     LeaseWitnessBackend, LeaseWitnessRecord, NodeCapabilityAnnouncement, NodeCapabilitySpec,
-    OutboxReconcileOutcome, OutboxReconcilePlan, PairHpkeBundle, PeerPathKind, PeerSyncOutcome,
-    PeerSyncPlan, RemoteWorkerPool, RouterLeaseState, SpineSyncActor, SpineSyncBackend,
-    StdMonotonicClock, WebhookIngressBatch, WebhookIngressStatus,
-    enforce_remote_worker_lease_fence, execute_remote_worker_task_locally,
+    OutboxReconcileOutcome, OutboxReconcilePlan, PairHpkeBundle, PeerPathKind, PeerSyncPlan,
+    RemoteWorkerPool, RouterLeaseState, SpineSyncActor, StdMonotonicClock, WebhookIngressBatch,
+    WebhookIngressStatus, enforce_remote_worker_lease_fence, execute_remote_worker_task_locally,
     parse_ca_certs_pem_or_der,
 };
 use quetzalcoatl_kernel::{LeasePosture, OutboxItem};
@@ -450,6 +449,10 @@ impl From<PairHpkeBundle> for FabricPairApproveResult {
 /// `qz status` 中的 fabric 段落。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FabricStatus {
+    #[serde(default)]
+    pub data_sync: String,
+    #[serde(default)]
+    pub last_direct_sync_ms: Option<u64>,
     pub enabled: bool,
     pub logged_in: bool,
     pub hub_url: Option<String>,
@@ -466,6 +469,8 @@ impl FabricStatus {
     #[must_use]
     pub fn disabled() -> Self {
         Self {
+            data_sync: String::from("disabled"),
+            last_direct_sync_ms: None,
             enabled: false,
             logged_in: false,
             hub_url: None,
@@ -547,7 +552,6 @@ fn lock_or_storage<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>> {
 struct SyncSnapshot {
     agent_id: AgentId,
     local_device: DeviceId,
-    local_packs: Vec<SealedPackfile>,
     existing: BTreeSet<ArtifactId>,
     peer_plan: PeerSyncPlan,
 }
@@ -654,30 +658,6 @@ impl LeaseWitnessBackend for BoundedHub {
             agent_id,
             device_id,
             witness_epoch,
-        )))
-    }
-}
-
-impl SpineSyncBackend for BoundedHub {
-    fn upload_pack<'a>(
-        &'a self,
-        agent_id: AgentId,
-        _device_id: DeviceId,
-        pack: &'a SealedPackfile,
-    ) -> Pin<Box<dyn Future<Output = Result<u64>> + Send + 'a>> {
-        Box::pin(Self::bound(HubClient::upload_packfile(
-            &self.hub, agent_id, pack,
-        )))
-    }
-
-    fn fetch_packs_after<'a>(
-        &'a self,
-        agent_id: AgentId,
-        _device_id: DeviceId,
-        after_seq: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<(u64, Vec<SealedPackfile>)>> + Send + 'a>> {
-        Box::pin(Self::bound(HubClient::list_and_download_packfiles(
-            &self.hub, agent_id, after_seq, 200,
         )))
     }
 }
@@ -1058,22 +1038,16 @@ impl DaemonFabricRuntime {
         let (snapshot, expired_in_phase_zero) = {
             let mut state = lock_or_storage(&core.state)?;
             let expired = lease.begin_network_tick(&mut state.kernel);
-            let _ = state.kernel.spine_mut().seal_checkpoint(None, wall);
+            state.kernel.spine_mut().seal_checkpoint(None, wall)?;
             let all_packs = state.kernel.spine().store().list_packfiles()?;
             let agent_id = state.kernel.spine().agent_id();
             let local_device = state.kernel.spine().local_device().device_id();
-            let local_packs: Vec<SealedPackfile> = all_packs
-                .iter()
-                .filter(|p| p.aad.device_id == local_device)
-                .cloned()
-                .collect();
             let existing: BTreeSet<ArtifactId> = all_packs.iter().map(|p| p.pack_id).collect();
             let peer_plan = SpineSyncActor::collect_peer_sync_plan(&state.kernel)?;
             (
                 SyncSnapshot {
                     agent_id,
                     local_device,
-                    local_packs,
                     existing,
                     peer_plan,
                 },
@@ -1087,150 +1061,75 @@ impl DaemonFabricRuntime {
             }
         }
 
-        // 阶段 1a：零内核锁的 Hub 心跳（续租/竞选 + 包上传下载）。
-        let report = self.rt.block_on(lease.network_tick(
+        // Discovery supplies hints only. Every dial target comes from local authorized membership.
+        let discovered = self
+            .rt
+            .block_on(hub.list_fabric_peers(snapshot.agent_id))
+            .unwrap_or_default();
+        let targets = self.node.mesh_targets(&discovered)?;
+        let expected = snapshot
+            .peer_plan
+            .known_heads
+            .iter()
+            .filter(|(id, _)| *id != snapshot.local_device)
+            .count();
+        let complete = AtomicBool::new(false);
+        let partial = Mutex::new(Vec::new());
+        let report = self.rt.block_on(lease.witness_tick(
             snapshot.agent_id,
             snapshot.local_device,
-            &mut sync,
             &hub,
-            &hub,
-            &snapshot.local_packs,
             &snapshot.existing,
-        ));
-
-        // 阶段 1b：零内核锁的逐对等节点直连 Packfile 同步（Hub 不可达时仍可收敛）。
-        let mut peer_pulled = Vec::new();
-        // 1b-0 生产拨号路径：从 Hub 拉取授权设备的 iroh endpoint id + Relay 基址并主动拨号，
-        // 让两个互无入站流量的空闲守护进程也能建立 P2P 连接（仅 endpoint id/relay url，零明文）。
-        if let Ok(discovered) = self.rt.block_on(hub.list_fabric_peers(snapshot.agent_id)) {
-            for peer in discovered {
-                if peer.device_id == snapshot.local_device {
-                    continue;
-                }
-                // 对端可能刚退出/不可达：单次直连同步必须有时限，绝不让心跳/退出被 iroh 重连重试拖死。
-                let exchange = self.rt.block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(5),
-                        SpineSyncActor::sync_with_peer_by_endpoint(
+            sync.hub_cursor_seq(),
+            |cursor| {
+                let targets = &targets;
+                let snapshot = &snapshot;
+                let complete = &complete;
+                let partial = &partial;
+                async move {
+                    let mut packs = Vec::new();
+                    let mut missing = targets.len() != expected;
+                    for addr in targets {
+                        let exchange = SpineSyncActor::exchange_with_peer(
                             &self.node,
-                            &peer.endpoint_id_hex,
-                            peer.relay_url.as_deref(),
+                            addr.clone(),
                             snapshot.agent_id,
                             snapshot.local_device,
                             &snapshot.peer_plan,
-                        ),
-                    )
-                    .await
-                });
-                if let Ok(Ok(outcome)) = exchange {
-                    peer_pulled.extend(outcome.pulled_packs);
+                        );
+                        match tokio::time::timeout(Duration::from_secs(5), exchange).await {
+                            Ok(Ok(outcome)) => packs.extend(outcome.pulled_packs),
+                            _ => missing = true,
+                        }
+                    }
+                    complete.store(!missing && !targets.is_empty(), Ordering::SeqCst);
+                    if missing {
+                        // Apply reachable peers independently; incomplete history cannot grant a lease.
+                        lock_or_storage(partial)?.extend(packs);
+                        return Err(QuetzalcoatlError::StorageError {
+                            detail: String::from("waiting_direct"),
+                        });
+                    }
+                    Ok((cursor, packs))
                 }
-            }
-        }
-        // 1b-1 已连接对端（覆盖 Hub 暂时不可达但直连仍存活的场景）。
-        let connected = self.rt.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                sync.exchange_with_connected_peers(
-                    &self.node,
-                    snapshot.agent_id,
-                    snapshot.local_device,
-                    &snapshot.peer_plan,
-                ),
-            )
-            .await
-        });
-        if let Ok(outcomes) = connected {
-            for outcome in outcomes {
-                peer_pulled.extend(outcome.pulled_packs);
-            }
-        }
-
+            },
+        ));
         // 阶段 2：短锁合入远端包、落定姿态并准备 Outbox 投递计划。
         let plan = {
             let mut state = lock_or_storage(&core.state)?;
             let posture =
                 lease.apply_network_report(&mut state.kernel, &mut sync, &report, wall)?;
-            if !peer_pulled.is_empty() {
-                let outcome = PeerSyncOutcome {
-                    uploaded_packs: 0,
-                    pulled_packs: peer_pulled,
-                };
-                let _ = SpineSyncActor::apply_peer_sync(&mut state.kernel, &outcome, wall);
-            }
+            let mut seen = snapshot.existing.clone();
+            seen.extend(report.fetched_packs.iter().map(|p| p.pack_id));
+            let mut extra = lock_or_storage(&partial)?;
+            extra.retain(|p: &SealedPackfile| seen.insert(p.pack_id));
+            SpineSyncActor::ingest_packfiles_and_rehydrate(&mut state.kernel, &extra, wall)?;
             if matches!(posture, LeasePosture::Witnessed { .. }) {
                 lease.prepare_outbox_reconcile(&mut state.kernel, wall)?
             } else {
                 OutboxReconcilePlan::default()
             }
         };
-
-        // 阶段 2b：MLS 群提交分发 —— 短锁取同步计划 → 零锁拉取 → 短锁按序应用。
-        // 成员离线期间落下的 MLS proposal/commit 在此补齐；纪元推进后应用消息才可解。
-        let room_ids = match lock_or_storage(&core.state) {
-            Ok(state) => state
-                .group
-                .summaries()
-                .into_iter()
-                .map(|summary| summary.room_id)
-                .collect::<Vec<_>>(),
-            Err(_) => Vec::new(),
-        };
-        for room_id in room_ids {
-            let plan = match lock_or_storage(&core.state) {
-                Ok(mut state) => match state.group.sync_plan(&room_id) {
-                    Ok(plan) => plan,
-                    Err(_) => continue,
-                },
-                Err(_) => continue,
-            };
-            let Some(plan) = plan else {
-                continue;
-            };
-            let Ok(prepared) = crate::group::GroupRoomRuntime::fetch_sync(&plan) else {
-                continue;
-            };
-            {
-                let Ok(mut state) = lock_or_storage(&core.state) else {
-                    continue;
-                };
-                let crate::daemon::DaemonMutableState {
-                    ref mut group,
-                    ref mut kernel,
-                    ..
-                } = *state;
-                let _ = group.apply_sync(prepared, kernel.spine_mut().store_mut());
-            }
-            // 阶段 2c：群主提交已暂存提案（如成员离群），同样短锁创建 → 零锁发布 → 短锁合并。
-            let owner_plan = match lock_or_storage(&core.state) {
-                Ok(mut state) => {
-                    let crate::daemon::DaemonMutableState {
-                        ref mut group,
-                        ref mut kernel,
-                        ..
-                    } = *state;
-                    group
-                        .plan_owner_commit(&room_id, kernel.spine_mut().store_mut())
-                        .unwrap_or_default()
-                }
-                Err(_) => None,
-            };
-            if let Some(owner_plan) = owner_plan {
-                let published = crate::group::GroupRoomRuntime::publish_owner_commit(&owner_plan);
-                if let Ok(mut state) = lock_or_storage(&core.state) {
-                    let crate::daemon::DaemonMutableState {
-                        ref mut group,
-                        ref mut kernel,
-                        ..
-                    } = *state;
-                    let _ = group.finish_owner_commit(
-                        owner_plan,
-                        published,
-                        kernel.spine_mut().store_mut(),
-                    );
-                }
-            }
-        }
 
         // 阶段 3：零内核锁执行真实外部投递（外部通道尚未启用 → 全部拒收并保持待投递）。
         let mut outcomes = Vec::new();
@@ -1241,32 +1140,19 @@ impl DaemonFabricRuntime {
             outcomes.push(OutboxReconcileOutcome { entry, delivered });
         }
 
-        // 阶段 4：短锁写真实投递见证记录；阶段 5：零内核锁上传见证 Packfile。
+        // Delivery witnesses remain sealed locally for the next direct exchange.
         if !outcomes.is_empty() {
-            let packs = {
-                let mut state = lock_or_storage(&core.state)?;
-                lease.record_outbox_outcomes(&mut state.kernel, &plan, &outcomes, wall)?
-            };
-            for p in &packs {
-                let _ = self.rt.block_on(SpineSyncBackend::upload_pack(
-                    &hub,
-                    snapshot.agent_id,
-                    snapshot.local_device,
-                    p,
-                ));
-            }
+            let mut state = lock_or_storage(&core.state)?;
+            lease.record_outbox_outcomes(&mut state.kernel, &plan, &outcomes, wall)?;
         }
 
         let cursor = sync.hub_cursor_seq();
         let view = capture_lease_view(&lease, snapshot.local_device);
         drop(sync);
         drop(lease);
-        drop(inflight);
         self.last_sync_cursor.store(cursor, Ordering::SeqCst);
         *lock_or_storage(&self.lease_view)? = view;
 
-        // 阶段 6：他的海跨设备 —— 交换封存的钥匙；合进来了别的设备的变更或新钥匙时重放良知。
-        let exchange = core.exchange_sealed_keys(&self.hub_client(Some(&token))?, &self.rt);
         let event_count = lock_or_storage(&core.state)?
             .kernel
             .spine()
@@ -1278,20 +1164,16 @@ impl DaemonFabricRuntime {
             .last_replayed_events
             .swap(event_count, Ordering::SeqCst)
             != event_count;
-        let got_keys = exchange
-            .as_ref()
-            .is_ok_and(|e| e.received_entry_keys + e.received_epoch_keys > 0);
-        if grew || got_keys {
+        if grew {
             let _ = core.resync_sea_from_spine();
-        }
-        // 有应急码时，恢复包变了就交给 Hub。
-        if let Ok(client) = self.hub_client(Some(&token)) {
-            let _ = core.upload_recovery_kit(&client, &self.rt);
         }
         // 吊销过的设备，Hub 还不知道的补上（吊销那一刻没联网时）。
         self.push_revocations(&token);
-        self.last_sync_ok_ms.store(now_unix_ms(), Ordering::SeqCst);
-        self.last_sync_failed.store(false, Ordering::SeqCst);
+        let synced = complete.load(Ordering::SeqCst);
+        if synced {
+            self.last_sync_ok_ms.store(now_unix_ms(), Ordering::SeqCst);
+        }
+        self.last_sync_failed.store(!synced, Ordering::SeqCst);
         Ok(())
     }
 
@@ -1523,9 +1405,6 @@ impl DaemonFabricRuntime {
         if !matches!(lease.state(), RouterLeaseState::ActiveRouter { .. }) {
             return false;
         }
-        let Ok(mut sync) = self.sync.lock() else {
-            return false;
-        };
         let Ok(mut state) = core.state.lock() else {
             return false;
         };
@@ -1537,9 +1416,7 @@ impl DaemonFabricRuntime {
                 Duration::from_secs(5),
                 lease.voluntary_handoff(
                     &mut state.kernel,
-                    &mut sync,
                     &bounded,
-                    Some(&bounded),
                     Some((&self.node, target)),
                     now_unix_ms(),
                 ),
@@ -1907,7 +1784,15 @@ impl DaemonFabricRuntime {
                 label: String::from("partition_local"),
                 ..LeaseView::default()
             });
+        let (last_direct_sync_ms, failed) = self.sync_health();
         FabricStatus {
+            data_sync: if last_direct_sync_ms.is_some() && !failed {
+                "synced"
+            } else {
+                "waiting_direct"
+            }
+            .to_owned(),
+            last_direct_sync_ms,
             enabled: true,
             logged_in,
             hub_url: Some(config.hub_url),

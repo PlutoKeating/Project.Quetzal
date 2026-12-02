@@ -644,6 +644,11 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     let status_json: serde_json::Value = serde_json::from_str(&status.stdout)?;
     assert_eq!(status_json["fabric"]["enabled"], true);
     assert_eq!(status_json["fabric"]["logged_in"], true);
+    assert_eq!(status_json["fabric"]["data_sync"], "waiting_direct");
+    assert_eq!(
+        status_json["fabric"].get("last_direct_sync_ms"),
+        Some(&serde_json::Value::Null)
+    );
     assert_eq!(status_json["fabric"]["lease"], "witnessed");
     assert!(status_json["fabric"]["witness_epoch"].as_u64().unwrap_or(0) >= 1);
     assert_eq!(status_json["fabric"]["hub_url"], hub.https_url);

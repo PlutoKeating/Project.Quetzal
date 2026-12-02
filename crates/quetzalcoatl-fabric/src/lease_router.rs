@@ -713,9 +713,7 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
     ) -> LeaseNetworkReport {
         let _ = self.demote_if_monotonic_expired();
         let mut uploaded_packs = 0usize;
-        let mut new_cursor = sync_actor.hub_cursor_seq();
-        let mut fetched_packs: Vec<SealedPackfile> = Vec::new();
-        let mut seen_ids: BTreeSet<ArtifactId> = existing_pack_ids.clone();
+        let new_cursor = sync_actor.hub_cursor_seq();
 
         for pack in local_packs {
             if !sync_actor.should_upload(pack.pack_id) {
@@ -729,7 +727,7 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
                 self.classify_hub_unreachable(self.clock.now_millis());
                 return LeaseNetworkReport {
                     outcome: LeaseNetworkOutcome::Unreachable,
-                    fetched_packs,
+                    fetched_packs: Vec::new(),
                     uploaded_packs,
                     new_cursor,
                 };
@@ -738,10 +736,40 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
             uploaded_packs = uploaded_packs.saturating_add(1);
         }
 
-        match sync_backend
-            .fetch_packs_after(agent_id, local_device, new_cursor)
-            .await
-        {
+        let mut report = self
+            .witness_tick(
+                agent_id,
+                local_device,
+                lease_backend,
+                existing_pack_ids,
+                new_cursor,
+                |cursor| sync_backend.fetch_packs_after(agent_id, local_device, cursor),
+            )
+            .await;
+        report.uploaded_packs = uploaded_packs;
+        report
+    }
+
+    /// Reconcile before a lease attempt and again after acquisition. The daemon supplies
+    /// a direct-peer exchange; the witness backend receives only lease metadata.
+    pub async fn witness_tick<F, Fut>(
+        &mut self,
+        agent_id: AgentId,
+        local_device: DeviceId,
+        lease_backend: &dyn LeaseWitnessBackend,
+        existing_pack_ids: &BTreeSet<ArtifactId>,
+        mut new_cursor: u64,
+        fetch: F,
+    ) -> LeaseNetworkReport
+    where
+        F: Fn(u64) -> Fut,
+        Fut: Future<Output = Result<(u64, Vec<SealedPackfile>)>>,
+    {
+        let _ = self.demote_if_monotonic_expired();
+        let mut seen_ids = existing_pack_ids.clone();
+        let mut fetched_packs = Vec::new();
+        let uploaded_packs = 0;
+        match fetch(new_cursor).await {
             Ok((next, packs)) => {
                 new_cursor = next;
                 for p in packs {
@@ -808,10 +836,7 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
                         expires_mono_ms: now_mono.saturating_add(self.effective_local_ttl_ms()),
                     };
                     // 取得新纪元激活前再拉一次增量，杜绝跨纪元漏看幂等令牌。
-                    match sync_backend
-                        .fetch_packs_after(agent_id, local_device, new_cursor)
-                        .await
-                    {
+                    match fetch(new_cursor).await {
                         Ok((next, packs)) => {
                             new_cursor = next;
                             for p in packs {
@@ -937,9 +962,7 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
     pub async fn voluntary_handoff<S: MaterializedStore>(
         &mut self,
         kernel: &mut BlindKernel<S>,
-        sync_actor: &mut SpineSyncActor,
         lease_backend: &dyn LeaseWitnessBackend,
-        sync_backend: Option<&dyn SpineSyncBackend>,
         fabric_and_target: Option<(&FabricNode, EndpointAddr)>,
         local_wall_ms: u64,
     ) -> Result<u64> {
@@ -956,13 +979,6 @@ impl<C: MonotonicClock> FencedLeaseCoordinator<C> {
 
         // 1. 密封最新状态脊柱检查点
         let latest_packs = kernel.spine_mut().seal_checkpoint(None, local_wall_ms)?;
-        if let Some(sb) = sync_backend {
-            for p in &latest_packs {
-                if sb.upload_pack(agent_id, local_dev_id, p).await.is_ok() {
-                    sync_actor.mark_pack_uploaded(p.pack_id);
-                }
-            }
-        }
 
         // 2. 在 Hub 上立即释放当前 witness_epoch
         let _ = lease_backend
