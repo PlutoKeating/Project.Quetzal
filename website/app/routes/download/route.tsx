@@ -20,7 +20,7 @@ import { type Os, messages } from "./i18n";
 
 export function meta({ location }: { location: { pathname: string } }) {
   const m = messages[langFromPath(location.pathname)];
-  return pageMeta(`${m.metaTitle} · Quetzalcoatl`, m.metaDescription);
+  return pageMeta(`${m.metaTitle} · GleanIt`, m.metaDescription);
 }
 
 const PACKAGED: Record<Os, PlatformId[]> = {
@@ -113,7 +113,7 @@ export default function Download() {
           <h1 className="qz-display">
             {m.title.before}
             <span className="qz-wordmark" dir="ltr">
-              Quetzalcoatl
+              GleanIt
             </span>
             {m.title.after}
           </h1>

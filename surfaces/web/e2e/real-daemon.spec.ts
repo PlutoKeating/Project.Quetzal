@@ -65,7 +65,7 @@ test.describe("真实 quetzalcoatld 同源托管", () => {
     // 骨架完整：三栏都在，品牌名、八个入口、出处栏都渲染出来了。
     await expect(page.locator('#app[data-boot="ready"]')).toBeVisible();
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "online");
-    await expect(page.locator(".qz-brand .qz-wordmark")).toHaveText("Quetzalcoatl");
+    await expect(page.locator(".qz-brand .qz-wordmark")).toHaveText("GleanIt");
     await expect(page.locator("nav a")).toHaveCount(8);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(page.locator('[data-role="provenance-lead"]')).not.toBeEmpty();

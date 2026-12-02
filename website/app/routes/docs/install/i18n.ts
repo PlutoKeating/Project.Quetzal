@@ -14,7 +14,7 @@ export const messages: Messages = {
         { kind: "h2", id: "run", step: 1, text: "选一种装法" },
         {
           kind: "p",
-          text: "从安装器、DeepSeek Harness 或源码开始都可以。它们装的是同一个完整 Quetzalcoatl，都会登记并启动守护进程。",
+          text: "从安装器、DeepSeek Harness 或源码开始都可以。它们装的是同一个完整 GleanIt，都会登记并启动守护进程。",
         },
         { kind: "cmd", label: "官方安装器：", head: "Terminal", text: INSTALL_COMMAND },
         {
@@ -33,7 +33,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "在桌面环境里，系统托盘会出现 Quetzalcoatl 的琥珀圆形图标。点击图标打开仪表盘；右键打开同一个菜单。",
+          text: "在桌面环境里，系统托盘会出现 GleanIt 的琥珀圆形图标。点击图标打开仪表盘；右键打开同一个菜单。",
         },
         {
           kind: "table",
@@ -83,7 +83,7 @@ export const messages: Messages = {
         { kind: "h2", id: "run", step: 1, text: "Choose a way to install" },
         {
           kind: "p",
-          text: "Start with the installer, DeepSeek Harness, or source. They all install the same complete Quetzalcoatl and register and start the daemon.",
+          text: "Start with the installer, DeepSeek Harness, or source. They all install the same complete GleanIt and register and start the daemon.",
         },
         { kind: "cmd", label: "Official installer:", head: "Terminal", text: INSTALL_COMMAND },
         {
@@ -102,7 +102,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "On the desktop, Quetzalcoatl's amber circular icon appears in the system tray. Click it to open the dashboard; right-click for the same menu.",
+          text: "On the desktop, GleanIt's amber circular icon appears in the system tray. Click it to open the dashboard; right-click for the same menu.",
         },
         {
           kind: "table",

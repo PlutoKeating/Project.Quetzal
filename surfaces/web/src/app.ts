@@ -35,7 +35,7 @@ export interface AppOptions {
 }
 
 const DEFAULT_RETRY_MS = 4000;
-const TITLE = "Quetzalcoatl";
+const TITLE = "GleanIt";
 
 interface NavSignal {
   /** 入口旁显示的数字；没有数字时只有一个点。 */

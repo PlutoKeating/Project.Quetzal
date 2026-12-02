@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { OpticalLayers, SiteShell } from "./components/SiteShell";
-import { LANGS, type Lang, localized } from "./i18n/core";
+import { GITHUB_RELEASES_API, NPM_PACKAGE } from "@shared/releases";
+import { INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, localized } from "./i18n/core";
 import { officialHubNote } from "./i18n/hub";
 import type { Block, Messages } from "./lib/content";
 import { DOC_NAV, MOVED, NOT_FOUND_PATHS, PAGE_PATHS, isReadingPath, prerenderPaths } from "./lib/pages";
@@ -199,9 +200,18 @@ describe("page shell", () => {
 
   it("marks the brand with the spectrum wordmark in the nav bar, at most twice per page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/class="qz-brand"[^>]*><span class="qz-wordmark">Quetzalcoatl<\/span>/);
+      expect(page.html, page.path).toMatch(/class="qz-brand"[^>]*><span class="qz-wordmark">GleanIt<\/span>/);
       expect(count(page.html, "qz-wordmark"), page.path).toBeLessThanOrEqual(2);
     }
+  });
+
+  it("keeps the names that installed clients and the release pipeline depend on", () => {
+    // 品牌换成 GleanIt，但光学脚本全局名、安装入口、发布 API 与 npm 包名都是兼容契约。
+    expect(INSTALL_COMMAND).toBe("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
+    expect(SITE_ORIGIN).toBe("https://quetzal.plutokeating.beer");
+    expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.Quetzal/releases");
+    expect(NPM_PACKAGE).toBe("@plutokeating/quetzalcoatl");
+    expect(readFileSync(here("./root.tsx"), "utf8")).toContain("QuetzalcoatlOptics");
   });
 });
 
@@ -270,6 +280,7 @@ describe("copy matches the product", () => {
     ["mobile clients", /\biOS\b|\bAndroid\b|\biPhone\b|\biPad\b/i],
     ["a built-in model proxy", /模型代理|model proxy|内置模型/i],
     ["the old product name", /Quetzal(?!coatl)\b(?!\.)/],
+    ["the internal runtime name in public prose", /Quetzalcoatl/],
     ["the old tagline", /主权 Agent 操作系统|sovereign agent OS/i],
   ];
 

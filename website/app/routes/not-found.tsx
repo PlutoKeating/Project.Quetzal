@@ -4,7 +4,7 @@ import { chrome, langFromPath, localized, useLang } from "~/i18n/core";
 
 export function meta({ location }: { location: { pathname: string } }) {
   const t = chrome[langFromPath(location.pathname)];
-  return [{ title: `${t.notFound.metaTitle} · Quetzalcoatl` }, { name: "robots", content: "noindex" }];
+  return [{ title: `${t.notFound.metaTitle} · GleanIt` }, { name: "robots", content: "noindex" }];
 }
 
 /** 这一页只有一件事可做：回到首页。所以白色主按钮在这里。 */

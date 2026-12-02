@@ -19,9 +19,9 @@ export type HomeMessages = {
 };
 
 const zh: HomeMessages = {
-  metaTitle: "Quetzalcoatl · 你的 Agent 的海",
+  metaTitle: "GleanIt · 你的 Agent 的海",
   metaDescription:
-    "Quetzalcoatl 保管你的 Agent 的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的宿主上，让人格与记忆进入每一次对话。",
+    "GleanIt 保管你的 Agent 的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的宿主上，让人格与记忆进入每一次对话。",
   hero: {
     title: "你的 Agent 的海",
     lead: "他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。在你已经在用的宿主每次调用模型之前送进去，调用之后把输出当信号，经独立审查才写回。",
@@ -70,9 +70,9 @@ const zh: HomeMessages = {
 };
 
 const en: HomeMessages = {
-  metaTitle: "Quetzalcoatl · The sea beneath your agent",
+  metaTitle: "GleanIt · The sea beneath your agent",
   metaDescription:
-    "Quetzalcoatl keeps your agent's character, values, relationships and memories: ranked by authority, signed, and living on your devices. It connects to the host you already use and brings character and memory into every conversation.",
+    "GleanIt keeps your agent's character, values, relationships and memories: ranked by authority, signed, and living on your devices. It connects to the host you already use and brings character and memory into every conversation.",
   hero: {
     title: "The sea beneath your agent",
     lead: "Character, values, relationships and memories: ranked by authority, signed, and living on your devices. Sent into the host you already use before every model call. Afterwards the output is treated as a signal, and written back only after independent review.",

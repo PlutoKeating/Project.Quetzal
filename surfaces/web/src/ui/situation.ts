@@ -156,7 +156,7 @@ export function notReadySituation(error: SeaError, retry: () => void): HTMLEleme
     title: "这个守护进程还不提供这一页的内容",
     body: "页面已经连上它，本机握手也通过了，但它不认识这一页要用的读取方法。通常是守护进程的版本比治理面旧。",
     steps: [
-      { title: "升级", text: "把 Quetzalcoatl 升级到最新版本。" },
+      { title: "升级", text: "把 GleanIt 升级到最新版本。" },
       { title: "重启守护进程", text: "在终端先运行 qz down，再运行 qz up。" },
       { title: "回到这里", text: "点「重试」，这一页会重新读取。" },
     ],

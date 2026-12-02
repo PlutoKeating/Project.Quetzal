@@ -14,7 +14,7 @@ export const messages: Record<Lang, IndexMessages> = {
         { kind: "figure", id: "journey" },
         {
           kind: "p",
-          text: "Quetzalcoatl 是你的 Agent 的海：他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的宿主上，让对话带着同一份人格与记忆。",
+          text: "GleanIt 是你的 Agent 的海：他的人格、价值、关系与记忆，带权威等级并签名，跟着你的设备走。它接在你已经在用的宿主上，让对话带着同一份人格与记忆。",
         },
         { kind: "h2", id: "start", text: "现在就开始" },
         { kind: "cmd", label: "在终端里运行：", head: "Terminal", text: INSTALL_COMMAND },
@@ -36,7 +36,7 @@ export const messages: Record<Lang, IndexMessages> = {
         { kind: "figure", id: "journey" },
         {
           kind: "p",
-          text: "Quetzalcoatl is the sea beneath your agent: character, values, relationships and memories, ranked by authority, signed, and living on your devices. It connects to the host you already use, so every conversation carries the same character and memories.",
+          text: "GleanIt is the sea beneath your agent: character, values, relationships and memories, ranked by authority, signed, and living on your devices. It connects to the host you already use, so every conversation carries the same character and memories.",
         },
         { kind: "h2", id: "start", text: "Start now" },
         { kind: "cmd", label: "Run this in a terminal:", head: "Terminal", text: INSTALL_COMMAND },

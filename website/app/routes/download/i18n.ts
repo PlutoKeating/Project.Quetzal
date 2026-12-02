@@ -31,7 +31,7 @@ export type DownloadMessages = {
 
 const zh: DownloadMessages = {
   metaTitle: "下载",
-  metaDescription: "一行命令安装 Quetzalcoatl。安装器先验证签名、再核对内容，最后一步自动接进本机已有的宿主。",
+  metaDescription: "一行命令安装 GleanIt。安装器先验证签名、再核对内容，最后一步自动接进本机已有的宿主。",
   title: { before: "下载 ", after: "" },
   lead: "一行命令。安装器先验证签名，再核对内容，最后一步把它接进本机已有的宿主。",
   os: { linux: "Linux", windows: "Windows" },
@@ -68,7 +68,7 @@ const zh: DownloadMessages = {
 
 const en: DownloadMessages = {
   metaTitle: "Download",
-  metaDescription: "Install Quetzalcoatl with one command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
+  metaDescription: "Install GleanIt with one command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
   title: { before: "Download ", after: "" },
   lead: "One command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
   os: { linux: "Linux", windows: "Windows" },

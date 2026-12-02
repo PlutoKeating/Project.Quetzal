@@ -17,7 +17,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "Codex 会把新装的钩子标为未信任：第一次打开 Codex 时，在 /hooks 里信任 Quetzalcoatl 的钩子。OpenCode 的插件放进它自己的配置目录，由它的后台服务加载，不改你的配置文件。",
+          text: "Codex 会把新装的钩子标为未信任：第一次打开 Codex 时，在 /hooks 里信任 GleanIt 的钩子。OpenCode 的插件放进它自己的配置目录，由它的后台服务加载，不改你的配置文件。",
         },
         {
           kind: "p",
@@ -68,7 +68,7 @@ export const messages: Messages = {
         },
         {
           kind: "p",
-          text: "Codex marks newly installed hooks as untrusted: the first time you open Codex, trust the Quetzalcoatl hooks under /hooks. For OpenCode the plugin goes into its own config directory and its background service loads it, without touching your config file.",
+          text: "Codex marks newly installed hooks as untrusted: the first time you open Codex, trust the GleanIt hooks under /hooks. For OpenCode the plugin goes into its own config directory and its background service loads it, without touching your config file.",
         },
         {
           kind: "p",

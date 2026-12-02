@@ -488,7 +488,7 @@ test.describe("键盘", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator('#app[data-view="memories"]')).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-    await expect(page).toHaveTitle("往事 · Quetzalcoatl");
+    await expect(page).toHaveTitle("往事 · GleanIt");
   });
 
   test("「跳到正文」把焦点交给标题，地址不变", async ({ page }) => {

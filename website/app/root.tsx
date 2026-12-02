@@ -55,7 +55,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </>
         ) : null}
         <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Quetzalcoatl" />
+        <meta property="og:site_name" content="GleanIt" />
         <Meta />
         <Links />
       </head>

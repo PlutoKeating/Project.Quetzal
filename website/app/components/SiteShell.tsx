@@ -69,8 +69,8 @@ function SiteNav() {
   return (
     <header className="qz-nav">
       <div className="qz-nav-inner">
-        <Link to={localized(lang, "/")} className="qz-brand" aria-label="Quetzalcoatl" dir="ltr">
-          <span className="qz-wordmark">Quetzalcoatl</span>
+        <Link to={localized(lang, "/")} className="qz-brand" aria-label="GleanIt" dir="ltr">
+          <span className="qz-wordmark">GleanIt</span>
         </Link>
         <nav className="qz-nav-links" aria-label={t.nav.label}>
           <Link to={docs} aria-current={pathname === docs || pathname.startsWith(`${docs}/`) ? "page" : undefined}>

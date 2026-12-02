@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { navSignals } from "../src/app.js";
 import { ALL_VIEWS, hrefFor, PAGES, parseRoute } from "../src/shell/routes.js";
 import { FakeApi, freshFixture, fullFixture } from "./fake_api.js";
 import { mount, settle } from "./harness.js";
+
+const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
 const EVERY_HASH = ALL_VIEWS.map((view) => hrefFor(view.key));
 
@@ -46,7 +50,7 @@ describe("骨架：三栏各有固定职责", () => {
     ]);
     const brand = ui.q<HTMLAnchorElement>(".qz-brand");
     expect(brand.getAttribute("href")).toBe("#/");
-    expect(brand.querySelector(".qz-wordmark")?.textContent).toBe("Quetzalcoatl");
+    expect(brand.querySelector(".qz-wordmark")?.textContent).toBe("GleanIt");
     expect(brand.getAttribute("aria-current")).toBe("page");
     // 光谱字标只出现这一处。
     expect(ui.all(".qz-wordmark")).toHaveLength(1);
@@ -58,12 +62,12 @@ describe("骨架：三栏各有固定职责", () => {
     expect(ui.q('nav a[data-nav="memories"]').getAttribute("aria-current")).toBe("page");
     expect(ui.all('nav a[aria-current="page"]')).toHaveLength(1);
     expect(ui.q(".qz-brand").hasAttribute("aria-current")).toBe(false);
-    expect(document.title).toBe("往事 · Quetzalcoatl");
+    expect(document.title).toBe("往事 · GleanIt");
     expect(document.activeElement).toBe(ui.q("main h1"));
     expect(ui.q("main h1").textContent).toBe("往事");
 
     await ui.go("#/");
-    expect(document.title).toBe("Quetzalcoatl");
+    expect(document.title).toBe("GleanIt");
     expect(ui.q("main h1").textContent).toBe("Ehecatl");
     expect(document.activeElement).toBe(ui.q("main h1"));
   });
@@ -286,6 +290,29 @@ describe("接口返回错误", () => {
     expect(situation.textContent).toContain("STORAGE_ERROR");
     ui.q<HTMLButtonElement>('[data-role="situation-action"]').click();
     await vi.waitFor(() => expect(ui.all('[data-role="this-device"]')).toHaveLength(1));
+  });
+});
+
+describe("品牌名与兼容标识", () => {
+  it("品牌与页面标题只写 GleanIt", () => {
+    expect(read("../index.html")).toContain("<title>GleanIt</title>");
+    expect(read("../src/app.ts")).toContain('const TITLE = "GleanIt"');
+  });
+
+  it("治理面所有页面都不显示内部代号", async () => {
+    const ui = await mount();
+    for (const hash of EVERY_HASH) {
+      await ui.go(hash);
+      expect(ui.root.textContent ?? "", hash).not.toMatch(/Quetzalcoatl/u);
+    }
+  });
+
+  it("保留 optics 全局名、qz 命令与同源静态资源", () => {
+    expect(read("../src/app.ts")).toContain("globalThis.QuetzalcoatlOptics");
+    expect(read("../src/env.d.ts")).toContain("declare var QuetzalcoatlOptics");
+    expect(read("../index.html")).toContain('src="/assets/optics.js"');
+    expect(read("../src/ui/situation.ts")).toContain("qz up");
+    expect(read("../src/ui/situation.ts")).toContain("qz down");
   });
 });
 

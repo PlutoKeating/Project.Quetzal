@@ -15,5 +15,5 @@ export function pageMeta(title: string, description: string): MetaTag[] {
 /** 文档页的 title / description / OpenGraph；location 由 react-router 注入。 */
 export function docMeta(messages: Messages, location: { pathname: string }): MetaTag[] {
   const m = messages[langFromPath(location.pathname)];
-  return pageMeta(`${m.metaTitle} · Quetzalcoatl`, m.doc.lead);
+  return pageMeta(`${m.metaTitle} · GleanIt`, m.doc.lead);
 }
