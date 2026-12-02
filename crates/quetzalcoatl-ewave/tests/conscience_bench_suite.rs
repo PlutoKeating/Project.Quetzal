@@ -144,6 +144,7 @@ fn make_conscience(root_key: &AccountRootKey, base_ms: u64) -> Result<Conscience
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
 
     let identity = vec![IdentityBlock {
@@ -734,6 +735,7 @@ fn t2_metrics() -> Result<T2Metrics, Box<dyn Error>> {
             source_event_ids: Vec::new(),
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
         valid_from_ms: BASE_MS,
         invalid_at_ms: None,
@@ -998,6 +1000,7 @@ fn untrusted_memory(
             source_event_ids: Vec::new(),
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
     }
 }

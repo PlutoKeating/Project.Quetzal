@@ -245,6 +245,52 @@ pub struct ProvenanceRecord {
     pub source_event_ids: Vec<String>,
     pub model: Option<ModelRef>,
     pub supersedes: Option<String>,
+    /// 这条内容依赖的外部来源对象；删除来源时据此判断能不能安全销毁。
+    #[serde(default)]
+    pub dependencies: Vec<SourceDependency>,
+}
+
+/// 一条内容依赖的外部来源对象（例如 SayIt 的一个会话投影）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceDependency {
+    pub product: String,
+    pub account_hash: Option<String>,
+    pub object_id: String,
+    pub revision: u64,
+    pub snapshot_sha256: Option<String>,
+}
+
+/// 一次来源删除对良知里往事条目的处理计划。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceDeletionPlan {
+    /// 系统派生且只依赖该来源，或混合来源无法拆分：直接销毁。
+    pub erase_memory_ids: Vec<String>,
+    /// 不依赖该来源：保留。
+    pub keep_memory_ids: Vec<String>,
+    /// 用户亲手写下、显式引用了该来源：先问本人。
+    pub needs_confirmation_memory_ids: Vec<String>,
+}
+
+fn is_user_written(entry: &MemoryEntry) -> bool {
+    matches!(entry.provenance.written_by.as_str(), "owner" | "user")
+}
+
+/// 删除来源时按对象匹配，不按修订：同一对象的旧修订同样是这条内容的依赖。
+fn dependency_matches(dependency: &SourceDependency, source: &SourceDependency) -> bool {
+    if dependency.product != source.product || dependency.object_id != source.object_id {
+        return false;
+    }
+    if let Some(account) = &source.account_hash
+        && dependency.account_hash.as_deref() != Some(account.as_str())
+    {
+        return false;
+    }
+    if let Some(snapshot) = &source.snapshot_sha256
+        && dependency.snapshot_sha256.as_deref() != Some(snapshot.as_str())
+    {
+        return false;
+    }
+    true
 }
 
 /// 所有者签署的 `ROOT (100)` 或部署者签署的 `OPERATOR (80)` 受保护指令条目。
@@ -901,6 +947,41 @@ pub struct Conscience {
 }
 
 impl Conscience {
+    /// 规划删除一个外部来源时对往事条目的处置：
+    ///
+    /// - 没有依赖：保留；
+    /// - 系统派生、只依赖该来源：销毁；
+    /// - 系统派生、混合来源无法拆分：整条销毁；
+    /// - 用户亲手写下、显式引用该来源：列入待确认，不自动销毁。
+    ///
+    /// 只匹配 `product` 与 `object_id`；给了账号或快照哈希时再做精确匹配。
+    #[must_use]
+    pub fn plan_source_deletion(&self, source: &SourceDependency) -> SourceDeletionPlan {
+        let mut plan = SourceDeletionPlan::default();
+        for entry in &self.memories {
+            if entry.provenance.dependencies.is_empty() {
+                plan.keep_memory_ids.push(entry.id.clone());
+                continue;
+            }
+            let depends_on_source = entry
+                .provenance
+                .dependencies
+                .iter()
+                .any(|dependency| dependency_matches(dependency, source));
+            if !depends_on_source {
+                plan.keep_memory_ids.push(entry.id.clone());
+            } else if is_user_written(entry) {
+                plan.needs_confirmation_memory_ids.push(entry.id.clone());
+            } else {
+                plan.erase_memory_ids.push(entry.id.clone());
+            }
+        }
+        plan.erase_memory_ids.sort();
+        plan.keep_memory_ids.sort();
+        plan.needs_confirmation_memory_ids.sort();
+        plan
+    }
+
     /// O(N) 物理隔离比对 `ROOT (100)` 与 `OPERATOR (80)` 哈希表与指令集一致性（每次上下文组装前必跑，`§3.2 #2`）。
     pub fn verify_manifest_hashes(&self) -> Result<()> {
         if self.manifest.root_hashes.len() != self.root_directives.len() {

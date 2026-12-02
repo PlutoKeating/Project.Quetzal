@@ -28,6 +28,7 @@ fn prov() -> ProvenanceRecord {
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     }
 }
 

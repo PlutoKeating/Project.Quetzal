@@ -130,6 +130,30 @@ pub struct SayItIngestContext {
     pub merge_options: MergeOptions,
 }
 
+/// 一个 SayIt 来源的唯一键：账号哈希、切片与会话。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SayItSourceKey {
+    pub user_hash: String,
+    pub slice_id: String,
+    pub session_id: String,
+}
+
+/// 来源删除后留下的墓碑：只记标识、最后快照哈希与删除时刻，不携带任何正文。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SayItTombstone {
+    pub key: SayItSourceKey,
+    pub snapshot_sha256: String,
+    pub deleted_at_ms: u64,
+}
+
+/// 一次来源删除的结果：被抹除的节点、被移除的边键与新墓碑。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SayItEraseResult {
+    pub redacted_node_ids: Vec<NodeId>,
+    pub removed_edge_keys: Vec<String>,
+    pub tombstone: SayItTombstone,
+}
+
 const SAYIT_HANDOFF_VERSION: &str = "2.1";
 const SAYIT_SOURCE_META_KEY: &str = "qz_sayit_source";
 const SAYIT_KNOWN_ROLES: [&str; 13] = [
@@ -1211,7 +1235,7 @@ impl SerpentineGraph {
         }
         let new_exclusive_edge_keys = merge_res.added_edge_keys.clone();
 
-        // 账本按来源累计：旧版失效节点/已删边仍要能被 Task 3 的来源删除与红act 枚举到。
+        // 账本按来源累计：旧版失效节点/已删边仍要能被 Task 3 的来源删除与抹除 枚举到。
         // 用插入序 + 去重集合保持确定性，重复合入不会制造重复项。
         let mut exclusive_node_ids: Vec<NodeId> = Vec::new();
         let mut seen_node_ids: BTreeSet<NodeId> = BTreeSet::new();
@@ -1266,4 +1290,164 @@ impl SerpentineGraph {
             merge_result: Some(merge_res),
         })
     }
+
+    /// 删除一个 SayIt 来源：只清账本里能证明属于该来源的边与节点。
+    ///
+    /// 不按 `sessionId` 扫描全图：累计账本里的节点/边键先校验 `qz_sayit_source` 的
+    /// 账号、切片与会话；用户删掉来源后在同一对端点上重建的边不带来源标记，因此保留。
+    /// 仍有有效非来源子节点的分支视为共享分支，正文保留。用户逻辑边指向的来源节点
+    /// 仍会变成无正文墓碑，用户自己的批注节点不受影响。
+    /// 节点只做无正文墓碑（失效 + 清空正文/标签/数据/元数据 + 单位向量），拓扑与主
+    /// 归属边保留，以满足根可达性不变量。
+    pub fn erase_sayit_subtree(
+        &mut self,
+        key: &SayItSourceKey,
+        at_ms: u64,
+    ) -> Result<Option<SayItEraseResult>> {
+        let record_key = (
+            key.user_hash.clone(),
+            key.slice_id.clone(),
+            key.session_id.clone(),
+        );
+        let Some(record) = self.sayit_records.get(&record_key).cloned() else {
+            return Ok(None);
+        };
+
+        self.verify_strict()?;
+        let mut staged = self.clone();
+        let removed_edge_keys =
+            staged.remove_sayit_source_edges(&record.exclusive_edge_keys, key)?;
+        let redacted_node_ids = staged.sayit_redaction_targets(&record, key);
+        staged.redact_nodes(&redacted_node_ids, at_ms)?;
+        staged.sayit_records.remove(&record_key);
+        let tombstone = SayItTombstone {
+            key: key.clone(),
+            snapshot_sha256: record.snapshot_sha256,
+            deleted_at_ms: at_ms,
+        };
+        staged
+            .sayit_tombstones
+            .insert(key.clone(), tombstone.clone());
+        staged.verify_strict()?;
+        *self = staged;
+
+        Ok(Some(SayItEraseResult {
+            redacted_node_ids,
+            removed_edge_keys,
+            tombstone,
+        }))
+    }
+
+    /// 查一个来源的墓碑；没有删除过时返回 `None`。
+    #[must_use]
+    pub fn sayit_tombstone(&self, key: &SayItSourceKey) -> Option<&SayItTombstone> {
+        self.sayit_tombstones.get(key)
+    }
+
+    fn remove_sayit_source_edges(
+        &mut self,
+        keys: &[String],
+        key: &SayItSourceKey,
+    ) -> Result<Vec<String>> {
+        let mut removed = Vec::new();
+        let mut changed = false;
+        for edge_key in keys {
+            let Some(edge) = self.edges.get(edge_key).cloned() else {
+                continue;
+            };
+            if !sayit_source_matches(&edge.meta, key) {
+                continue;
+            }
+            if self.lock_mode(&edge.from).is_some() || self.lock_mode(&edge.to).is_some() {
+                continue;
+            }
+            match edge.kind {
+                EdgeKind::Link => {
+                    self.edges.remove(edge_key);
+                    if let Some(from) = self.nodes.get_mut(&edge.from) {
+                        from.remove_out_link(&edge.to);
+                    }
+                    if let Some(to) = self.nodes.get_mut(&edge.to) {
+                        to.remove_in_link(&edge.from);
+                    }
+                    changed = true;
+                    removed.push(edge_key.clone());
+                }
+                EdgeKind::Hierarchy => {
+                    let is_primary = self
+                        .nodes
+                        .get(&edge.to)
+                        .and_then(|node| node.primary_parent.as_deref())
+                        == Some(edge.from.as_str());
+                    if is_primary {
+                        // 主归属层级边是墓碑拓扑的一部分；删掉会让节点不再能从根到达。
+                        continue;
+                    }
+                    if self.detach_internal(&edge.to, &edge.from, true, false)? {
+                        changed = true;
+                        removed.push(edge_key.clone());
+                    }
+                }
+            }
+        }
+        if changed {
+            self.rebuild()?;
+        }
+        Ok(removed)
+    }
+
+    fn sayit_redaction_targets(
+        &self,
+        record: &SayItSessionRecord,
+        key: &SayItSourceKey,
+    ) -> Vec<NodeId> {
+        let exclusive: BTreeSet<&str> = record
+            .exclusive_node_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut targets = Vec::new();
+        for id in &record.exclusive_node_ids {
+            if id == &self.root_id {
+                continue;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if !sayit_source_matches(&node.meta, key) {
+                continue;
+            }
+            if node.kind == NodeKind::Branch {
+                let has_surviving_child = node.children.iter().any(|child_id| {
+                    let Some(child) = self.nodes.get(child_id) else {
+                        return false;
+                    };
+                    if !child.is_valid() {
+                        return false;
+                    }
+                    let child_is_source = exclusive.contains(child.id.as_str())
+                        && sayit_source_matches(&child.meta, key);
+                    !child_is_source
+                });
+                if has_surviving_child {
+                    continue;
+                }
+            }
+            targets.push(id.clone());
+        }
+        targets
+    }
+}
+
+fn sayit_source_matches(meta: &BTreeMap<String, serde_json::Value>, key: &SayItSourceKey) -> bool {
+    meta.get(SAYIT_SOURCE_META_KEY)
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|source| {
+            source.get("user_hash").and_then(serde_json::Value::as_str)
+                == Some(key.user_hash.as_str())
+                && source.get("slice_id").and_then(serde_json::Value::as_str)
+                    == Some(key.slice_id.as_str())
+                && source.get("session_id").and_then(serde_json::Value::as_str)
+                    == Some(key.session_id.as_str())
+        })
 }

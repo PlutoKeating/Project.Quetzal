@@ -553,6 +553,7 @@ fn default_seed_conscience(root_key: &AccountRootKey, now_ms: u64) -> Result<Con
         source_event_ids: vec![String::from("genesis")],
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
@@ -2735,6 +2736,7 @@ fn absorb_materialized_memory(
             source_event_ids: vec![mm.memory_id.clone()],
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
     });
     let _ = graph.observe(
@@ -2759,6 +2761,7 @@ fn absorb_v1_identity(
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
     let has_block =
         |conscience: &Conscience, id: &str| conscience.identity.iter().any(|b| b.id == id);

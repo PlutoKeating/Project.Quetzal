@@ -13,7 +13,8 @@ use std::path::Path;
 
 use quetzalcoatl_ewave::{
     Authority, Conscience, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
-    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SignalKind,
+    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SignalKind,
+    SourceDeletionPlan, SourceDependency,
 };
 use quetzalcoatl_spine::{MaterializedMemory, MaterializedStore};
 use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
@@ -37,6 +38,18 @@ pub(crate) struct WrittenEntry {
     pub layer: String,
     pub text: String,
     /// 这次改动在脊柱里的序号。
+    pub audit_seq: Option<u64>,
+}
+
+/// 一次来源删除的结果，供拉取报告使用。
+#[allow(dead_code)] // Task 4 的主拉取链路接入后读取报告字段。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SourceEraseOutcome {
+    pub plan: SourceDeletionPlan,
+    pub erased_memory_ids: Vec<String>,
+    pub redacted_node_ids: Vec<String>,
+    pub graph_erased: bool,
+    pub tombstone_snapshot_sha256: Option<String>,
     pub audit_seq: Option<u64>,
 }
 
@@ -253,6 +266,7 @@ impl DaemonMutableState {
                 source_event_ids: vec![String::from(source)],
                 model: None,
                 supersedes: None,
+                dependencies: Vec::new(),
             },
         };
         let written = WrittenEntry {
@@ -313,6 +327,7 @@ impl DaemonMutableState {
             source_event_ids: vec![String::from(source)],
             model: None,
             supersedes: Some(String::from(id)),
+            dependencies: Vec::new(),
         };
         let written = WrittenEntry {
             id: replacement.id.clone(),
@@ -400,6 +415,84 @@ impl DaemonMutableState {
             "本人抹除了一条",
             now_ms,
         )
+    }
+
+    /// 按外部来源删除派生内容：先规划，再清往事，再清图，最后一次性落盘。
+    ///
+    /// 规划规则见 `Conscience::plan_source_deletion`：无依赖保留、系统派生的单源或
+    /// 混合来源销毁、用户亲手写的显式引用进入待确认。任何一步失败都不改变内存里的图，
+    /// 也不写新的图快照；调用方据此不推进游标。
+    #[allow(dead_code)] // Task 4 的主拉取链路会调用它。
+    pub(crate) fn erase_source_projection(
+        &mut self,
+        qz_home: &Path,
+        source: &SourceDependency,
+        sayit_key: Option<&SayItSourceKey>,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<SourceEraseOutcome> {
+        let plan = self.conscience.plan_source_deletion(source);
+        let mut outcome = SourceEraseOutcome {
+            plan: plan.clone(),
+            ..SourceEraseOutcome::default()
+        };
+        if plan.erase_memory_ids.is_empty() && sayit_key.is_none() {
+            return Ok(outcome);
+        }
+
+        let before = self.conscience.clone();
+        let mut staged_graph = self.graph.clone();
+        let mut key_blobs: Vec<String> = Vec::new();
+
+        // 先在副本上删图：失败时还没碰往事与脊柱，直接原样返回。
+        if let Some(key) = sayit_key {
+            match staged_graph.erase_sayit_subtree(key, now_ms) {
+                Ok(Some(result)) => {
+                    outcome.graph_erased = true;
+                    outcome.redacted_node_ids = result.redacted_node_ids;
+                    outcome.tombstone_snapshot_sha256 = Some(result.tombstone.snapshot_sha256);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    return Err(err);
+                }
+            }
+        }
+
+        for id in &plan.erase_memory_ids {
+            if !self.conscience.memories.iter().any(|entry| &entry.id == id) {
+                continue;
+            }
+            self.conscience.memories.retain(|entry| &entry.id != id);
+            if let Err(err) = self.kernel.spine_mut().store_mut().delete_memory(id) {
+                self.conscience = before;
+                return Err(err);
+            }
+            let _ = staged_graph.redact_entry(id, now_ms);
+            key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
+                quetzalcoatl_ewave::journal::SeaLayer::Memory,
+                id,
+            ));
+            outcome.erased_memory_ids.push(id.clone());
+        }
+
+        if outcome.erased_memory_ids.is_empty() && !outcome.graph_erased {
+            return Ok(outcome);
+        }
+
+        outcome.audit_seq =
+            self.commit_sea(before, SEA_ACTOR_OWNER, epoch, "按来源删除派生内容", now_ms)?;
+        self.graph = staged_graph;
+        let DaemonMutableState {
+            ref mut persisted,
+            ref graph,
+            ..
+        } = *self;
+        save_graph_snapshot(qz_home, persisted, graph)?;
+        for blob in key_blobs {
+            crate::sea_sync::queue_remote_key_delete(qz_home, &blob);
+        }
+        Ok(outcome)
     }
 
     /// 撤回一次纠正时用：让被接替的那一条重新生效。

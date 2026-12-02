@@ -5,7 +5,7 @@ use quetzalcoatl_types::{QuetzalcoatlError, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::align::SayItSessionRecord;
+use crate::align::{SayItSessionRecord, SayItSourceKey, SayItTombstone};
 
 pub type NodeId = String;
 
@@ -1188,6 +1188,7 @@ pub struct SerpentineGraph {
     pub(crate) embedder_online: bool,
     pub(crate) pending_reembed: Vec<NodeId>,
     pub(crate) sayit_records: BTreeMap<(String, String, String), SayItSessionRecord>,
+    pub(crate) sayit_tombstones: BTreeMap<SayItSourceKey, SayItTombstone>,
 }
 
 impl Default for SerpentineGraph {
@@ -1246,6 +1247,7 @@ impl Default for SerpentineGraph {
             embedder_online: true,
             pending_reembed: Vec::new(),
             sayit_records: BTreeMap::new(),
+            sayit_tombstones: BTreeMap::new(),
         }
     }
 }
@@ -1321,6 +1323,7 @@ impl SerpentineGraph {
             embedder_online: true,
             pending_reembed: Vec::new(),
             sayit_records: BTreeMap::new(),
+            sayit_tombstones: BTreeMap::new(),
         })
     }
 
@@ -2711,6 +2714,50 @@ impl SerpentineGraph {
             .ok_or_else(|| QuetzalcoatlError::invalid_id("NodeId", format!("未知节点 {id}")))
     }
 
+    /// 抹除一批节点在图里的全部内容：双时态失效、清空文字/标签/附带数据/元数据，
+    /// 向量替换为不带任何信息的同维单位向量。结构（父子关系、时间）保留，图的不变量不受影响。
+    ///
+    /// 根节点与图里不存在的 ID 跳过。返回被处理的节点数。受机械锁保护也照常执行：
+    /// 这是本人发起的销毁，不是模型写入。
+    pub fn redact_nodes(&mut self, ids: &[NodeId], at_ms: u64) -> Result<usize> {
+        let mut count = 0usize;
+        for id in ids {
+            if id == &self.root_id {
+                continue;
+            }
+            let Some(node) = self.nodes.get_mut(id) else {
+                continue;
+            };
+            if node.kind == NodeKind::Root {
+                continue;
+            }
+            if node.time.invalid_at.is_none() {
+                node.time.invalid_at = Some(at_ms);
+            }
+            node.text = None;
+            node.label = None;
+            node.data = serde_json::Value::Null;
+            node.meta.clear();
+            // 向量是文字的词法指纹：保留维度，换成一个不带任何信息的单位向量
+            //（图不接受全零向量）。
+            if let Some(embedding) = node.embedding.as_mut() {
+                embedding.iter_mut().for_each(|x| *x = 0.0);
+                if let Some(first) = embedding.first_mut() {
+                    *first = 1.0;
+                }
+            }
+            node.updated_at = at_ms;
+            count += 1;
+        }
+        if count > 0 {
+            self.pending_reembed
+                .retain(|pending| !ids.iter().any(|id| id == pending));
+            self.updated_at = self.updated_at.max(at_ms);
+            self.rebuild()?;
+        }
+        Ok(count)
+    }
+
     /// 抹除一个条目在图里的全部痕迹：让它的每个版本失效，并清空文字、标签与附带数据。
     ///
     /// 结构（父子关系、时间、聚类统计量）保留，图的不变量不受影响。这是本人抹除时用的，
@@ -2731,31 +2778,10 @@ impl SerpentineGraph {
             })
             .map(|node| node.id.clone())
             .collect();
-        for id in &targets {
-            if let Some(node) = self.nodes.get_mut(id) {
-                if node.time.invalid_at.is_none() {
-                    node.time.invalid_at = Some(at_ms);
-                }
-                node.text = None;
-                node.label = None;
-                node.data = serde_json::Value::Null;
-                node.meta.clear();
-                // 向量是文字的词法指纹：保留维度，换成一个不带任何信息的单位向量
-                //（图不接受全零向量）。
-                if let Some(embedding) = node.embedding.as_mut() {
-                    embedding.iter_mut().for_each(|x| *x = 0.0);
-                    if let Some(first) = embedding.first_mut() {
-                        *first = 1.0;
-                    }
-                }
-                node.updated_at = at_ms;
-            }
+        if targets.is_empty() {
+            return Ok(0);
         }
-        if !targets.is_empty() {
-            self.updated_at = self.updated_at.max(at_ms);
-            self.rebuild()?;
-        }
-        Ok(targets.len())
+        self.redact_nodes(&targets, at_ms)
     }
 
     /// 设置子树机械锁（`read_only` 或 `structure_frozen`）。
@@ -4171,6 +4197,22 @@ impl SerpentineGraph {
             }
         }
 
+        if !self.sayit_tombstones.is_empty() {
+            let mut tombstones: Vec<&SayItTombstone> = self.sayit_tombstones.values().collect();
+            tombstones.sort_by(|a, b| {
+                cmp_utf16(&a.key.user_hash, &b.key.user_hash)
+                    .then_with(|| cmp_utf16(&a.key.slice_id, &b.key.slice_id))
+                    .then_with(|| cmp_utf16(&a.key.session_id, &b.key.session_id))
+            });
+            if let Ok(serialized_tombstones) = serde_json::to_value(&tombstones)
+                && let Some(root_snap) = nodes.iter_mut().find(|n| n.id == self.root_id)
+            {
+                root_snap
+                    .meta
+                    .insert(String::from("qz_sayit_tombstones"), serialized_tombstones);
+            }
+        }
+
         let mut edge_list: Vec<&GraphEdge> = self.edges.values().collect();
         edge_list.sort_by(|a, b| cmp_utf16(&a.key(), &b.key()));
         let edges = edge_list.into_iter().map(GraphEdge::to_snapshot).collect();
@@ -4374,6 +4416,23 @@ impl SerpentineGraph {
                     ),
                     rec,
                 );
+            }
+        }
+
+        // 恢复来源删除墓碑；墓碑只含标识、快照哈希与删除时刻，没有任何正文。
+        let raw_sayit_tombstones = graph
+            .nodes
+            .get_mut(&graph.root_id)
+            .and_then(|root| root.meta.remove("qz_sayit_tombstones"));
+        if let Some(val) = raw_sayit_tombstones {
+            let parsed_tombstones: Vec<SayItTombstone> =
+                serde_json::from_value(val).map_err(|e| QuetzalcoatlError::SerializationError {
+                    detail: format!("EWAVE_SNAPSHOT: 解析 qz_sayit_tombstones 失败: {e}"),
+                })?;
+            for tombstone in parsed_tombstones {
+                graph
+                    .sayit_tombstones
+                    .insert(tombstone.key.clone(), tombstone);
             }
         }
 
