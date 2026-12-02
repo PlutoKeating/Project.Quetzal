@@ -141,12 +141,46 @@ pub struct SayItDeletionReport {
 
 impl SayItDeletionReport {
     fn absorb(&mut self, outcome: &crate::sea_ops::SourceEraseOutcome) {
-        self.erased
-            .extend(outcome.erased_memory_ids.iter().cloned());
-        self.kept
-            .extend(outcome.plan.keep_memory_ids.iter().cloned());
+        // 每个来源的 plan 都包含“全部不依赖它的往事”；多个来源连续删除时不能重复
+        // 追加同一批编号。用集合累计，报告大小只随真实往事数增长。
+        let mut erased: BTreeSet<String> = std::mem::take(&mut self.erased).into_iter().collect();
+        let mut kept: BTreeSet<String> = std::mem::take(&mut self.kept).into_iter().collect();
+        let mut needs: BTreeSet<String> = std::mem::take(&mut self.needs_confirmation)
+            .into_iter()
+            .collect();
+        erased.extend(outcome.erased_memory_ids.iter().cloned());
+        kept.extend(outcome.plan.keep_memory_ids.iter().cloned());
+        needs.extend(outcome.plan.needs_confirmation_memory_ids.iter().cloned());
+        self.erased = erased.into_iter().collect();
+        self.kept = kept.into_iter().collect();
+        self.needs_confirmation = needs.into_iter().collect();
+    }
+
+    /// 旧文本清退不在来源删除桶里重复出现，但要把它从 kept / needs_confirmation 划掉。
+    fn retire_erased(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let removed: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+        self.kept.retain(|id| !removed.contains(id.as_str()));
         self.needs_confirmation
-            .extend(outcome.plan.needs_confirmation_memory_ids.iter().cloned());
+            .retain(|id| !removed.contains(id.as_str()));
+    }
+
+    /// 用拉取结束时的良知对齐三个桶。优先级：erased > needs_confirmation > kept。
+    ///
+    /// - 已销毁的编号不再出现在 kept / needs_confirmation；
+    /// - needs_confirmation 只保留仍存在的往事；
+    /// - kept 只保留仍存在、且没有更优先归属的往事。
+    fn reconcile(&mut self, existing: &BTreeSet<String>) {
+        let erased: BTreeSet<&str> = self.erased.iter().map(String::as_str).collect();
+        self.needs_confirmation
+            .retain(|id| existing.contains(id) && !erased.contains(id.as_str()));
+        let needs: BTreeSet<&str> = self.needs_confirmation.iter().map(String::as_str).collect();
+        self.kept.retain(|id| {
+            existing.contains(id) && !erased.contains(id.as_str()) && !needs.contains(id.as_str())
+        });
+        self.sort_and_dedup();
     }
 
     fn sort_and_dedup(&mut self) {
@@ -320,9 +354,9 @@ fn protocol_error(detail: impl Into<String>) -> QuetzalcoatlError {
 }
 
 /// 旧 Markdown 记忆的一次清退结果。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LegacyRetireOutcome {
-    erased: usize,
+    erased_ids: Vec<String>,
     retained: usize,
 }
 
@@ -378,7 +412,7 @@ impl DaemonMutableState {
         }
         if erase_ids.is_empty() {
             return Ok(LegacyRetireOutcome {
-                erased: 0,
+                erased_ids: Vec::new(),
                 retained: total_sayit,
             });
         }
@@ -389,7 +423,8 @@ impl DaemonMutableState {
         let mut key_blobs: Vec<String> = Vec::new();
         for id in &erase_ids {
             staged_conscience.memories.retain(|entry| &entry.id != id);
-            let _ = staged_graph.redact_entry(id, now_ms);
+            // 抹图失败就整次中止：不能先删良知里的条目、把正文留在图上。
+            staged_graph.redact_entry(id, now_ms)?;
             key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
                 quetzalcoatl_ewave::journal::SeaLayer::Memory,
                 id,
@@ -419,9 +454,15 @@ impl DaemonMutableState {
         for blob in key_blobs {
             crate::sea_sync::queue_remote_key_delete(qz_home, &blob);
         }
+        let retained = self
+            .conscience
+            .memories
+            .iter()
+            .filter(|entry| entry.provenance.written_by == "sayit")
+            .count();
         Ok(LegacyRetireOutcome {
-            erased: erase_ids.len(),
-            retained: total_sayit - erase_ids.len(),
+            erased_ids: erase_ids,
+            retained,
         })
     }
 }
@@ -532,9 +573,8 @@ impl SharedDaemonCore {
                     })?
                     .erase_source_projection(&home, &dependency, Some(key), epoch, now_unix_ms())?;
                 report.deletion.absorb(&outcome);
-                if outcome.graph_erased || !outcome.erased_memory_ids.is_empty() {
-                    report.erased += 1;
-                }
+                // 这个来源在 old_projections 里，重建结果没出现就是清掉了一条旧投影。
+                report.erased += 1;
             }
         }
 
@@ -559,7 +599,17 @@ impl SharedDaemonCore {
                 epoch,
                 now_unix_ms(),
             )?;
+            // 清退可能删掉前面某个来源 plan 里列为 kept 的旧文本；先划掉，再用
+            // 拉取结束时的良知对齐三个桶，避免同一编号同时出现在 erased 与 kept。
+            report.deletion.retire_erased(&legacy.erased_ids);
             report.legacy_retained = legacy.retained;
+            let existing: BTreeSet<String> = guard
+                .conscience
+                .memories
+                .iter()
+                .map(|entry| entry.id.clone())
+                .collect();
+            report.deletion.reconcile(&existing);
         }
 
         report.deletion.sort_and_dedup();

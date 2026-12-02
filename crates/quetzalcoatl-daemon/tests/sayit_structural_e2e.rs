@@ -9,7 +9,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -49,6 +49,8 @@ const SYS_ALPHA_TEXT: &str = "系统派生的 alpha 摘要";
 const USER_ALPHA_TEXT: &str = "我记得 alpha 的要点";
 const SYS_OTHER_TEXT: &str = "其他项目的摘要";
 const SYS_MEM_ONLY_TEXT: &str = "只依赖一个没有图的来源";
+const SYS_CROSS_A_TEXT: &str = "依赖来源 A 的摘要";
+const SYS_CROSS_B_TEXT: &str = "依赖来源 B 的摘要";
 const LEGACY_LATE_TEXT: &str = "迟到的旧 Markdown 正文";
 
 fn fixture_bytes() -> &'static [u8] {
@@ -399,6 +401,22 @@ fn seed_conscience() -> Result<Conscience, Box<dyn Error>> {
                 None,
                 vec![sayit_dependency("ses_mem_only")],
             ),
+            memory(
+                "sys-cross-a",
+                SYS_CROSS_A_TEXT,
+                "agent_reflection",
+                &["arbiter:cross-a"],
+                None,
+                vec![sayit_dependency("ses_cross_a")],
+            ),
+            memory(
+                "sys-cross-b",
+                SYS_CROSS_B_TEXT,
+                "agent_reflection",
+                &["arbiter:cross-b"],
+                None,
+                vec![sayit_dependency("ses_cross_b")],
+            ),
         ],
         focus: FocusConfig::default(),
         grants_given: Vec::new(),
@@ -549,7 +567,7 @@ fn pull_error(client: &IpcClient) -> Result<String, Box<dyn Error>> {
     ))
 }
 
-fn memory_texts(client: &IpcClient) -> Result<Vec<String>, Box<dyn Error>> {
+fn memory_items(client: &IpcClient) -> Result<Vec<Value>, Box<dyn Error>> {
     let response = serde_json::to_value(client.call(&IpcRequest::SeaMemories {
         query: None,
         state: Some(String::from("all")),
@@ -557,13 +575,55 @@ fn memory_texts(client: &IpcClient) -> Result<Vec<String>, Box<dyn Error>> {
         limit: Some(100),
     })?)?;
     assert_eq!(response["kind"], "sea_memories", "{response}");
-    let items = response["data"]["items"]
+    Ok(response["data"]["items"]
         .as_array()
-        .ok_or("往事页缺少 items")?;
-    Ok(items
+        .cloned()
+        .unwrap_or_default())
+}
+
+fn memory_texts(client: &IpcClient) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(memory_items(client)?
         .iter()
         .filter_map(|item| item["text"].as_str().map(String::from))
         .collect())
+}
+
+fn memory_ids(client: &IpcClient) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(memory_items(client)?
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(String::from))
+        .collect())
+}
+
+/// 报告三桶的优先级与最终良知一致：erased 不在良知里，kept / needs 一定在；
+/// 三桶两两不相交。
+fn assert_report_matches_final_state(
+    report: &Value,
+    client: &IpcClient,
+) -> Result<(), Box<dyn Error>> {
+    let erased = string_list(&report["deletion"]["erased"]);
+    let kept = string_list(&report["deletion"]["kept"]);
+    let needs = string_list(&report["deletion"]["needs_confirmation"]);
+    let existing: BTreeSet<String> = memory_ids(client)?.into_iter().collect();
+    for id in &erased {
+        assert!(
+            !existing.contains(id),
+            "erased 编号不得仍在良知里: {id} / {report}"
+        );
+        assert!(!kept.contains(id), "编号同时出现在 erased 与 kept: {id}");
+        assert!(!needs.contains(id), "编号同时出现在 erased 与 needs: {id}");
+    }
+    for id in &kept {
+        assert!(existing.contains(id), "kept 编号必须仍在良知里: {id}");
+        assert!(!needs.contains(id), "编号同时出现在 kept 与 needs: {id}");
+    }
+    for id in &needs {
+        assert!(
+            existing.contains(id),
+            "needs_confirmation 编号必须仍在良知里: {id}"
+        );
+    }
+    Ok(())
 }
 
 fn connection(home: &Path) -> Result<Value, Box<dyn Error>> {
@@ -692,6 +752,11 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
     assert_eq!(first["added"], 1, "{first}");
     assert_eq!(first["cursor"], 1, "{first}");
     assert_eq!(first["legacy_retained"], 2, "{first}");
+    assert_eq!(
+        first["deletion"],
+        json!({ "erased": [], "kept": [], "needs_confirmation": [] }),
+        "纯结构导入不应伪造来源删除报告: {first}"
+    );
 
     let graph = graph_json(&home)?;
     let record = node_with_role(&graph, "record").ok_or("缺少记录分支")?;
@@ -941,6 +1006,88 @@ fn deletion_report_does_not_hide_memory_only_erasure() -> TestResult {
             .any(|text| text == SYS_MEM_ONLY_TEXT),
         "依赖该来源的派生往事必须销毁"
     );
+    assert_report_matches_final_state(&report, &client)?;
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn cross_source_deletions_remove_later_erasures_from_kept() -> TestResult {
+    let root = common::temp_root("sayit_e2e")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    {
+        let mut fake = lock(&state)?;
+        // 一次拉取删两个来源：A 的 plan 会把依赖 B 的往事列为 kept，随后 B 再把它销毁。
+        fake.changes = vec![
+            (2, deleted_for("ses_cross_a", 2)),
+            (3, deleted_for("ses_cross_b", 3)),
+        ];
+        fake.head_rev = 3;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let report = pull_report(&client)?;
+    assert_eq!(report["erased"], 2, "{report}");
+    let erased = string_list(&report["deletion"]["erased"]);
+    let kept = string_list(&report["deletion"]["kept"]);
+    assert!(erased.iter().any(|id| id == "sys-cross-a"), "{report}");
+    assert!(erased.iter().any(|id| id == "sys-cross-b"), "{report}");
+    assert!(
+        !kept
+            .iter()
+            .any(|id| id == "sys-cross-a" || id == "sys-cross-b"),
+        "后一个来源销毁的往事必须从 kept 里划掉: {report}"
+    );
+    assert_report_matches_final_state(&report, &client)?;
+    let texts = memory_texts(&client)?;
+    assert!(!texts.iter().any(|text| text == SYS_CROSS_A_TEXT));
+    assert!(!texts.iter().any(|text| text == SYS_CROSS_B_TEXT));
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn import_and_delete_in_one_pull_reconciles_legacy_kept() -> TestResult {
+    let root = common::temp_root("sayit_e2e")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let sha = register(&state, fixture_bytes())?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![
+            (1, sealed(1, &sha)),
+            (2, deleted_for("ses_unrelated_delete", 2)),
+        ];
+        fake.head_rev = 2;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let report = pull_report(&client)?;
+    assert_eq!(report["added"], 1, "{report}");
+    assert_eq!(report["legacy_retained"], 2, "{report}");
+    let kept = string_list(&report["deletion"]["kept"]);
+    assert!(
+        !kept.iter().any(|id| id == "legacy-alpha"),
+        "同一次拉取里结构导入清退的旧文本不得留在 kept: {report}"
+    );
+    assert!(
+        !memory_texts(&client)?
+            .iter()
+            .any(|text| text == LEGACY_ALPHA_TEXT),
+        "结构导入完整成功后旧文本必须清退"
+    );
+    assert_report_matches_final_state(&report, &client)?;
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);
@@ -1096,6 +1243,7 @@ fn deletion_clears_projection_keeps_independent_annotations_and_does_not_resurre
         memories.iter().any(|text| text == SYS_OTHER_TEXT),
         "依赖别的来源的记忆保留"
     );
+    assert_report_matches_final_state(&removed, &client)?;
 
     // 410 重建只回放旧的 sealed 行，删除行已被清理：墓碑必须挡住复活。
     {
