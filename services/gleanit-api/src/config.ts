@@ -13,8 +13,11 @@ export interface Env {
   /** production 时只认 ALLOWED_HOSTS；localhost 仅在非生产放行。 */
   APP_ENV?: string;
   APP_VERSION?: string;
-  /** 只读发行桶；不能绑定用户数据桶。 */
+  /** 私有发行专桶；不能绑定用户数据桶。三个写能力分别配置 Worker Secret。 */
   RELEASES?: R2Bucket;
+  RELEASE_PUBLISH_TOKEN?: string;
+  RELEASE_WITHDRAW_TOKEN?: string;
+  RELEASE_GC_TOKEN?: string;
 }
 
 export const DEFAULTS = {

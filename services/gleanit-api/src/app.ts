@@ -14,6 +14,7 @@ import { csv, DEFAULTS, type Env } from "./config";
 import { createDevice, getDevices, removeDevice, revoke } from "./devices";
 import { me } from "./me";
 import { releaseResponse } from "./releases";
+import { releaseWriter } from "./release-writer";
 
 export type AppEnv = {
   Bindings: Env;
@@ -120,6 +121,10 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), revoke);
 
   const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);
+  app.all("/api/distribution/v1/writer/*", (c) => {
+    const { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN } = c.env;
+    return releaseWriter(c.req.raw, { RELEASES, RELEASE_PUBLISH_TOKEN, RELEASE_WITHDRAW_TOKEN, RELEASE_GC_TOKEN });
+  });
   app.all("/api/distribution/v1/*", release);
   app.all("/api/releases", release);
   app.all("/api/releases/latest", release);
