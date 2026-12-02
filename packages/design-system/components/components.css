@@ -1503,13 +1503,19 @@ html[dir="rtl"] .qz-rail.is-grid > .qz-cell {
     min-height: 44px;
   }
 
-  /* 复制按钮的盒子本身也要够高；padding 不算点击区。 */
+  /* 复制按钮的盒子本身也要够高；padding 不算点击区。
+     固定最小宽度同时容纳「复制/已复制」与 Copy/Copied，切换标签不回流。 */
   .qz-command-bar .qz-btn-white,
   .qz-btn-copy {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-height: 44px;
+    min-width: 4.5rem;
+  }
+
+  .qz-command-bar .qz-btn-white {
+    padding-inline: 0.65rem;
   }
 
   .qz-section {
@@ -1563,8 +1569,10 @@ html[dir="rtl"] .qz-rail.is-grid > .qz-cell {
     font-size: 0.88rem;
   }
 
+  /* 复制按钮为较长的「已复制/Copied」预留固定宽度；命令字号略收，保证
+     https:// + 主机名仍在同一行，不在域名中间断行。 */
   .qz-cmd-text.is-mono {
-    font-size: 0.82rem;
+    font-size: 0.78rem;
   }
 
   .qz-btn-copy {
