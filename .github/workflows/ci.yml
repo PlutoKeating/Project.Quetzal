@@ -229,6 +229,9 @@ jobs:
       - name: Release manifest gate
         run: bash scripts/tests/gen_sums.test.sh
 
+      - name: Windows installer hook contract
+        run: bash scripts/tests/windows_installer_hooks.test.sh
+
   linux-desktop:
     name: linux-desktop / GTK4 release build + ELF LGPL test
     # 同 rust job：libadwaita >= 1.9 只有 26.04 的软件源满足。

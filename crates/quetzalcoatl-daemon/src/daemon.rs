@@ -59,15 +59,15 @@ use crate::local_ipc::{
 
 #[must_use]
 pub fn resolve_quetzalcoatl_home(explicit: Option<PathBuf>) -> PathBuf {
-    resolve_quetzalcoatl_home_from(explicit, std::env::var_os("QUETZALCOATL_HOME"))
+    resolve_quetzalcoatl_home_with(explicit, |key| std::env::var_os(key))
 }
 
-fn resolve_quetzalcoatl_home_from(
+fn resolve_quetzalcoatl_home_with(
     explicit: Option<PathBuf>,
-    env_home: Option<std::ffi::OsString>,
+    lookup: impl FnOnce(&str) -> Option<std::ffi::OsString>,
 ) -> PathBuf {
     explicit
-        .or_else(|| env_home.map(PathBuf::from))
+        .or_else(|| lookup("QUETZALCOATL_HOME").map(PathBuf::from))
         .unwrap_or_else(default_quetzalcoatl_home)
 }
 
@@ -3312,21 +3312,26 @@ fn contiguous_ack_cursor(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod home_resolution_tests {
-    use super::resolve_quetzalcoatl_home_from;
+    use super::{default_quetzalcoatl_home, resolve_quetzalcoatl_home_with};
     use std::path::PathBuf;
 
     #[test]
-    fn quetzalcoatl_home_env_is_used_unless_an_explicit_home_wins() {
+    fn quetzalcoatl_home_env_is_looked_up_by_its_literal_name() {
         let env_home = PathBuf::from("/tmp/qz-env-home");
         assert_eq!(
-            resolve_quetzalcoatl_home_from(None, Some(env_home.clone().into_os_string())),
+            resolve_quetzalcoatl_home_with(None, |key| {
+                (key == "QUETZALCOATL_HOME").then(|| env_home.clone().into_os_string())
+            }),
             env_home
         );
         assert_eq!(
-            resolve_quetzalcoatl_home_from(
-                Some(PathBuf::from("/tmp/qz-explicit")),
-                Some(env_home.into_os_string())
-            ),
+            resolve_quetzalcoatl_home_with(None, |_| None),
+            default_quetzalcoatl_home()
+        );
+        assert_eq!(
+            resolve_quetzalcoatl_home_with(Some(PathBuf::from("/tmp/qz-explicit")), |_| Some(
+                env_home.into_os_string()
+            )),
             PathBuf::from("/tmp/qz-explicit")
         );
     }

@@ -366,7 +366,8 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     let icon = resources.join("org.quetzalcoatl.Desktop.svg");
     let svg = fs::read_to_string(&icon).expect("缺少图标占位");
     assert!(svg.contains("<svg"));
-    assert!(svg.contains("aria-label"));
+    assert!(svg.contains("aria-label=\"GleanIt"));
+    assert!(!svg.contains("Quetzalcoatl"));
 
     let readme = fs::read_to_string(manifest_dir().join("README.md")).expect("缺少 README");
     for required in [
@@ -389,6 +390,17 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     assert!(!manifest.contains("webkit2gtk"));
     assert!(!manifest.contains("tauri"));
     assert!(!manifest.contains("electron"));
+}
+
+/// 桌面的 --help 是公开说明；品牌名显示 GleanIt，环境变量名保持兼容。
+#[test]
+fn desktop_help_uses_gleanit_home_and_keeps_the_env_var() {
+    let binary = binary();
+    let (ok, help) = run_capture(binary.to_str().expect("desktop 路径"), &["--help"]);
+    assert!(ok, "desktop --help 失败:\n{help}");
+    assert!(help.contains("GleanIt home directory"), "{help}");
+    assert!(help.contains("QUETZALCOATL_HOME"), "{help}");
+    assert!(!help.contains("Quetzalcoatl home directory"), "{help}");
 }
 
 /// 公开界面统一显示 GleanIt；构建目标、环境变量与命名空间等内部标识保持原样。

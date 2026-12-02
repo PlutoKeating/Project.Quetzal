@@ -16,7 +16,7 @@ Usage:
   quetzalcoatl-desktop [OPTIONS]
 
 Options:
-  --home <dir>      Quetzalcoatl home directory (or QUETZALCOATL_HOME)
+  --home <dir>      GleanIt home directory (or QUETZALCOATL_HOME)
   --self-test       Render the window headlessly, print SELF_TEST_OK, then exit
   -V, --version     Print version
   -h, --help        Print this help

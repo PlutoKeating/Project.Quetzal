@@ -437,11 +437,16 @@ jobs:
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/qz-install"
-          # Velopack 会调用 qz.exe --veloapp-install；未实现该钩子时 Setup 可能以非零退出，
-          # 但安装本身已完成。以磁盘布局（含 GleanIt 治理外壳）与 qz 可执行为准。
+          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳转发给 qz.exe，由 qz 登记安装与
+          # 自启任务；arm64 主程序本身就是 qz.exe。Setup 的退出码不再被吞掉。
           set +e
           "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
+          rc=$?
           set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Setup.exe exited $rc"
+            exit "$rc"
+          fi
           test -f "$target/current/qz.exe"
           test -f "$target/current/Quetzalcoatl.App.exe"
           test -f "$target/Update.exe"
@@ -526,7 +531,12 @@ jobs:
           target="$RUNNER_TEMP/qz-install"
           set +e
           "dist/quetzalcoatl-$VERSION-windows-arm64-Setup.exe" --silent --installto "$target"
+          rc=$?
           set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Setup.exe exited $rc"
+            exit "$rc"
+          fi
           test -f "$target/current/qz.exe"
           test -f "$target/Update.exe"
           "$target/current/qz.exe" --version
