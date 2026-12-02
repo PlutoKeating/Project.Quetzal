@@ -126,6 +126,10 @@ for (const file of pages) {
     if ((html.match(/class="qz-btn-white/g) ?? []).length > 1) throw new Error(`postbuild: ${file} has more than one white primary button`);
     if (!/<script src="\/assets\/optics-[\w-]+\.js" defer=""><\/script>/.test(html)) throw new Error(`postbuild: ${file} does not load the optics script`);
     if (/qz chat/.test(html)) throw new Error(`postbuild: ${file} mentions qz chat`);
+    const title = html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? "";
+    if (!title.includes("GleanIt") || title.includes("Quetzalcoatl")) throw new Error(`postbuild: ${file} has the wrong <title> (${title})`);
+    const siteName = html.match(/<meta property="og:site_name" content="([^"]*)"/i)?.[1];
+    if (siteName !== "GleanIt") throw new Error(`postbuild: ${file} has the wrong og:site_name (${siteName})`);
   }
   writeFileSync(file, html);
   touched += 1;
@@ -137,6 +141,10 @@ const assets = readdirSync(join(client, "assets"));
 const optics = assets.find((name) => /^optics-[\w-]+\.js$/.test(name));
 if (!optics || !readFileSync(join(client, "assets", optics)).equals(readFileSync(join(system, "scripts", "optics.js")))) {
   throw new Error("postbuild: the optics script in the build is not the design system's scripts/optics.js");
+}
+const favicon = readFileSync(join(client, "favicon.svg"), "utf8");
+if (!favicon.includes('aria-label="GleanIt"') || favicon.includes("Quetzalcoatl")) {
+  throw new Error("postbuild: favicon.svg does not carry the public GleanIt name");
 }
 for (const font of readdirSync(join(system, "fonts")).filter((name) => name.endsWith(".woff2"))) {
   const stem = font.replace(/\.woff2$/, "");

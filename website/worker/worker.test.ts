@@ -325,6 +325,36 @@ describe("worker: install scripts and headers", () => {
     expect(body).toContain("RELEASE_PUBKEY=");
   });
 
+  it("presents GleanIt as the product and keeps the internal release names", async () => {
+    const env = makeEnv(() => undefined);
+    const res = await run("/install", env);
+    const body = await res.text();
+    for (const line of [
+      "# GleanIt one-line installer for Linux.",
+      'say "GleanIt installer"',
+      'say "GleanIt $VERSION installed."',
+      'say "Removing GleanIt"',
+      "Name=GleanIt",
+      "Description=GleanIt spine daemon (quetzalcoatld)",
+      "Description=GleanIt native system tray",
+    ]) {
+      expect(body, line).toContain(line);
+    }
+    for (const stale of [
+      'say "Quetzalcoatl installer"',
+      'say "Quetzalcoatl $VERSION installed."',
+      'say "Removing Quetzalcoatl"',
+      "Name=Quetzalcoatl",
+      "Description=Quetzalcoatl",
+    ]) {
+      expect(body, stale).not.toContain(stale);
+    }
+    expect(body).toContain('BRAND="quetzalcoatl"');
+    expect(body).toContain("quetzalcoatld.service");
+    expect(body).toContain('REPO="PlutoKeating/Project.Quetzal"');
+    expect(body).toContain("https://github.com/$REPO/releases/download/$TAG");
+  });
+
   it("sets CSP, HSTS, nosniff, Referrer-Policy and Permissions-Policy on every route it owns", async () => {
     const env = makeEnv((url) => {
       if (url.includes("/releases?")) return textResponse("[]");

@@ -22,7 +22,7 @@ import Governance from "./routes/docs/governance/route";
 import { messages as governanceMessages } from "./routes/docs/governance/i18n";
 import InHost from "./routes/docs/in-host/route";
 import { messages as inHostMessages } from "./routes/docs/in-host/i18n";
-import DocsIndex from "./routes/docs/index/route";
+import DocsIndex, { meta as docsMeta } from "./routes/docs/index/route";
 import { messages as indexMessages } from "./routes/docs/index/i18n";
 import Install from "./routes/docs/install/route";
 import { messages as installMessages } from "./routes/docs/install/i18n";
@@ -30,9 +30,10 @@ import SelfHostHub from "./routes/docs/self-host-hub/route";
 import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
 import { messages as trustMessages } from "./routes/docs/trust/i18n";
-import Download from "./routes/download/route";
-import Home from "./routes/home/route";
-import NotFound from "./routes/not-found";
+import Download, { assetActionLabel, meta as downloadMeta } from "./routes/download/route";
+import { messages as downloadMessages } from "./routes/download/i18n";
+import Home, { meta as homeMeta } from "./routes/home/route";
+import NotFound, { meta as notFoundMeta } from "./routes/not-found";
 
 const DOC_PAGES: Record<string, { Page: ComponentType; messages: Messages }> = {
   "/docs": { Page: DocsIndex, messages: indexMessages },
@@ -205,6 +206,33 @@ describe("page shell", () => {
     }
   });
 
+  it("labels the favicon with the public name", () => {
+    const favicon = readFileSync(here("../public/favicon.svg"), "utf8");
+    expect(favicon).toContain('aria-label="GleanIt"');
+    expect(favicon).not.toMatch(/Quetzalcoatl/);
+  });
+
+  it("writes a GleanIt title and og:title on every page family", () => {
+    const families = [
+      homeMeta({ location: { pathname: "/" } }),
+      homeMeta({ location: { pathname: "/en" } }),
+      downloadMeta({ location: { pathname: "/download" } }),
+      downloadMeta({ location: { pathname: "/en/download" } }),
+      docsMeta({ location: { pathname: "/docs" } }),
+      docsMeta({ location: { pathname: "/en/docs" } }),
+      notFoundMeta({ location: { pathname: "/404" } }),
+      notFoundMeta({ location: { pathname: "/en/404" } }),
+    ];
+    for (const tags of families) {
+      const title = tags.flatMap((tag) => ("title" in tag ? [tag.title] : []))[0] ?? "";
+      const og = tags.flatMap((tag) => ("property" in tag && tag.property === "og:title" ? [tag.content] : []))[0] ?? "";
+      expect(title, title).toContain("GleanIt");
+      expect(title, title).not.toContain("Quetzalcoatl");
+      if (og) expect(og, title).toBe(title);
+    }
+    expect(readFileSync(here("./root.tsx"), "utf8")).toContain('<meta property="og:site_name" content="GleanIt" />');
+  });
+
   it("keeps the names that installed clients and the release pipeline depend on", () => {
     // 品牌换成 GleanIt，但光学脚本全局名、安装入口、发布 API 与 npm 包名都是兼容契约。
     expect(INSTALL_COMMAND).toBe("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
@@ -256,6 +284,16 @@ describe("design system hard rules", () => {
     expect(count(home?.html ?? "", 'class="qz-diagram"')).toBeGreaterThanOrEqual(4);
   });
 
+  it("staggers the notes on the dense timeline so they cannot overprint", () => {
+    const docs = pages.find((p) => p.path === "/docs")?.html ?? "";
+    const wide = docs.slice(docs.indexOf('class="site-figure-wide"'), docs.indexOf('class="site-figure-compact"'));
+    const noteYs = [...wide.matchAll(/<text[^>]*\by="(\d+)"[^>]*\bfont-size="12\.5"[^>]*>/g)]
+      .map((m) => Number(m[1]))
+      .filter((y) => y > 100);
+    expect(noteYs).toHaveLength(5);
+    expect(new Set(noteYs).size).toBe(2);
+  });
+
   it("shows a figure or a hairline rail on every page instead of stacking text", () => {
     for (const page of pages.filter((p) => p.kind !== "missing")) {
       const structure = count(page.html, 'class="qz-diagram"') + count(page.html, /class="qz-rail[ "]/g) + count(page.html, "<table");
@@ -303,6 +341,16 @@ describe("copy matches the product", () => {
     for (const phrase of ["人格、价值、关系与记忆", "带权威等级并签名", "跟着你的设备走", "经独立审查才写回", "手边只有四层"]) expect(zh).toContain(phrase);
     const en = pages.find((p) => p.path === "/en")?.text ?? "";
     for (const phrase of ["ranked by authority", "signed", "independent review", "Four places within reach"]) expect(en).toContain(phrase);
+  });
+
+  it("calls a Windows Setup.exe an installer and a tarball an archive", () => {
+    for (const lang of LANGS) {
+      const m = downloadMessages[lang];
+      expect(assetActionLabel("windows-x64", m), lang).toBe(m.windows.installer);
+      expect(assetActionLabel("windows-arm64", m), lang).toBe(m.windows.installer);
+      expect(assetActionLabel("linux-x64", m), lang).toBe(m.release.archive);
+      expect(assetActionLabel("linux-arm64", m), lang).toBe(m.release.archive);
+    }
   });
 
   it("puts the install command in one command bar on the home and download pages", () => {

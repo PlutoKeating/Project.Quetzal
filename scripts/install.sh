@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quetzalcoatl one-line installer for Linux.
+# GleanIt one-line installer for Linux.
 #
 #   curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- [options]
 #
@@ -562,7 +562,7 @@ write_service_linux() {
   mkdir -p "$(dirname "$unit")" || return 1
   {
     printf '[Unit]\n'
-    printf 'Description=Quetzalcoatl spine daemon (quetzalcoatld)\n'
+    printf 'Description=GleanIt spine daemon (quetzalcoatld)\n'
     printf 'Documentation=%s/docs/reference/release-signing\n' "$SITE"
     printf 'After=network-online.target\n\n'
     printf '[Service]\n'
@@ -579,7 +579,7 @@ write_service_linux() {
     local tray_unit="$CONFIG_DIR/systemd/user/quetzalcoatl-tray.service"
     {
       printf '[Unit]\n'
-      printf 'Description=Quetzalcoatl native system tray\n'
+      printf 'Description=GleanIt native system tray\n'
       printf 'ConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n'
       printf '[Service]\n'
       printf 'ExecStart="%s"\n' "$(systemd_escape "$PREFIX/bin/quetzalcoatl-tray")"
@@ -617,7 +617,7 @@ write_desktop_entry() {
   local app="$HOME/.local/share/applications/quetzalcoatl.desktop"
   mkdir -p "$(dirname "$app")" || return 1
   {
-    printf '[Desktop Entry]\nType=Application\nName=Quetzalcoatl\n'
+    printf '[Desktop Entry]\nType=Application\nName=GleanIt\n'
     printf 'Comment=A sovereign, spine-backed agent body\n'
     printf 'Exec=%s/bin/quetzalcoatl-desktop\n' "$PREFIX"
     printf 'Terminal=false\nCategories=Utility;\n'
@@ -675,7 +675,7 @@ do_install() {
   require_tools
 
   say ""
-  say "Quetzalcoatl installer"
+  say "GleanIt installer"
   say "  version  $VERSION"
   say "  platform $OS $ARCH"
   say "  prefix   $PREFIX"
@@ -702,13 +702,13 @@ do_install() {
       warn "the new version did not pass its health check; rolling back"
       restore_backup || die "health check failed and the rollback failed too; your previous binaries were not replaced safely"
       say "  rolled back to the previous version"
-      die "quetzalcoatl $VERSION failed its health check (qz --version); the previous version was restored"
+      die "GleanIt $VERSION failed its health check (qz --version); the previous version was restored"
     fi
     remove_installed_binaries "$TMP/stage"
     if [ "$fresh" = 1 ]; then
-      die "quetzalcoatl $VERSION failed its health check (qz --version); this first install was removed and nothing is active"
+      die "GleanIt $VERSION failed its health check (qz --version); this first install was removed and nothing is active"
     fi
-    die "quetzalcoatl $VERSION failed its health check (qz --version); the files this run wrote were removed"
+    die "GleanIt $VERSION failed its health check (qz --version); the files this run wrote were removed"
   fi
 
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
@@ -719,7 +719,7 @@ do_install() {
   connect_hosts
 
   say ""
-  say "Quetzalcoatl $VERSION installed."
+  say "GleanIt $VERSION installed."
   case ":$PATH:" in
     *":$PREFIX/bin:"*) : ;;
     *) say "Add $PREFIX/bin to PATH." ;;
@@ -771,7 +771,7 @@ purge_guard() {
 
 do_uninstall() {
   local unit="$CONFIG_DIR/systemd/user/quetzalcoatld.service"
-  say "Removing Quetzalcoatl"
+  say "Removing GleanIt"
 
   if [ "${QZ_SKIP_SERVICE:-0}" != 1 ] && have systemctl; then
     systemctl --user disable --now quetzalcoatld.service quetzalcoatl-tray.service >>"${LOG:-/dev/null}" 2>&1 || true

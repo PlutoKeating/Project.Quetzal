@@ -12,11 +12,15 @@ function labelFill(step: Step, weak: boolean | undefined): string {
 }
 
 const hasNotes = (row: Row) => row.steps.some((s) => s.note);
+/** 五步以上的密集行把注脚错开一行，否则相邻注脚会在 1280 宽度上互相压字。 */
+const staggerNotes = (row: Row) => hasNotes(row) && row.steps.length >= 4;
 
 /** 宽版：每行一条横向轨迹。弱化的一行是灰色虚线，主行是白色实线加冰蓝辉光。 */
 function Wide({ id, spec }: { id: string; spec: Spec }) {
-  const w = 760;
-  const heights = spec.rows.map((row) => (hasNotes(row) ? 158 : 140));
+  // 五步的密集轨迹需要更宽的画布，否则英文明细在相邻节点之间就会压字。
+  const w = spec.rows.some(staggerNotes) ? 900 : 760;
+  const end = w - 16;
+  const heights = spec.rows.map((row) => (staggerNotes(row) ? 176 : hasNotes(row) ? 158 : 140));
   const h = heights.reduce((a, b) => a + b, 0);
   const many = spec.rows.length > 1;
   let top = 0;
@@ -27,7 +31,7 @@ function Wide({ id, spec }: { id: string; spec: Spec }) {
         const rowH = heights[r] ?? 140;
         top += rowH;
         const n = row.steps.length;
-        const xs = row.steps.map((_, i) => 24 + (i * 712) / Math.max(1, n - 1));
+        const xs = row.steps.map((_, i) => 24 + (i * (w - 48)) / Math.max(1, n - 1));
         const y = y0 + 84;
         const wobble = [0, -12, 8, -4, 6];
         const ys = row.steps.map((_, i) => (row.weak ? y + (wobble[i % wobble.length] ?? 0) : y));
@@ -51,7 +55,7 @@ function Wide({ id, spec }: { id: string; spec: Spec }) {
               : null}
             <T x={16} y={y0 + 34} size={16} weight={500} fill={row.weak ? ink.support : ink.white}>{row.title}</T>
             {row.meta ? (
-              <T x={744} y={y0 + 34} size={12.5} anchor="end" fill={row.weak ? ink.support : ink.bright} mono>{row.meta}</T>
+              <T x={end} y={y0 + 34} size={12.5} anchor="end" fill={row.weak ? ink.support : ink.bright} mono>{row.meta}</T>
             ) : null}
             {segments.map((s) =>
               row.weak ? <Drift key={s.d} d={s.d} /> : s.later ? <Wire key={s.d} d={s.d} dashed /> : <Trace key={s.d} id={id} d={s.d} />,
@@ -59,14 +63,18 @@ function Wide({ id, spec }: { id: string; spec: Spec }) {
             {row.steps.map((step, i) => {
               const x = xs[i] ?? 0;
               const anchor = i === 0 ? "start" : i === n - 1 ? "end" : "middle";
-              const tx = i === 0 ? 16 : i === n - 1 ? 744 : x;
+              const tx = i === 0 ? 16 : i === n - 1 ? end : x;
               return (
                 <g key={step.label}>
                   <Node x={x} y={ys[i] ?? y} mark={step.mark} />
                   <T x={tx} y={y0 + 120} size={13.5} weight={step.mark === "end" ? 500 : undefined} anchor={anchor} fill={labelFill(step, row.weak)}>
                     {step.label}
                   </T>
-                  {step.note ? <T x={tx} y={y0 + 139} size={12.5} anchor={anchor} fill={ink.secondary}>{step.note}</T> : null}
+                  {step.note ? (
+                    <T x={tx} y={y0 + (staggerNotes(row) && i % 2 === 1 ? 157 : 139)} size={12.5} anchor={anchor} fill={ink.secondary}>
+                      {step.note}
+                    </T>
+                  ) : null}
                 </g>
               );
             })}

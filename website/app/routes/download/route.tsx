@@ -16,7 +16,7 @@ import { CommandBar } from "~/components/CommandBar";
 import { ArrowRight } from "~/components/icons";
 import { INSTALL_COMMAND, langFromPath, localized, useLang } from "~/i18n/core";
 import { pageMeta } from "~/lib/meta";
-import { type Os, messages } from "./i18n";
+import { type DownloadMessages, type Os, messages } from "./i18n";
 
 export function meta({ location }: { location: { pathname: string } }) {
   const m = messages[langFromPath(location.pathname)];
@@ -33,6 +33,11 @@ const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
   "windows-x64": "Windows x64",
   "windows-arm64": "Windows arm64",
 };
+
+/** 名单里的按钮跟随文件类型：Setup.exe 是安装包，tar.gz 才是压缩包。 */
+export function assetActionLabel(platform: PlatformId, m: DownloadMessages): string {
+  return platform.startsWith("windows") ? m.windows.installer : m.release.archive;
+}
 
 /** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
 function windowsSetup(release: Release | undefined, platform: PlatformId = "windows-x64"): ReleaseAsset | undefined {
@@ -204,7 +209,7 @@ export default function Download() {
                     {url ? (
                       <div className="site-cell-action">
                         <a href={url} className="qz-btn-outline" rel="noreferrer noopener">
-                          {m.release.archive}
+                          {assetActionLabel(platform, m)}
                         </a>
                       </div>
                     ) : null}
