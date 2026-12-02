@@ -282,6 +282,8 @@ pub enum SayItIngestStatus {
     IngestedNew,
     DuplicateNoOp,
     RefiledUpdated,
+    /// 来源已留墓碑：重放或 `410` 重建不再导入，正文保持已删除。
+    DeletedSourceSkipped,
 }
 
 #[derive(Clone, Debug)]
@@ -1191,6 +1193,18 @@ impl SerpentineGraph {
             ctx.slice_id.clone(),
             ctx.session_id.clone(),
         );
+        let source_key = SayItSourceKey {
+            user_hash: ctx.sayit_user_hash.clone(),
+            slice_id: ctx.slice_id.clone(),
+            session_id: ctx.session_id.clone(),
+        };
+        if self.sayit_tombstones.contains_key(&source_key) {
+            return Ok(SayItIngestResult {
+                status: SayItIngestStatus::DeletedSourceSkipped,
+                invalidated_node_ids: Vec::new(),
+                merge_result: None,
+            });
+        }
         if let Some(existing) = self.sayit_records.get(&record_key)
             && existing.snapshot_sha256 == ctx.snapshot_sha256
         {
@@ -1358,9 +1372,8 @@ impl SerpentineGraph {
             if !sayit_source_matches(&edge.meta, key) {
                 continue;
             }
-            if self.lock_mode(&edge.from).is_some() || self.lock_mode(&edge.to).is_some() {
-                continue;
-            }
+            // 本人发起的来源删除覆盖机械锁：内容清空与边删除必须一致，
+            // 否则锁住的端点会留下来源正文或来源边。
             match edge.kind {
                 EdgeKind::Link => {
                     self.edges.remove(edge_key);

@@ -11,10 +11,10 @@ use std::error::Error;
 use quetzalcoatl_crypto::AccountRootKey;
 use quetzalcoatl_ewave::{
     AttachOptions, Authority, BranchOptions, Conscience, ConscienceManifest, EdgeKind,
-    EwaveSnapshot, FocusConfig, GraphNode, GraphOptions, LinkOptions, LogicPolarity, MemoryEntry,
-    MemoryKind, MergeOptions, MergeResult, Mutability, NodeId, ObserveOptions, ProvenanceRecord,
-    SayItIngestContext, SayItIngestStatus, SayItSourceKey, SerpentineGraph, SourceDeletionPlan,
-    SourceDependency, TemporalInput,
+    EwaveSnapshot, FocusConfig, GraphNode, GraphOptions, LinkOptions, LockActor, LockMode,
+    LogicPolarity, MemoryEntry, MemoryKind, MergeOptions, MergeResult, Mutability, NodeId,
+    ObserveOptions, ProvenanceRecord, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
+    SerpentineGraph, SourceDeletionPlan, SourceDependency, TemporalInput,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +32,8 @@ const SOURCE_KEY: &str = "qz_sayit_source";
 struct Built {
     snapshot: EwaveSnapshot,
     project_a: NodeId,
+    project_b: NodeId,
+    record: NodeId,
     items: Vec<NodeId>,
 }
 
@@ -157,6 +159,8 @@ fn build_snapshot(
     Ok(Built {
         snapshot,
         project_a: project_a.id,
+        project_b: project_b.id,
+        record: record.id,
         items,
     })
 }
@@ -235,16 +239,15 @@ fn added_ids(merge: &MergeResult) -> Vec<NodeId> {
         .collect()
 }
 
-fn embedded_is_unit(node: &GraphNode) -> bool {
-    match &node.embedding {
-        Some(vector) => {
-            vector
-                .first()
-                .is_some_and(|first| (*first - 1.0).abs() < 1e-12)
-                && vector.iter().skip(1).all(|value| value.abs() < 1e-12)
-        }
-        None => true,
-    }
+fn assert_unit_embedding(node: &GraphNode, vector: &[f64]) {
+    assert!(
+        vector
+            .first()
+            .is_some_and(|first| (*first - 1.0).abs() < 1e-12)
+            && vector.iter().skip(1).all(|value| value.abs() < 1e-12),
+        "节点 {} 向量必须替换为单位向量: {vector:?}",
+        node.id
+    );
 }
 
 fn assert_redacted(graph: &SerpentineGraph, id: &NodeId) -> TestResult {
@@ -256,7 +259,10 @@ fn assert_redacted(graph: &SerpentineGraph, id: &NodeId) -> TestResult {
     assert!(node.label.is_none(), "节点 {id} 标签必须清空");
     assert_eq!(node.data, Value::Null, "节点 {id} 数据必须清空");
     assert!(node.meta.is_empty(), "节点 {id} 元数据必须清空");
-    assert!(embedded_is_unit(node), "节点 {id} 向量必须替换为单位向量");
+    // 没有向量的节点（离线剥离/分支占位）不伪装成单位向量；有向量时必须已替换。
+    if let Some(vector) = &node.embedding {
+        assert_unit_embedding(node, vector);
+    }
     Ok(())
 }
 
@@ -548,6 +554,13 @@ fn tombstone_holds_no_text_labels_or_embeddings_and_hides_from_search() -> TestR
         );
     }
 
+    assert!(
+        source_ids.iter().any(|id| graph
+            .get(id)
+            .and_then(|node| node.embedding.as_ref())
+            .is_some()),
+        "在线来源节点必须至少有一个向量占位供单位向量断言"
+    );
     for id in &source_ids {
         assert_redacted(&graph, id)?;
     }
@@ -592,6 +605,106 @@ fn erasing_the_same_source_twice_is_idempotent() -> TestResult {
         "重复删除不得改写墓碑"
     );
     assert_eq!(first.tombstone, tombstone_after_first);
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn tombstoned_source_is_not_reimported_by_replay_or_rebuild() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_reingest", 62))?;
+    graph
+        .erase_sayit_subtree(&source_key(), ERASE_MS)?
+        .ok_or("首次删除必须返回结果")?;
+    let size_after_erase = graph.size();
+    let json_after_erase = graph.to_json_v2()?;
+    let tombstone_after_erase = graph
+        .sayit_tombstone(&source_key())
+        .cloned()
+        .ok_or("缺少墓碑")?;
+    assert!(
+        !json_after_erase.contains("qz_sayit_records"),
+        "删除后账本不得残留记录"
+    );
+    assert!(!json_after_erase.contains("条目一"));
+
+    // 410 重建或旧游标重放都会再次送来同一来源的快照；墓碑必须挡住。
+    let replay =
+        graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_reingest_rebuilt", 63))?;
+    assert_eq!(
+        replay.status,
+        SayItIngestStatus::DeletedSourceSkipped,
+        "已删除来源不得重新合入"
+    );
+    assert!(replay.merge_result.is_none());
+    assert!(replay.invalidated_node_ids.is_empty());
+    assert_eq!(graph.size(), size_after_erase, "墓碑后图不得新增节点");
+    assert_eq!(
+        graph.to_json_v2()?,
+        json_after_erase,
+        "墓碑后重放不得改变图与墓碑"
+    );
+    assert_eq!(
+        graph.sayit_tombstone(&source_key()),
+        Some(&tombstone_after_erase)
+    );
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn source_owned_edges_are_removed_even_when_an_endpoint_is_locked() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    let ingest =
+        graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_locked_edges", 64))?;
+    let merge = ingest.merge_result.ok_or("缺少 MergeResult")?;
+    let item_0 = mapped(&merge, &built.items[0])?;
+    let item_1 = mapped(&merge, &built.items[1])?;
+    let project_b = mapped(&merge, &built.project_b)?;
+    let record = mapped(&merge, &built.record)?;
+    let link_key = format!("link:{item_0}>{item_1}");
+    let secondary_key = format!("hierarchy:{project_b}>{record}");
+    assert!(graph.edge(&item_0, &item_1, EdgeKind::Link).is_some());
+    assert!(
+        graph
+            .edge(&project_b, &record, EdgeKind::Hierarchy)
+            .is_some(),
+        "来源记录的次级项目归属边必须存在"
+    );
+
+    graph.lock(
+        &item_0,
+        LockMode::ReadOnly,
+        LockActor::Owner,
+        "本人锁住这条来源条目",
+    )?;
+
+    let result = graph
+        .erase_sayit_subtree(&source_key(), ERASE_MS)?
+        .ok_or("首次删除必须返回结果")?;
+    assert!(
+        result.removed_edge_keys.contains(&link_key),
+        "来源逻辑边必须在锁定端点下仍被删除: {:?}",
+        result.removed_edge_keys
+    );
+    assert!(
+        result.removed_edge_keys.contains(&secondary_key),
+        "来源次级层级边必须被删除: {:?}",
+        result.removed_edge_keys
+    );
+    assert!(
+        graph.edge(&item_0, &item_1, EdgeKind::Link).is_none(),
+        "来源逻辑边不得残留"
+    );
+    assert!(
+        graph
+            .edge(&project_b, &record, EdgeKind::Hierarchy)
+            .is_none(),
+        "来源次级层级边不得残留"
+    );
+    assert_redacted(&graph, &item_0)?;
     graph.verify_strict()?;
     Ok(())
 }
@@ -691,6 +804,52 @@ fn a_system_derived_memory_depending_on_the_source_is_erased() -> TestResult {
     let plan = conscience.plan_source_deletion(&source);
     assert_eq!(plan.erase_memory_ids, vec![String::from("mem_derived")]);
     assert!(plan.keep_memory_ids.is_empty());
+    assert!(plan.needs_confirmation_memory_ids.is_empty());
+    Ok(())
+}
+
+#[test]
+fn source_matches_the_object_not_the_snapshot_or_revision() -> TestResult {
+    let source = sayit_dependency(SESSION_ID, Some("sha_v2"));
+    let other_account = SourceDependency {
+        account_hash: Some(String::from("u_someone_else")),
+        ..sayit_dependency(SESSION_ID, Some("sha_v2"))
+    };
+    let conscience = conscience_with(vec![
+        memory(
+            "mem_old_snapshot",
+            "system",
+            vec![sayit_dependency(SESSION_ID, Some("sha_v1"))],
+        ),
+        memory(
+            "mem_no_snapshot",
+            "system",
+            vec![sayit_dependency(SESSION_ID, None)],
+        ),
+        memory(
+            "mem_other_object",
+            "system",
+            vec![sayit_dependency("ses_other", Some("sha_v2"))],
+        ),
+        memory("mem_other_account", "system", vec![other_account]),
+    ])?;
+    let plan = conscience.plan_source_deletion(&source);
+    assert_eq!(
+        plan.erase_memory_ids,
+        vec![
+            String::from("mem_no_snapshot"),
+            String::from("mem_old_snapshot")
+        ],
+        "来源删除按对象匹配；同一对象的旧快照与无快照依赖都必须销毁"
+    );
+    assert_eq!(
+        plan.keep_memory_ids,
+        vec![
+            String::from("mem_other_account"),
+            String::from("mem_other_object")
+        ],
+        "不同对象与不同账号不得被误删"
+    );
     assert!(plan.needs_confirmation_memory_ids.is_empty());
     Ok(())
 }

@@ -951,8 +951,12 @@ pub(crate) fn save_graph_snapshot(
     persisted: &mut PersistedSovereignState,
     graph: &SerpentineGraph,
 ) -> Result<()> {
-    persisted.graph_json_v2 = graph.to_json_v2()?;
-    save_sovereign_state(qz_home, persisted)
+    let previous = std::mem::replace(&mut persisted.graph_json_v2, graph.to_json_v2()?);
+    if let Err(err) = save_sovereign_state(qz_home, persisted) {
+        persisted.graph_json_v2 = previous;
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// 变更事件里的执行者标记。

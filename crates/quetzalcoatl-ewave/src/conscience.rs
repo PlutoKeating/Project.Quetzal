@@ -275,18 +275,14 @@ fn is_user_written(entry: &MemoryEntry) -> bool {
     matches!(entry.provenance.written_by.as_str(), "owner" | "user")
 }
 
-/// 删除来源时按对象匹配，不按修订：同一对象的旧修订同样是这条内容的依赖。
+/// 删除来源时按对象匹配，不按修订或快照：同一对象的旧修订、旧快照同样是这条内容的依赖。
+/// `revision` 与 `snapshot_sha256` 只作为录制下来的元数据，不参与匹配。
 fn dependency_matches(dependency: &SourceDependency, source: &SourceDependency) -> bool {
     if dependency.product != source.product || dependency.object_id != source.object_id {
         return false;
     }
     if let Some(account) = &source.account_hash
         && dependency.account_hash.as_deref() != Some(account.as_str())
-    {
-        return false;
-    }
-    if let Some(snapshot) = &source.snapshot_sha256
-        && dependency.snapshot_sha256.as_deref() != Some(snapshot.as_str())
     {
         return false;
     }
@@ -954,7 +950,8 @@ impl Conscience {
     /// - 系统派生、混合来源无法拆分：整条销毁；
     /// - 用户亲手写下、显式引用该来源：列入待确认，不自动销毁。
     ///
-    /// 只匹配 `product` 与 `object_id`；给了账号或快照哈希时再做精确匹配。
+    /// 只匹配 `product` 与 `object_id`；给了账号时再做精确匹配。修订与快照哈希只作
+    /// 记录，不参与匹配：删除一个对象时，同一对象的旧版本也依赖它。
     #[must_use]
     pub fn plan_source_deletion(&self, source: &SourceDependency) -> SourceDeletionPlan {
         let mut plan = SourceDeletionPlan::default();

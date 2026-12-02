@@ -13,8 +13,8 @@ use std::path::Path;
 
 use quetzalcoatl_ewave::{
     Authority, Conscience, MemoryEntry, MemoryKind, ModelRef, ModelRole, Mutability,
-    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SignalKind,
-    SourceDeletionPlan, SourceDependency,
+    ObserveOptions, Proposal, ProposalStatus, ProvenanceRecord, SayItSourceKey, SerpentineGraph,
+    SignalKind, SourceDeletionPlan, SourceDependency,
 };
 use quetzalcoatl_spine::{MaterializedMemory, MaterializedStore};
 use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
@@ -57,6 +57,23 @@ fn invalid(detail: impl Into<String>) -> QuetzalcoatlError {
     QuetzalcoatlError::StorageError {
         detail: detail.into(),
     }
+}
+
+/// 先落盘暂存图，写成功后才推进内存里的图。
+///
+/// 保存失败时调用方仍持有旧图，下一次重试会重新规划删除；不会出现“内存已经删了、
+/// 磁盘还留着正文、重试却因为记录消失而直接成功”的空档。
+fn persist_staged_graph<F>(
+    live: &mut SerpentineGraph,
+    staged: SerpentineGraph,
+    save: F,
+) -> Result<()>
+where
+    F: FnOnce(&SerpentineGraph) -> Result<()>,
+{
+    save(&staged)?;
+    *live = staged;
+    Ok(())
 }
 
 fn clean_text(text: &str) -> Result<String> {
@@ -441,6 +458,7 @@ impl DaemonMutableState {
         }
 
         let before = self.conscience.clone();
+        let mut staged_conscience = before.clone();
         let mut staged_graph = self.graph.clone();
         let mut key_blobs: Vec<String> = Vec::new();
 
@@ -460,14 +478,15 @@ impl DaemonMutableState {
         }
 
         for id in &plan.erase_memory_ids {
-            if !self.conscience.memories.iter().any(|entry| &entry.id == id) {
+            if !staged_conscience
+                .memories
+                .iter()
+                .any(|entry| &entry.id == id)
+            {
                 continue;
             }
-            self.conscience.memories.retain(|entry| &entry.id != id);
-            if let Err(err) = self.kernel.spine_mut().store_mut().delete_memory(id) {
-                self.conscience = before;
-                return Err(err);
-            }
+            staged_conscience.memories.retain(|entry| &entry.id != id);
+            self.kernel.spine_mut().store_mut().delete_memory(id)?;
             let _ = staged_graph.redact_entry(id, now_ms);
             key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
                 quetzalcoatl_ewave::journal::SeaLayer::Memory,
@@ -480,15 +499,20 @@ impl DaemonMutableState {
             return Ok(outcome);
         }
 
+        // 图先落盘，写成功后才推进内存；写失败时良知与图都保持原样，重试会重新规划。
+        {
+            let DaemonMutableState {
+                ref mut persisted,
+                ref mut graph,
+                ..
+            } = *self;
+            persist_staged_graph(graph, staged_graph, |graph| {
+                save_graph_snapshot(qz_home, persisted, graph)
+            })?;
+        }
+        self.conscience = staged_conscience;
         outcome.audit_seq =
             self.commit_sea(before, SEA_ACTOR_OWNER, epoch, "按来源删除派生内容", now_ms)?;
-        self.graph = staged_graph;
-        let DaemonMutableState {
-            ref mut persisted,
-            ref graph,
-            ..
-        } = *self;
-        save_graph_snapshot(qz_home, persisted, graph)?;
         for blob in key_blobs {
             crate::sea_sync::queue_remote_key_delete(qz_home, &blob);
         }
@@ -605,5 +629,64 @@ impl DaemonMutableState {
             text,
             audit_seq: None,
         }))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod staged_graph_save_tests {
+    use super::persist_staged_graph;
+    use quetzalcoatl_ewave::{GraphOptions, ObserveOptions, SerpentineGraph};
+    use quetzalcoatl_types::QuetzalcoatlError;
+
+    #[test]
+    fn a_failed_graph_save_keeps_the_live_graph_and_retry_persists_the_redaction() {
+        let mut live = SerpentineGraph::new(GraphOptions::default()).expect("图");
+        let observed = live
+            .observe(
+                serde_json::json!({ "role": "fact" }),
+                ObserveOptions {
+                    id: Some(String::from("n_delete")),
+                    text: Some(String::from("要删的正文")),
+                    ..ObserveOptions::default()
+                },
+            )
+            .expect("节点");
+        let mut staged = live.clone();
+        staged
+            .redact_nodes(std::slice::from_ref(&observed.node.id), 10)
+            .expect("抹除节点");
+        let live_before = live.to_json_v2().expect("序列化");
+        let mut disk: Option<String> = None;
+        let mut attempts = 0u32;
+
+        let first = persist_staged_graph(&mut live, staged.clone(), |_graph| {
+            attempts += 1;
+            Err(QuetzalcoatlError::StorageError {
+                detail: String::from("模拟写盘失败"),
+            })
+        });
+        assert!(first.is_err(), "第一次保存必须失败");
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            live.to_json_v2().expect("序列化"),
+            live_before,
+            "保存失败时内存图不得推进"
+        );
+        assert!(disk.is_none(), "失败的保存不得写盘");
+
+        persist_staged_graph(&mut live, staged, |graph| {
+            attempts += 1;
+            disk = Some(graph.to_json_v2()?);
+            Ok(())
+        })
+        .expect("第二次保存应成功");
+        assert_eq!(attempts, 2, "重试必须真的再写一次");
+        let disk = disk.expect("第二次必须落盘");
+        assert!(!disk.contains("要删的正文"), "落盘快照不得残留已删正文");
+        assert!(
+            !live.to_json_v2().expect("序列化").contains("要删的正文"),
+            "成功后才推进内存图"
+        );
     }
 }
