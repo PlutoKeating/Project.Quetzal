@@ -155,8 +155,10 @@ cargo build -p quetzalcoatl-daemon --release   # quetzalcoatld 与 qz
 CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub  # 在 hub/ 目录
 ```
 
-安装脚本的验签、回滚、镜像回退、幂等升级与卸载行为由
-`scripts/tests/install_verify_sig.test.sh` 覆盖；发布清单签名工具是 `scripts/gen-sums.sh`。
+仓库中的候选安装脚本使用新发行端点；**端点上线并通过验收前不要替换线上 `/install`**。
+候选脚本默认选 stable，仅在索引明确记录本架构无包时选 preview；`--channel preview` 直选预览，
+`--version vX.Y.Z` 钉住版本，也允许显式降级。参数、接入限制和后端合同见 [发行说明](docs/RELEASE.md#linux-安装脚本的候选只读合同)。
+验签、渠道选择、回滚、升级与卸载由 `scripts/tests/install_verify_sig.test.sh` 覆盖；签名工具是 `scripts/gen-sums.sh`。
 
 ### 2.0.0 的边界
 

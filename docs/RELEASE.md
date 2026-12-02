@@ -120,7 +120,28 @@ Worker 与下载页共用 `website/shared/releases.ts`：只有同时满足
 ① 至少一个资产名以 `quetzalcoatl-` 开头（本产品品牌，排除同仓库 V1 的 `v1.11.0`）
 ② 带 `SHA256SUMS` + `SHA256SUMS.sig` 的发布才会出现。`pickLatest` 优先最新正式版；
 没有任何正式版时回退到最新预发布版并在 JSON/页面标注 `prerelease: true`。
-因此 `v2.0.0-alpha.1` 在首个稳定版之前也可被 `scripts/install.sh` 的默认 latest 安装。
+现网旧安装脚本使用这个接口。下面的候选脚本不使用它。
+
+### Linux 安装脚本的候选只读合同
+
+**状态：只在本地验证，勿将本分支构建部署到 Pages 或 Worker。** 先实现以下只读接口并验证响应，再切换线上 `/install`。
+唯一正式前缀为 `https://gleanit.plutokeating.beer/api/distribution/v1`。Worker 必须从自己的已发布快照和对象读取；不得请求时回源 GitHub/npm，不返回跳转、HTML、临时外链或客户端可指定的下载 URL。
+
+| GET 路径（前缀之后） | 成功响应 |
+|---|---|
+| `/channels/{stable或preview}/linux-{x64或arm64}` | 200 `text/plain`；严格一行 ASCII：`v1 <channel> linux-<arch> <tag或none>` 加一个 LF，各字段一个空格。例如 `v1 stable linux-arm64 none`。字段须与路径一致。 |
+| `/releases/<tag>/SHA256SUMS` 及同目录 `SHA256SUMS.sig` | 200；同一不可变 tag 的原始签名清单及其 Ed25519 base64 签名。 |
+| `/releases/<tag>/quetzalcoatl-<去v版本>-linux-<arch>.tar.gz` | 200；允许对同一文件续传（206）。返回签名清单中同名文件的原始字节。 |
+
+频道由维护者按发行顺序在索引中指定。首迁分配 stable=`v2.1.5`、preview=`v2.1.6`。`tag` 是 `v` 加三段 SemVer，可带预发布标识，不含 `+` 构建元数据；后缀不决定频道。`none` 仅表示完整发布快照确认该频道当前无本架构包；存储故障、签名/对象不完整或无法读取索引一律返回错误。更新顺序：先发布验签完成的不可变对象，再切换索引。错误（含 404）不能翻译为 `none`。
+
+默认查询 stable，仅在匹配的 `none` 时查询同架构 preview，并在安装前向 stderr 报实际 tag 与原因。`--channel preview` 不尝试 stable。`--version [v]X.Y.Z[-预发布]` 跳过索引，严格按 tag 取三个文件；命令行优先于 `QUETZALCOATL_VERSION`。自动选版不会覆盖已登记的较高版本；要降级须显式钉住目标版本。旧收据跨 prefix 共用，所以升级前会隔离运行目标 `qz --version` 核对收据。缺少 `timeout`、无法创建网络命名空间或收据不符时也须显式钉住。
+
+`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带新旧官网 HTTPS origin（`gleanit.plutokeating.beer` 或 `quetzal.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`QZ_SITE`、`QZ_CN_MIRROR`、`QUETZALCOATL_CN` 不能改源。打包 CI 的 `QZ_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`；清单 tag、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
+
+安装后自动接入会调用第三方宿主 CLI（dsh 可尝试按包名取插件）。仅在隔离外网的 Linux 用户/网络命名空间内执行这个可选步骤；隔离不可用或宿主缺插件时可稍后单独运行 `qz connect`，后者可能访问网络。已启动守护进程的正常运行流量不属于发行下载协议。
+
+后端可复用 `scripts/tests/install_resolution.fixture.sh` 中的响应与请求序列；从仓库根运行 `bash scripts/tests/install_verify_sig.test.sh`。更严格的 Linux 验收运行 `bash scripts/tests/install_network.test.sh`：只启用 loopback，并记录和检查整棵进程树的 IP 目的地（需 unshare、ip、strace）。成功须验签并执行本地安全包的版本检查；索引/传输/验签/摘要错误不得改装、换源或换频道。
 
 ## 5. 验证签名（任何人、不依赖 GitHub 账号）
 
