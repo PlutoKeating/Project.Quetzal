@@ -7,7 +7,7 @@
 GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。tag 示例、资产名、安装路径与
 脚本标识保持现有名称，不因品牌迁移改名。
 
-> 红线：打 tag、推送 tag、创建 Release 都是**维护者**动作。任何自动化都不得代替人工确认
+> 红线：维护者确认并推送新 tag 后，原 run 才获准自动留档。任何自动化都不得代替人工确认
 > `main` 已通过 CI；`release.yml` 本身不做 `git push`。
 
 ## 1. 信任根与所需 Secret
@@ -19,7 +19,7 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。ta
 | 内置公钥（安装器） | `QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8`（raw 32 字节 base64url） |
 | 公钥落点 | `scripts/install.sh`、官网 release-signing 文档 |
 
-- Secret 只注入 `sign` job；该 job 也是唯一拥有 `contents: write` 的 job。
+- Secret 只注入 `sign` job。只有 `publish-github` 获得 `contents: write`；两个发布 job 均不持签名私钥。
 - `scripts/gen-sums.sh` 把 `RELEASE_SIGNING_KEY` 写入 `0600` 临时文件后使用，不打印私钥。
 - **发版前的信任根硬门禁**：`sign` job 先运行 `scripts/check-release-key.sh`，把 Secret 派生
   的 raw-32 公钥与 `scripts/install.sh` 内置的生产公钥逐字比较，不一致立即失败。`gen-sums.sh --check` 只能证明签名没坏，这一步
@@ -35,7 +35,7 @@ GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。ta
 
 1. `main` 的 CI 全绿（见第 7 节矩阵）。
 2. `CHANGELOG.md` 顶部有 `## <version>` 小节；`release.yml` 会把它作为 Release 正文，
-   缺失或为空时 `sign` job 直接失败。
+   缺失或为空时 `publish-github` 失败，不阻塞 R2 目标。
 3. 版本一致性：`Cargo.toml` 的 `[workspace.package] version` 必须与待发版本**完全相等**。
    - 推 tag 时若不相等，`sign` job 直接失败，绝不把 `2.0.0-alpha.1` 的二进制标成 `v2.0.0`。
    - `workflow_dispatch` 演练只告警，并跳过「从 dist 安装」那一步（版本号不同无法通过精确版本检查）。
@@ -64,13 +64,20 @@ git tag -s v2.0.0 -m "Quetzalcoatl 2.0.0"   # 签名 tag；无 GPG 时由维护�
 git push origin v2.0.0                       # 需维护者显式授权
 ```
 
-- `push` tag `v*`：构建 + 签名 + 创建 GitHub Release + 上传资产。版本含 `-`（如
-  `v2.0.0-alpha.1`）时自动以 `--prerelease` 创建，并且 `/api/releases/latest` 仍可解析到它
-  （见第 7 节的官网选择规则）。
+- 仅对新建、不移动的 `v*` tag 构建。维护者应限制 tag 创建者、禁止覆盖和删除。首个 attempt 构建 13 件资产，验签后上传不可覆盖的 `release-bundle`。`publish-github` 和 `publish-r2` 各自只依赖 `sign`，从原 run 按同一个数字 artifact ID 下载；archive digest 不符即失败。两端在消费前均按安装器公钥、源提交、tag、清单和实际文件再验证。GitHub 的 prerelease 标记按版本后缀确定，不参与 R2 渠道选择。
 - `workflow_dispatch`（输入 `version`，例如 `2.0.0`）：同一套构建与签名，**不创建 Release**，
   资产以 `release-bundle` workflow artifact 形式保留 30 天，用于演练。
 - 演练同样需要 `RELEASE_SIGNING_KEY`；没有 Secret 时 `sign` job 会以明确错误失败，
   绝不产出未签名资产。
+
+### 发布失败：只重试原 run 的目标 job
+
+在 Actions 中打开原 run 的失败发布 job，选择 **Re-run this job**（或 `gh run rerun <run-id> --job <job-id>`）。核对 tag、commit、run ID、`sign` 输出的 artifact ID；不新派发 workflow、不重跑所有 job、不从另一个目的地取包。签名包过期（保留 30 天）、签名前失败或无法确认 ID 即停止，由维护者决定后续版本，不移动原 tag。
+
+- GitHub：先建 draft；同名对象只有状态为 uploaded、大小与服务端 SHA-256 全部相符才复用。只补缺失文件，回读确认全部 15 件后再公开。冲突、starter、摘要缺失或应答中断时停止；检查该 release 的资产与原 artifact 后，仅重试 GitHub。脚本不删除或覆盖资产，R2 状态不变。
+- **R2 当前阻塞，不得用此候选打双目标生产 tag**。`scripts/release_producer.py r2-plan` 只在 runner 本地生成 writer 输入；随后的 job 明确失败。没有 writer endpoint、凭据、Worker 部署或 R2 写操作。原 run 重试使用原 workflow，不能靠重试为旧 tag 安装新 writer；须在第一个双目标生产 tag 前接线并验收。
+- Writer 输入：`schemaVersion:1`、`product:gleanit`、`version`（含 v）、`sourceCommit`、`runId`、`artifactId`、`manifestSha256`（原始 `SHA256SUMS` 字节）、`files`。15 个 file 各有 `name`、`key=files/<tag>/<name>`、`size` 和小写十六进制 `sha256`。原签名文本不转码，plan 不作为第 16 个发布对象。run / artifact ID 作追踪，不是凭据或发布序号。
+- 后续已批准的 writer 只能写 GleanIt **独立私有发行桶**。写入必须传 R2 原生 SHA-256；复用对象前核对原生摘要与大小，异字节拒绝覆盖，完整回读核验后才条件更新 `channels.json`。由 writer 分配序号、处理代数竞争和幂等重试，不从 tag 后缀推导槽位。不得使用业务桶、用户桶或 GitHub 作为 R2 的输入；本地 plan 不证明对象或索引已发布。
 
 ## 4. 资产清单（名称稳定，安装器依赖）
 
@@ -88,6 +95,9 @@ git push origin v2.0.0                       # 需维护者显式授权
 | `quetzalcoatl-<version>-windows-x64.zip` | Windows 完整运行时（`Quetzalcoatl.App.exe` 治理外壳、`qz.exe`、`quetzalcoatld.exe`、沙箱包装器、Web 治理面） | Windows 便携使用 |
 | `quetzalcoatl-<version>-windows-x64-Setup.exe` | Velopack per-user 安装器 | Windows 双击安装 |
 | `quetzalcoatl-<version>-windows-x64-full.nupkg` | Velopack 更新包 | 自动更新 |
+| `quetzalcoatl-<version>-windows-arm64.zip` | Windows arm64 便携 CLI 与 tray | Windows arm64 用户 |
+| `quetzalcoatl-<version>-windows-arm64-Setup.exe` | arm64 安装器 | Windows arm64 安装 |
+| `quetzalcoatl-<version>-windows-arm64-full.nupkg` | arm64 更新包 | 自动更新 |
 | `quetzalcoatl-<version>-dsh-bundle.tgz` | 标准 dsh 适配包 | `dsh plugin add` |
 | `SHA256SUMS` | 每个资产一行 `<sha256>  <文件名>`，外加 `commit <40-hex> <tag>` | 安装器、镜像 Worker、人工复核 |
 | `SHA256SUMS.sig` | `SHA256SUMS` 的 Ed25519 签名（base64 文本） | 安装器、人工复核 |
@@ -157,6 +167,8 @@ sha256sum -c "$ASSET.sha256"      # macOS: shasum -a 256 -c "$ASSET.sha256"
 做同一套校验；任何不一致都会让 job 失败。
 
 ## 6. 本地演练（不推送、不建 Release）
+
+只验发布者适配层：`python3 -B scripts/tests/release_producer_test.py -v`（Python ≥ 3.11、OpenSSL）。合成 13 件资产经真实 `gen-sums.sh` 签名，验证 15 件 writer 输入；以本地 GitHub 替身演练上传中断及冲突。它不运行跨平台构建、GitHub Actions 或云端写入。
 
 演练使用与 CI 相同的命令，只把签名密钥换成一次性密钥，产物落在仓库外的临时目录
 （避免 `dist/` 变成脏文件）。
@@ -269,14 +281,7 @@ Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
 1. **安装器自动回滚**：`scripts/install.sh` 在新版本 `qz --version` 健康检查失败时，会用
    `$QUETZALCOATL_HOME/backup/` 恢复上一个版本的 `bin/` 并退出非零；`--uninstall --purge`
    会删除二进制、服务与状态目录。
-2. **撤回错误 Release**：
-   - 先 `gh release edit <tag> --draft`（或删除 Release 资产），避免镜像继续分发；
-   - 重新构建并发布修正版本（`v2.0.1`），不要静默覆盖同版本号的资产——`SHA256SUMS` 的
-     `commit` 行会让旧清单与新源码对不上；
-   - 若必须重传同 tag（仅限 tag 尚未被用户广泛缓存，且维护者二次确认），
-     `release.yml` 的 `gh release upload --clobber` 会复用同一 tag，但必须在 Release 正文
-     里写明重传原因与旧的 `SHA256SUMS` 指纹。
+2. **内容有误**：停止发布，由维护者批准修正版新 tag。保留 GitHub 已发布资产，不在失败恢复中删除、覆盖或重签。R2 撤回属于 writer 的独立授权动作。
 3. **密钥疑似泄露**：立即停止发版，按第 1 节同步轮换公钥与 Secret，发布安全公告；旧版本
    仍可用旧公钥验证，但不再接受新签名。
-4. **镜像缓存**：官网 Worker 以 GitHub Release 的 digest 为准；撤回 Release 后镜像会在下一次
-   同步失败并停止提供该版本，不需要手工清缓存。
+4. **两端独立**：GitHub 留档成功或失败均不代表 R2 渠道已切换、已撤回或已清理缓存。按目标分别取得回读证据。
