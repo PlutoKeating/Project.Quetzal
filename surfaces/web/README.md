@@ -1,6 +1,6 @@
 # `surfaces/web` — 治理面（Web）
 
-Quetzalcoatl 唯一的自有界面在浏览器里的落地。它只做两件事：**看**和**签**。没有输入框，没有「和他聊聊」——想聊，去宿主。
+GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**看**和**签**。没有输入框，没有「和他聊聊」——想聊，去宿主。
 
 规范在 [`docs/GOVERNANCE_SURFACE.md`](../../docs/GOVERNANCE_SURFACE.md)：用户来这里要什么、三栏版面、每一页的结构、与守护进程的接口。视觉语言只有一份，在 [`packages/design-system`](../../packages/design-system)；这里不带任何样式，也不重述数值。
 

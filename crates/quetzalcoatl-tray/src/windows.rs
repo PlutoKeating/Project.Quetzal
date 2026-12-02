@@ -18,7 +18,7 @@ pub struct WindowsTray {
     #[nwg_resource(source_bin: Some(include_bytes!("../resources/quetzalcoatl.ico")))]
     icon: nwg::Icon,
 
-    #[nwg_control(icon: Some(&data.icon), tip: Some("Quetzalcoatl"))]
+    #[nwg_control(icon: Some(&data.icon), tip: Some("GleanIt"))]
     #[nwg_events(MousePressLeftUp: [WindowsTray::open], OnContextMenu: [WindowsTray::show_menu])]
     tray: nwg::TrayNotification,
 

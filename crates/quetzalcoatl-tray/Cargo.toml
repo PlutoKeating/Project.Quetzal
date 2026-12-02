@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Quetzalcoatl 的原生系统托盘：Linux StatusNotifierItem，Windows Win32。"
+description = "GleanIt 的原生系统托盘：Linux StatusNotifierItem，Windows Win32。"
 
 [lints]
 workspace = true

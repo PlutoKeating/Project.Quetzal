@@ -70,7 +70,7 @@ impl Tray for LinuxTray {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: String::from("Quetzalcoatl"),
+            title: String::from("GleanIt"),
             description: status_text(self.online),
             ..Default::default()
         }

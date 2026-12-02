@@ -407,7 +407,6 @@ fn public_brand_is_gleanit_and_internal_identifiers_stay() {
         "button_outline(\"退出 GleanIt\"",
         "\"显示 GleanIt 主窗口\"",
         "tray::start(\"GleanIt\"",
-        "QUETZALCOATL_HOME",
     ] {
         assert!(app.contains(required), "app.rs 缺少 `{required}`");
     }

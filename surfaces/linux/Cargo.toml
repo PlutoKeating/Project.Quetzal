@@ -1,6 +1,6 @@
 [package]
 name = "quetzalcoatl-desktop"
-description = "Quetzalcoatl V2 Linux 纯原生 GTK4 + 动态 libadwaita 治理面（只看和签）与托盘客户端"
+description = "GleanIt V2 Linux 纯原生 GTK4 + 动态 libadwaita 治理面（只看和签）与托盘客户端"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

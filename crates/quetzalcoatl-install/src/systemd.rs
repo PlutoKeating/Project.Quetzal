@@ -22,7 +22,7 @@ fn systemd_quote(path: &Path) -> Result<String, InstallError> {
 
 fn daemon_unit(daemon: &Path, qz_home: &Path) -> Result<String, InstallError> {
     Ok(format!(
-        "[Unit]\nDescription=Quetzalcoatl local daemon\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=GleanIt local daemon\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
         systemd_quote(daemon)?,
         systemd_quote(qz_home)?
     ))
@@ -30,7 +30,7 @@ fn daemon_unit(daemon: &Path, qz_home: &Path) -> Result<String, InstallError> {
 
 fn tray_unit(tray: &Path, qz_home: &Path) -> Result<String, InstallError> {
     Ok(format!(
-        "[Unit]\nDescription=Quetzalcoatl native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=GleanIt native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS\n\n[Service]\nExecStart={}\nEnvironment=QUETZALCOATL_HOME={}\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
         systemd_quote(tray)?,
         systemd_quote(qz_home)?
     ))

@@ -24,7 +24,7 @@ Usage:
 Options:
   --spec <json_path>          Load SandboxExecSpec JSON (or set QUETZALCOATL_SANDBOX_SPEC / QUETZALCOATL_SANDBOX_SPEC_JSON)
   --workspace <dir>           Workspace directory (or QUETZALCOATL_SANDBOX_WORKSPACE; defaults to cwd)
-  --home <dir>                Quetzalcoatl home directory (or QUETZALCOATL_HOME)
+  --home <dir>                GleanIt home directory (or QUETZALCOATL_HOME)
   --clean-room                Mount workspace strictly read-only and isolate network
   --verifier-suite <dir>      Mount kernel-locked verifier suite directory read-only
   --isolated-net              Isolate network namespace

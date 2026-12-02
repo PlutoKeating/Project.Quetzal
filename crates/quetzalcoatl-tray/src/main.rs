@@ -15,12 +15,12 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     if let Err(error) = linux::run() {
-        eprintln!("Quetzalcoatl 托盘未启动：{error}");
+        eprintln!("GleanIt 托盘未启动：{error}");
     }
     #[cfg(windows)]
     if let Err(error) = windows::run() {
-        eprintln!("Quetzalcoatl 托盘未启动：{error}");
+        eprintln!("GleanIt 托盘未启动：{error}");
     }
     #[cfg(not(any(target_os = "linux", windows)))]
-    eprintln!("Quetzalcoatl 托盘目前只支持 Linux 与 Windows");
+    eprintln!("GleanIt 托盘目前只支持 Linux 与 Windows");
 }

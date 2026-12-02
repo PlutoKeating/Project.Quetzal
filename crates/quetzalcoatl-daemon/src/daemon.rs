@@ -59,8 +59,15 @@ use crate::local_ipc::{
 
 #[must_use]
 pub fn resolve_quetzalcoatl_home(explicit: Option<PathBuf>) -> PathBuf {
+    resolve_quetzalcoatl_home_from(explicit, std::env::var_os("QUETZALCOATL_HOME"))
+}
+
+fn resolve_quetzalcoatl_home_from(
+    explicit: Option<PathBuf>,
+    env_home: Option<std::ffi::OsString>,
+) -> PathBuf {
     explicit
-        .or_else(|| std::env::var_os("QUETZALCOATL_HOME").map(PathBuf::from))
+        .or_else(|| env_home.map(PathBuf::from))
         .unwrap_or_else(default_quetzalcoatl_home)
 }
 
@@ -3300,6 +3307,29 @@ fn contiguous_ack_cursor(
         cursor = event.cursor;
     }
     cursor
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod home_resolution_tests {
+    use super::resolve_quetzalcoatl_home_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn quetzalcoatl_home_env_is_used_unless_an_explicit_home_wins() {
+        let env_home = PathBuf::from("/tmp/qz-env-home");
+        assert_eq!(
+            resolve_quetzalcoatl_home_from(None, Some(env_home.clone().into_os_string())),
+            env_home
+        );
+        assert_eq!(
+            resolve_quetzalcoatl_home_from(
+                Some(PathBuf::from("/tmp/qz-explicit")),
+                Some(env_home.into_os_string())
+            ),
+            PathBuf::from("/tmp/qz-explicit")
+        );
+    }
 }
 
 #[cfg(test)]

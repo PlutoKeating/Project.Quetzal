@@ -529,8 +529,9 @@ fn linux_units_cover_daemon_and_tray_without_touching_systemctl() {
             .exists()
     );
     assert!(service.contains("\\\"") || service.contains("bin dir"));
+    assert!(service.contains("Description=GleanIt local daemon"));
     let tray_service = std::fs::read_to_string(dir.join("systemd/user/quetzalcoatl-tray.service"))
         .expect("tray unit");
-    assert!(tray_service.contains("[Unit]\nDescription=Quetzalcoatl native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
+    assert!(tray_service.contains("[Unit]\nDescription=GleanIt native system tray\nConditionEnvironment=DBUS_SESSION_BUS_ADDRESS"));
     assert!(tray_service.contains("Environment=QUETZALCOATL_HOME="));
 }

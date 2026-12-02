@@ -11,11 +11,13 @@ pub enum TrayAction {
     QuitTray,
 }
 
+pub const DISPLAY_NAME: &str = "GleanIt";
+
 pub fn status_text(online: bool) -> String {
     if online {
-        String::from("Quetzalcoatl · 守护进程正在运行")
+        format!("{DISPLAY_NAME} · 守护进程正在运行")
     } else {
-        String::from("Quetzalcoatl · 守护进程未运行")
+        format!("{DISPLAY_NAME} · 守护进程未运行")
     }
 }
 

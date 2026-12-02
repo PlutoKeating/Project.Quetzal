@@ -30,7 +30,7 @@ use quetzalcoatl_sandbox::SandboxCommand;
 use quetzalcoatl_spine::ZipExportOptions;
 use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
 
-const VERSION_BANNER: &str = concat!("qz (Quetzalcoatl CLI) ", env!("CARGO_PKG_VERSION"));
+const VERSION_BANNER: &str = concat!("qz (GleanIt CLI) ", env!("CARGO_PKG_VERSION"));
 
 const USAGE_TEXT: &str = "\
 Usage:
@@ -1862,7 +1862,7 @@ fn run_connect(args: &[String]) -> Result<()> {
     if undo {
         if let Some(target) = &claude {
             disconnect_claude_code(target)?;
-            println!("已从 Claude Code 撤下。它的配置里不再有 Quetzalcoatl 的任何东西。");
+            println!("已从 Claude Code 撤下。它的配置里不再有 GleanIt 的任何东西。");
         }
         if let Some(target) = &codex {
             quetzalcoatl_daemon::host_connect_codex::disconnect_codex(target)?;
@@ -1874,7 +1874,7 @@ fn run_connect(args: &[String]) -> Result<()> {
         }
         if let Some(target) = &dsh {
             quetzalcoatl_daemon::host_connect_dsh::disconnect_dsh(target)?;
-            println!("已从 DeepSeek Harness 撤下。它的 profile 里不再有 Quetzalcoatl。");
+            println!("已从 DeepSeek Harness 撤下。它的 profile 里不再有 GleanIt。");
         }
         return Ok(());
     }
@@ -1910,7 +1910,7 @@ fn run_connect(args: &[String]) -> Result<()> {
             Ok(()) => {
                 println!("已接上 Codex。");
                 println!(
-                    "  第一次打开 Codex 时，在 /hooks 里信任 Quetzalcoatl 的钩子；工具通道不需要这一步"
+                    "  第一次打开 Codex 时，在 /hooks 里信任 GleanIt 的钩子；工具通道不需要这一步"
                 );
             }
             Err(err) => println!(

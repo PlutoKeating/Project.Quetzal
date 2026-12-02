@@ -1,6 +1,6 @@
 # Linux 治理面（`surfaces/linux`）
 
-`quetzalcoatl-desktop` 是 Quetzalcoatl 在 Linux 上的原生治理面：GTK4 + 动态链接 `libadwaita-1`。
+`quetzalcoatl-desktop` 是 GleanIt 在 Linux 上的原生治理面：GTK4 + 动态链接 `libadwaita-1`。
 它只做治理，不做聊天：没有对话输入框，也没有自建 agent 循环。
 
 ## 1. 九页

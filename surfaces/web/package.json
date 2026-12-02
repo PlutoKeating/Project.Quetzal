@@ -3,7 +3,7 @@
   "version": "2.1.6",
   "private": true,
   "type": "module",
-  "description": "Quetzalcoatl 治理面（Web）：只有看和签",
+  "description": "GleanIt 治理面（Web）：只有看和签",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=22"

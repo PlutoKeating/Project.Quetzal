@@ -19,7 +19,7 @@ Usage:
   quetzalcoatld [OPTIONS]
 
 Options:
-  --home <dir>                Quetzalcoatl home directory (or QUETZALCOATL_HOME)
+  --home <dir>                GleanIt home directory (or QUETZALCOATL_HOME)
   --ipc-addr <ip:port>        Loopback IPC bind address (default 127.0.0.1:0)
   --gateway-addr <ip:port>    Loopback LLM gateway bind address (default 127.0.0.1:0)
   --upstream-url <url>        Override upstream LLM base URL

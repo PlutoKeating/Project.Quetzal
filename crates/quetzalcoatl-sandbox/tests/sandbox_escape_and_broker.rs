@@ -1361,6 +1361,14 @@ fn regression_important_4_agents_md_full_spelling_env_and_headers_enforced() -> 
         !help_text.contains("QZ_SANDBOX_"),
         "CLI --help 不得包含违反 AGENTS.md §2 的 QZ_SANDBOX_ 简写: {help_text}"
     );
+    assert!(
+        help_text.contains("GleanIt home directory") && help_text.contains("QUETZALCOATL_HOME"),
+        "沙箱 CLI 的 --home 说明必须使用 GleanIt 并保留 QUETZALCOATL_HOME: {help_text}"
+    );
+    assert!(
+        !help_text.contains("Quetzalcoatl home directory"),
+        "沙箱 CLI 不得继续显示旧产品名: {help_text}"
+    );
 
     // 2. NamedPipe 端点校验全拼前缀且在非 Windows 宿主返回清晰平台不支持错误
     let broker = CredentialBroker::new();
