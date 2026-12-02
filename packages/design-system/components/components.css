@@ -1503,6 +1503,15 @@ html[dir="rtl"] .qz-rail.is-grid > .qz-cell {
     min-height: 44px;
   }
 
+  /* 复制按钮的盒子本身也要够高；padding 不算点击区。 */
+  .qz-command-bar .qz-btn-white,
+  .qz-btn-copy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
   .qz-section {
     padding: var(--qz-section-pad-compact) 0;
   }
