@@ -1,5 +1,5 @@
 // Host 与 CORS 是两道独立边界：Host 决定请求能到哪个产品，CORS 决定哪些网页能读响应。
-// 生产只接受 ALLOWED_HOSTS；localhost/127.0.0.1 仅在 APP_ENV != production 时放行。
+// 生产只接受 ALLOWED_HOSTS；localhost/127.0.0.1 仅在 APP_ENV 显式为 development 时放行。
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -40,10 +40,20 @@ describe("Host allowlist", () => {
     }
   });
 
-  it("开发环境放行 localhost，但仍拒绝其他域名", async () => {
+  it("显式 development 放行 localhost，但仍拒绝其他域名", async () => {
     expect((await call(development, "http://localhost:8787/health")).status).toBe(200);
     expect((await call(development, "http://127.0.0.1:8787/health")).status).toBe(200);
     expect((await call(development, "https://evil.example/health")).status).toBe(403);
+  });
+
+  it("APP_ENV 缺失或不是 development 时拒绝 loopback，不能靠默认值放行", async () => {
+    const unset = { ALLOWED_HOSTS: production.ALLOWED_HOSTS } as unknown as Env;
+    for (const env of [unset, { ...production, APP_ENV: "staging" } as Env, { ...production, APP_ENV: "" } as Env]) {
+      expect((await call(env, "http://localhost:8787/health")).status).toBe(403);
+      expect((await call(env, "http://127.0.0.1:8787/health")).status).toBe(403);
+      // 显式白名单域名仍然可用。
+      expect((await call(env, "https://gleanit.plutokeating.beer/health")).status).toBe(200);
+    }
   });
 
   it("Host 头优先于 URL；host[:port] 精确解析，userinfo 与非法端口拒绝", async () => {
@@ -116,5 +126,7 @@ describe("wrangler 配置", () => {
     expect(config).toMatch(/"APP_ENV":\s*"production"/);
     expect(config).toMatch(/"ALLOWED_HOSTS":\s*"gleanit\.plutokeating\.beer,quetzal\.plutokeating\.beer"/);
     expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer,https:\/\/quetzal\.plutokeating\.beer"/);
+    expect(config).toMatch(/"workers_dev":\s*false/);
+    expect(config).toMatch(/"preview_urls":\s*false/);
   });
 });

@@ -17,7 +17,7 @@ export type EventOptions = {
 
 export interface FakeIssuer {
   issuer: string;
-  signAccess(sub: string, scopes?: string[], clientId?: string): Promise<string>;
+  signAccess(sub: string, scopes?: string[], clientId?: string, audience?: string): Promise<string>;
   signEvent(options?: EventOptions): Promise<string>;
   otherEventKey: CryptoKey;
   close(): Promise<void>;
@@ -62,13 +62,19 @@ export async function startFakeIssuer(): Promise<FakeIssuer> {
   return {
     issuer,
     otherEventKey: otherEvent.privateKey,
-    async signAccess(sub, scopes = ["gleanit.devices.read", "gleanit.devices.write"], clientId = "gleanit-runtime") {
-      return new SignJWT({ sub, client_id: clientId, scp: scopes })
+    async signAccess(
+      sub,
+      scopes = ["gleanit.devices.read", "gleanit.devices.write"],
+      clientId = "gleanit-runtime",
+      audience?: string,
+    ) {
+      let jwt = new SignJWT({ sub, client_id: clientId, scp: scopes })
         .setProtectedHeader({ alg: "RS256", kid: "access" })
         .setIssuer(`${issuer}/`)
         .setIssuedAt()
-        .setExpirationTime("1h")
-        .sign(access.privateKey);
+        .setExpirationTime("1h");
+      if (audience) jwt = jwt.setAudience(audience);
+      return jwt.sign(access.privateKey);
     },
     async signEvent(options = {}) {
       const sub = options.sub ?? "user-1";

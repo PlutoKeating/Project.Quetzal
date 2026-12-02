@@ -1,5 +1,6 @@
 // 设备登记 API：按 CausallyID sub 隔离，只存设备 ID、平台、公钥与显示名。
-// 任何未知字段（payload/content/body/…）在写入前拒绝；活跃设备上限 16（ADR-020）。
+// 请求体按字节流限长；任何未知字段（payload/content/body/…）在写入前拒绝。
+// 活跃设备上限 16（ADR-020）；撤销保留公钥/显示名，重登记不能复活；墓碑后不再写入。
 import type { Context } from "hono";
 import type { AppEnv } from "./app";
 import {
@@ -9,7 +10,9 @@ import {
   revokeDevice,
   type DeviceRow,
 } from "./db";
+import { readCappedBody } from "./http";
 
+export const MAX_DEVICE_BODY_BYTES = 16 * 1024;
 const ALLOWED_FIELDS = new Set(["device_id", "platform", "public_key", "display_name"]);
 
 function publicDevice(row: DeviceRow) {
@@ -31,13 +34,25 @@ function text(value: unknown, max: number): string | null {
   return trimmed;
 }
 
+function databaseError(c: Context<AppEnv>, err: unknown): Response {
+  console.error("device metadata unavailable", err);
+  return c.json({ detail: "database unavailable" }, 503);
+}
+
 export async function createDevice(c: Context<AppEnv>): Promise<Response> {
   const db = c.env.DB;
   if (!db) return c.json({ detail: "database unavailable" }, 503);
 
+  const declared = Number(c.req.header("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_DEVICE_BODY_BYTES) {
+    return c.json({ detail: "request too large" }, 413);
+  }
+  const raw = await readCappedBody(c.req.raw, MAX_DEVICE_BODY_BYTES);
+  if (raw === null) return c.json({ detail: "request too large" }, 413);
+
   let body: unknown;
   try {
-    body = await c.req.json();
+    body = JSON.parse(raw);
   } catch {
     return c.json({ detail: "invalid JSON" }, 400);
   }
@@ -63,35 +78,53 @@ export async function createDevice(c: Context<AppEnv>): Promise<Response> {
     displayName = record.display_name.trim() || null;
   }
 
-  const row = await registerDevice(db, c.get("auth").sub, {
-    deviceId,
-    platform,
-    publicKey,
-    displayName,
-  });
-  if (!row) return c.json({ detail: "device_limit_reached" }, 409);
-  return c.json(publicDevice(row), 200);
+  try {
+    const result = await registerDevice(db, c.get("auth").sub, {
+      deviceId,
+      platform,
+      publicKey,
+      displayName,
+    });
+    if (result.status === "deleted") return c.json({ detail: "account deleted" }, 410);
+    if (result.status === "revoked") return c.json({ detail: "device_revoked" }, 409);
+    if (result.status === "limit") return c.json({ detail: "device_limit_reached" }, 409);
+    return c.json(publicDevice(result.device), 200);
+  } catch (err) {
+    return databaseError(c, err);
+  }
 }
 
 export async function getDevices(c: Context<AppEnv>): Promise<Response> {
   const db = c.env.DB;
   if (!db) return c.json({ detail: "database unavailable" }, 503);
-  const rows = await listDevices(db, c.get("auth").sub);
-  return c.json({ devices: rows.map(publicDevice) });
+  try {
+    const rows = await listDevices(db, c.get("auth").sub);
+    return c.json({ devices: rows.map(publicDevice) });
+  } catch (err) {
+    return databaseError(c, err);
+  }
 }
 
 export async function removeDevice(c: Context<AppEnv>): Promise<Response> {
   const db = c.env.DB;
   if (!db) return c.json({ detail: "database unavailable" }, 503);
-  const removed = await deleteDevice(db, c.get("auth").sub, c.req.param("id") ?? "");
-  if (!removed) return c.json({ detail: "not found" }, 404);
-  return c.body(null, 204);
+  try {
+    const removed = await deleteDevice(db, c.get("auth").sub, c.req.param("id") ?? "");
+    if (!removed) return c.json({ detail: "not found" }, 404);
+    return c.body(null, 204);
+  } catch (err) {
+    return databaseError(c, err);
+  }
 }
 
 export async function revoke(c: Context<AppEnv>): Promise<Response> {
   const db = c.env.DB;
   if (!db) return c.json({ detail: "database unavailable" }, 503);
-  const row = await revokeDevice(db, c.get("auth").sub, c.req.param("id") ?? "");
-  if (!row) return c.json({ detail: "not found" }, 404);
-  return c.json(publicDevice(row));
+  try {
+    const row = await revokeDevice(db, c.get("auth").sub, c.req.param("id") ?? "");
+    if (!row) return c.json({ detail: "not found" }, 404);
+    return c.json(publicDevice(row));
+  } catch (err) {
+    return databaseError(c, err);
+  }
 }

@@ -78,6 +78,12 @@ export function openMigratedD1(): { sqlite: DatabaseSync; d1: SqliteD1 } {
   return { sqlite, d1: new SqliteD1(sqlite) };
 }
 
+/** 空库：模拟迁移未执行/表缺失，用来证明路由不把失败当成功。 */
+export function openEmptyD1(): { sqlite: DatabaseSync; d1: SqliteD1 } {
+  const sqlite = new DatabaseSync(":memory:");
+  return { sqlite, d1: new SqliteD1(sqlite) };
+}
+
 /** 批量写入失败（模拟 D1 不可用或事务回滚）。 */
 export class FailingBatchD1 extends SqliteD1 {
   failNext = false;

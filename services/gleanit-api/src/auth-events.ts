@@ -6,42 +6,9 @@ import type { AppEnv } from "./app";
 import { csv } from "./config";
 import { verifyDeletionEvent } from "./causally";
 import { recordDeletion } from "./db";
+import { readCappedBody } from "./http";
 
 export const MAX_EVENT_BYTES = 64 * 1024;
-
-/**
- * 流式读取请求体，超过 max 字节立即取消流并返回 null。
- * 不能先 `c.req.text()` 再量大小：chunked 请求没有 Content-Length，会把整个 body 缓冲完才拒绝。
- */
-async function readCappedBody(req: Request, max: number): Promise<string | null> {
-  if (!req.body) return "";
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > max) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(merged);
-}
 
 export async function authEvent(c: Context<AppEnv>): Promise<Response> {
   const env = c.env;

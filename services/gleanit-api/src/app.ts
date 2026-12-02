@@ -46,7 +46,8 @@ function hostnameOf(raw: string): string {
 
 function hostAllowed(host: string, appEnv: string | undefined, allowed: Set<string>): boolean {
   if (allowed.has(host)) return true;
-  return (appEnv ?? DEFAULTS.APP_ENV) !== "production" && LOCAL_HOSTS.has(host);
+  // 只有显式 development 才允许 loopback；缺失、空串、staging 等一律按生产处理。
+  return appEnv === "development" && LOCAL_HOSTS.has(host);
 }
 
 /** 校验 CausallyID 访问令牌，并在 deleted_subs 有墓碑时 410。 */
