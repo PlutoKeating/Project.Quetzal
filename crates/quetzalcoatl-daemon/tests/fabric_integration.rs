@@ -577,6 +577,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
 
     // 2. 以显式 fabric 配置重启守护进程（真实 iroh 节点 + 自建 Hub relay/QAD）。
     let mut cfg = DaemonConfig::new(qz_home.clone());
+    cfg.witness_mode = quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: hub.https_url.clone(),
         hub_ca_file: Some(ca_pem_path.clone()),
@@ -865,7 +866,10 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     daemon.shutdown()?;
 
     // 12. 重启续用：不再传任何 --hub，守护进程必须从 `fabric/hub_session.json` 自动恢复并重新取得 witness_epoch。
-    let restarted_cfg = DaemonConfig::new(qz_home.clone());
+    let restarted_cfg = DaemonConfig::new_with_witness_mode(
+        qz_home.clone(),
+        quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub,
+    );
     let restarted_fabric = restarted_cfg
         .fabric
         .clone()
@@ -915,6 +919,7 @@ fn group_data(
 
 fn group_fabric_config(qz_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> DaemonConfig {
     let mut cfg = DaemonConfig::new(qz_home.to_path_buf());
+    cfg.witness_mode = quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: hub.https_url.clone(),
         hub_ca_file: Some(ca_pem.to_path_buf()),

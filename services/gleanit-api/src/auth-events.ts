@@ -34,7 +34,7 @@ export async function authEvent(c: Context<AppEnv>): Promise<Response> {
 
   try {
     // 墓碑与回执同一批提交；任何清理都必须发生在这之后。
-    const job = await recordDeletion(env.DB, verified.sub);
+    const job = await recordDeletion(env.DB, verified.sub, env.DEVICE_REGISTRY);
     return c.json({ state: job.state }, 202);
   } catch (err) {
     console.error("account deletion record failed", err);

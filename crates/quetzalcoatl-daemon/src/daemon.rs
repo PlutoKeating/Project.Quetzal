@@ -105,6 +105,7 @@ pub struct DaemonConfig {
     pub discovery_search_paths: Option<Vec<PathBuf>>,
     /// 可选 `quetzalcoatl-fabric` 接入（默认 `None` 即完全关闭，不建节点、不写文件、零网络动作）。
     pub fabric: Option<DaemonFabricConfig>,
+    pub witness_mode: crate::registry_lease::WitnessMode,
     /// 同源 Web 控制台静态资源目录（`QUETZALCOATL_WEB_DIR` 或可执行文件旁 `web/`）。
     pub web_dir: Option<PathBuf>,
     /// 要你拍板时发桌面通知（默认关；常驻的 `quetzalcoatld` 打开，`QUETZALCOATL_NOTIFY=0` 关掉）。
@@ -114,6 +115,17 @@ pub struct DaemonConfig {
 impl DaemonConfig {
     #[must_use]
     pub fn new(quetzalcoatl_home: PathBuf) -> Self {
+        let mode = crate::registry_lease::WitnessMode::parse(
+            std::env::var("QUETZALCOATL_LEASE_WITNESS").ok().as_deref(),
+        );
+        Self::new_with_witness_mode(quetzalcoatl_home, mode)
+    }
+
+    #[must_use]
+    pub fn new_with_witness_mode(
+        quetzalcoatl_home: PathBuf,
+        witness_mode: crate::registry_lease::WitnessMode,
+    ) -> Self {
         let mut endpoints = GatewayUpstreamEndpoints::default();
         if let Ok(base) = std::env::var("QUETZALCOATL_UPSTREAM_BASE_URL")
             && !base.trim().is_empty()
@@ -129,7 +141,11 @@ impl DaemonConfig {
         let sandbox_exec_override = std::env::var_os("QUETZALCOATL_SANDBOX_EXEC_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
-        let fabric = DaemonFabricConfig::resolve(&quetzalcoatl_home);
+        let fabric = if witness_mode == crate::registry_lease::WitnessMode::LegacyHub {
+            DaemonFabricConfig::resolve(&quetzalcoatl_home)
+        } else {
+            None
+        };
         let web_dir = resolve_web_console_dir();
 
         Self {
@@ -145,6 +161,7 @@ impl DaemonConfig {
                 .filter(|token| !token.trim().is_empty()),
             discovery_search_paths: None,
             fabric,
+            witness_mode,
             web_dir,
             desktop_notifications: false,
         }
@@ -1130,6 +1147,7 @@ pub(crate) struct SharedDaemonCore {
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
     fabric: Mutex<Option<Arc<DaemonFabricRuntime>>>,
+    registry: Option<crate::registry_lease::RegistryView>,
 }
 
 impl SharedDaemonCore {
@@ -1229,6 +1247,9 @@ impl SharedDaemonCore {
     }
 
     fn channel_lease_anchor(&self) -> (u64, String) {
+        if let Some(registry) = &self.registry {
+            return registry.active().unwrap_or_default();
+        }
         if let Some(runtime) = self.fabric_runtime() {
             let report = runtime.nodes_report();
             let holder = report.router_holder.map(|d| d.to_string());
@@ -1238,7 +1259,7 @@ impl SharedDaemonCore {
                 &self.runtime_info.device_id.to_string(),
             );
         }
-        (0, self.runtime_info.device_id.to_string())
+        (0, String::new())
     }
     /// 查找 `quetzalcoatl-sandbox-exec` 包装器并校验宿主沙箱后端可用性；缺失时严格 fail-closed 报错 `SandboxViolation`，绝不回退 `/bin/sh`。
     fn resolve_sandbox_exec_path(&self) -> Result<PathBuf> {
@@ -1685,9 +1706,25 @@ impl SharedDaemonCore {
                     total_verifier_runs: guard.kernel.total_verifier_runs(),
                     spine_events_count: events_count,
                     sleep_phase: guard.kernel.heart().phase(),
-                    fabric: self
-                        .fabric_runtime()
-                        .map_or_else(FabricStatus::disabled, |rt| rt.status()),
+                    fabric: self.fabric_runtime().map_or_else(
+                        || {
+                            let mut status = FabricStatus::disabled();
+                            if self.config.witness_mode
+                                == crate::registry_lease::WitnessMode::Registry
+                            {
+                                status.witness_epoch =
+                                    self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
+                                status.lease = if status.witness_epoch.is_some() {
+                                    "registry_witness_local_only"
+                                } else {
+                                    "registry_unverified"
+                                }
+                                .into();
+                            }
+                            status
+                        },
+                        |rt| rt.status(),
+                    ),
                     group_rooms: guard.group.room_count(),
                     channels: channel_health,
                 };
@@ -2068,6 +2105,18 @@ impl SharedDaemonCore {
                 }
             }
             IpcRequest::FabricNodes => {
+                if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry {
+                    let mut report = crate::fabric::FabricNodesReport::disabled();
+                    report.local_device_id = Some(self.runtime_info.device_id);
+                    if let Some((fence, _)) = self.registry.as_ref().and_then(|r| r.active()) {
+                        report.router_holder = report.local_device_id;
+                        report.witness_epoch = fence;
+                        report.lease = "registry_witness_local_only".into();
+                    } else {
+                        report.lease = "registry_unverified".into();
+                    }
+                    return (IpcResponse::FabricNodes(Box::new(report)), false);
+                }
                 let Some(runtime) = self.fabric_runtime() else {
                     return fabric_disabled_response();
                 };
@@ -2839,6 +2888,7 @@ fn absorb_imported_sea(
 }
 
 pub struct DaemonHandle {
+    registry: Option<crate::registry_lease::RegistryLease>,
     qz_home: PathBuf,
     pub(crate) runtime_info: DaemonRuntimeInfo,
     ipc_token: String,
@@ -2866,6 +2916,7 @@ impl DaemonHandle {
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
+        drop(self.registry.take());
         self.ipc_handle.join_all();
         self.gateway_handle.shutdown();
         if let Some(core) = self.core.take() {
@@ -2899,7 +2950,11 @@ impl Drop for DaemonHandle {
 pub struct QuetzalcoatlDaemon;
 
 impl QuetzalcoatlDaemon {
-    pub fn start(config: DaemonConfig) -> Result<DaemonHandle> {
+    pub fn start(mut config: DaemonConfig) -> Result<DaemonHandle> {
+        // A persisted Hub session is never a secondary writer for the registry.
+        if config.witness_mode != crate::registry_lease::WitnessMode::LegacyHub {
+            config.fabric = None;
+        }
         // 1. 首先获取 $QUETZALCOATL_HOME/spine/daemon.lock 内核级独占锁（防坑规范 #13）
         let spine_lock = ExclusiveSpineLock::acquire(&config.quetzalcoatl_home)?;
 
@@ -2908,6 +2963,25 @@ impl QuetzalcoatlDaemon {
             load_or_init_sovereign_bundle(&config.quetzalcoatl_home)?;
         let agent_id = spine.agent_id();
         let device_id = spine.local_device().device_id();
+
+        let registry = if config.witness_mode == crate::registry_lease::WitnessMode::Registry {
+            match crate::registry_lease::RegistryLease::start(
+                &config.quetzalcoatl_home,
+                agent_id,
+                spine.local_device().clone(),
+                spine.epoch_ring(),
+            ) {
+                Ok(client) => Some(client),
+                Err(_) => {
+                    eprintln!(
+                        "quetzalcoatld: registry witness disabled; check independently confirmed pin and authorization"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         let kernel_sandbox = SandboxManager::new(SandboxConfig::new(&config.quetzalcoatl_home));
         let worker_sandbox = Arc::new(SandboxManager::new(SandboxConfig::new(
@@ -2918,9 +2992,7 @@ impl QuetzalcoatlDaemon {
             spine,
             kernel_sandbox,
             HeartScheduler::new(1, 0.15, SleepPhase::Awake),
-            LeasePosture::Witnessed {
-                witness_epoch: Epoch::new(1),
-            },
+            LeasePosture::PartitionLocal,
         );
         register_standard_capabilities(&mut kernel)?;
         let _ = kernel.rehydrate_from_spine()?;
@@ -3110,6 +3182,7 @@ impl QuetzalcoatlDaemon {
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
+            registry: registry.as_ref().map(|lease| lease.view()),
         });
 
         if let Ok(mut guard) = core_holder.lock() {
@@ -3176,6 +3249,7 @@ impl QuetzalcoatlDaemon {
         write_private_file(&run_dir.join("daemon.json"), &info_bytes)?;
 
         Ok(DaemonHandle {
+            registry,
             qz_home,
             runtime_info,
             ipc_token,

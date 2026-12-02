@@ -24,6 +24,7 @@ describe("设备登记与 /api/me", () => {
   const env = (): Env =>
     ({
       DB: db,
+      DEVICE_METADATA_ENABLED: "1",
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
       ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",

@@ -31,6 +31,8 @@ describe("POST /api/auth/events", () => {
   const envFor = (database: unknown = db): Env =>
     ({
       DB: database,
+      DEVICE_METADATA_ENABLED: "1",
+      DEVICE_REGISTRY: { idFromName: (name: string) => name, get: () => ({fetch: () => new Response(null,{status:204})}) },
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
       ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
@@ -204,6 +206,15 @@ describe("POST /api/auth/events", () => {
     expect(await res.json()).toEqual({ detail: "deletion_not_ready" });
   });
 
+  it('DO unavailable: D1 already fenced, pending receipt; retry completes', async () => {
+    const event = await fake.signEvent({sub:'registry-retry'});
+    expect((await post({...envFor(), DEVICE_REGISTRY:undefined},event)).status).toBe(503);
+    expect(count(sqlite,'deleted_subs')).toBe(1);
+    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('pending');
+    expect((await post(envFor(),event)).status).toBe(202);
+    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('complete');
+  });
+
   it("缺表：503，不假成功", async () => {
     const empty = openEmptyD1();
     const res = await post(envFor(empty.d1), await fake.signEvent({ sub: "user-no-schema" }));
@@ -254,8 +265,10 @@ describe("POST /api/auth/events", () => {
     }
   });
 
-  it("wrangler.jsonc 绑定 gleanit D1，并关闭 workers.dev 与 preview_urls", () => {
-    const config = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
+  it("设备阶段配置包含 D1 与 DO，并关闭 workers.dev 与 preview_urls", () => {
+    const config = readFileSync(fileURLToPath(new URL("../wrangler.devices.example.jsonc", import.meta.url)), "utf8");
+    expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"1"/);
+    expect(config).toMatch(/"new_sqlite_classes":\s*\["DeviceRegistry"\]/);
     expect(config).toMatch(/"name":\s*"gleanit-api"/);
     expect(config).toMatch(/"main":\s*"src\/index\.ts"/);
     expect(config).toMatch(/"nodejs_compat"/);

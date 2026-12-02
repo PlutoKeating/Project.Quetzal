@@ -32,6 +32,10 @@ it("drives the producer, writer transport and public reader through real workerd
     const origin = (await mf.ready).origin.replace("localhost", "127.0.0.1");
     const bucket = await mf.getR2Bucket("RELEASES");
     const http = (p: string, init: RequestInit = {}) => fetch(origin+p, init);
+    for (const [method, route] of [["GET", "/api/me"], ["POST", "/api/devices"],
+      ["POST", "/api/agents/00000000-0000-4000-8000-000000000001/lease"], ["POST", "/api/auth/events"]] as const) {
+      expect((await http(route, {method, headers:{Authorization:`Bearer ${pub}`}})).status).toBe(404);
+    }
     const path = (op:string,v:string) => `/api/distribution/v1/writer/${op}/${v}`;
     const post = (op:string,v:string,t:string) => http(path(op,v), {method:"POST",headers:{Authorization:`Bearer ${t}`}});
     function fixture(v:string) {

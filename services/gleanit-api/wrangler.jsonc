@@ -1,29 +1,16 @@
-// Workers Builds 从 services/gleanit-api 打包；静态官网由 Git Pages 项目 gleanit-site 提供。
-// 不声明生产 Route。发布镜像获准后只绑定 /api/releases、/api/releases/latest、/dl/*。
-// D1 用于账号与设备登记/撤销/删除；签名名册与租约尚未实现，无 R2、DO 或用户 payload。
+// Default release-only build. Bind the private release bucket and narrow routes only at rollout.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "gleanit-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  // 不通过 workers.dev 或预览 URL 公开其他端点。
   "workers_dev": false,
   "preview_urls": false,
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "gleanit",
-      "database_id": "681b6ae5-7874-4091-a39b-141efc817202",
-      "migrations_dir": "migrations"
-    }
-  ],
   "vars": {
+    "DEVICE_METADATA_ENABLED": "0",
     "APP_ENV": "production",
     "APP_VERSION": "0.1.0",
-    "CAUSALLY_ISSUER": "https://id.causally.xyz",
-    "CAUSALLY_CLIENT_IDS": "gleanit-runtime,gleanit-web",
-    // quetzal 是切换前的旧域；网站路径 301 后从 ALLOWED_HOSTS / CORS_ORIGINS 删除。
     "ALLOWED_HOSTS": "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
     "CORS_ORIGINS": "https://gleanit.plutokeating.beer,https://quetzal.plutokeating.beer"
   },

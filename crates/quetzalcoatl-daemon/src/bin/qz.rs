@@ -569,6 +569,9 @@ fn run_status(args: &[String]) -> Result<()> {
 fn print_fabric_status_text(fabric: &quetzalcoatl_daemon::FabricStatus) {
     if !fabric.enabled {
         println!("fabric: disabled");
+        if fabric.lease.starts_with("registry_") {
+            println!("metadata_lease: {}", fabric.lease);
+        }
         return;
     }
     let hub = fabric.hub_url.as_deref().unwrap_or("(unknown)");
@@ -1129,6 +1132,13 @@ fn run_nodes(args: &[String]) -> Result<()> {
         IpcResponse::FabricNodes(report) => {
             if json_mode {
                 print_json(&*report)?;
+                return Ok(());
+            }
+            if !report.enabled {
+                println!(
+                    "fabric: disabled\nmetadata_lease: {}\nwitness_epoch: {}",
+                    report.lease, report.witness_epoch
+                );
                 return Ok(());
             }
             let hub = report.hub_url.as_deref().unwrap_or("(unknown)");

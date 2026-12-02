@@ -14,10 +14,13 @@
     "build:worker": "npm test && npm run typecheck && wrangler deploy --dry-run",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:migrate:local": "wrangler d1 migrations apply gleanit --local",
+    "dev:devices": "wrangler dev --local -c wrangler.devices.example.jsonc --var APP_ENV:development",
+    "db:migrate:local": "wrangler d1 migrations apply gleanit --local -c wrangler.devices.example.jsonc",
     "db:migrate:remote": "wrangler d1 migrations apply gleanit --remote"
   },
   "dependencies": {
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "hono": "^4.13.16",
     "jose": "^6.2.15"
   },

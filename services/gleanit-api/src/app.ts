@@ -15,6 +15,7 @@ import { createDevice, getDevices, removeDevice, revoke } from "./devices";
 import { me } from "./me";
 import { releaseResponse } from "./releases";
 import { releaseWriter } from "./release-writer";
+import { registryRoute } from "./registry";
 
 export type AppEnv = {
   Bindings: Env;
@@ -110,15 +111,18 @@ export function makeApp(env: Env): Hono<AppEnv> {
     c.json({ status: "ok", name: "gleanit-api", version: c.env.APP_VERSION ?? DEFAULTS.APP_VERSION }),
   );
 
-  // CausallyID 账号删除回调：只校验事件本身，不需要访问令牌。
-  app.post("/api/auth/events", authEvent);
-
-  app.get("/api/me", requireAuth, me);
-
-  app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), getDevices);
-  app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), createDevice);
-  app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), removeDevice);
-  app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), revoke);
+  // A release-only deployment does not register any account or device handlers.
+  if (env.DEVICE_METADATA_ENABLED === "1") {
+    app.post("/api/auth/events", authEvent);
+    app.get("/api/me", requireAuth, me);
+    app.get("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.read"), registryRoute);
+    app.post("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
+    app.post("/api/agents/:agent/lease", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
+    app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), getDevices);
+    app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), createDevice);
+    app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), removeDevice);
+    app.post("/api/devices/:id/revoke", requireAuth, requireScope("gleanit.devices.write"), revoke);
+  }
 
   const release = (c: Context<AppEnv>) => releaseResponse(c.req.raw, c.env.RELEASES);
   app.all("/api/distribution/v1/writer/*", (c) => {

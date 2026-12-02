@@ -14,7 +14,7 @@ import {
 } from "./helpers/sqlite-d1";
 import { keyFor } from "./helpers/keys";
 
-const MIGRATIONS = ["0000_meta.sql", "0001_revoked_device_keys.sql", "0002_revoked_key_aliases.sql"];
+const MIGRATIONS = ["0000_meta.sql", "0001_revoked_device_keys.sql", "0002_revoked_key_aliases.sql", "0003_registry_anchors.sql"];
 
 function insertDevice(
   sqlite: ReturnType<typeof openD1WithMigrations>["sqlite"],

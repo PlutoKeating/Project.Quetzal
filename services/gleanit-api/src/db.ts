@@ -62,32 +62,38 @@ export async function ensureAccount(db: MetaDb, sub: string, now = Date.now()): 
 
 /**
  * 账号删除事件：同一个 D1 batch 清掉该 sub 的全部设备元数据（公钥/显示名/平台），
- * 写最小墓碑，并把 capability 回执推进到 complete。全部提交成功才返回；
+ * 写最小墓碑和 pending 回执，之后才准清 DO，最后单独提交 complete。
  * 重复推送保持首次删除时间，且会再次清掉墓碑后新增的设备行。
  */
 export async function recordDeletion(
   db: MetaDb,
   sub: string,
+  registry: DurableObjectNamespace | undefined,
   now = Date.now(),
 ): Promise<{ subHash: string; state: "complete" }> {
   const hash = await hashed(sub);
   await db.batch([
     db.prepare("DELETE FROM devices WHERE sub_hash = ?").bind(hash),
     db.prepare("DELETE FROM revoked_device_keys WHERE sub_hash = ?").bind(hash),
+    db.prepare("DELETE FROM registry_anchors WHERE sub_hash = ?").bind(hash),
     db.prepare("INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)").bind(hash, now),
     db
       .prepare(
         `INSERT INTO deletion_receipts (sub_hash, deleted_at, kind, state, version)
-         VALUES (?, ?, 'account_purged', 'complete', 1)
+         VALUES (?, ?, 'account_purged', 'pending', 1)
          ON CONFLICT(sub_hash) DO UPDATE SET
            kind = 'account_purged',
-           state = 'complete',
+           state = 'pending',
            version = MAX(deletion_receipts.version, excluded.version),
            deleted_at = MIN(deletion_receipts.deleted_at, excluded.deleted_at)`,
       )
       .bind(hash, now),
     db.prepare("UPDATE accounts SET status = 'deleted' WHERE sub_hash = ?").bind(hash),
   ]);
+  if (!registry) throw new MetaError('registry unavailable');
+  const purged = await registry.get(registry.idFromName(hash)).fetch('https://registry/purge', { method: 'DELETE' });
+  if (purged.status !== 204) throw new MetaError('registry purge incomplete');
+  await db.prepare("UPDATE deletion_receipts SET state='complete' WHERE sub_hash=?").bind(hash).run();
   return { subHash: hash, state: "complete" };
 }
 

@@ -128,5 +128,7 @@ describe("wrangler 配置", () => {
     expect(config).toMatch(/"CORS_ORIGINS":\s*"https:\/\/gleanit\.plutokeating\.beer,https:\/\/quetzal\.plutokeating\.beer"/);
     expect(config).toMatch(/"workers_dev":\s*false/);
     expect(config).toMatch(/"preview_urls":\s*false/);
+    expect(config).toMatch(/"DEVICE_METADATA_ENABLED":\s*"0"/);
+    expect(config).not.toMatch(/"(?:d1_databases|durable_objects|migrations)"\s*:/);
   });
 });
