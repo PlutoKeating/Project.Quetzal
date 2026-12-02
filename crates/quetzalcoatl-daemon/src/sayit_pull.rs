@@ -86,6 +86,9 @@ pub(crate) struct SayItConnection {
     pub token: String,
     pub consumer_id: String,
     pub account: String,
+    /// `/v1/me` 的账号哈希；换账号时据此清掉旧游标与投影。
+    #[serde(default)]
+    pub user_hash: String,
     #[serde(default)]
     pub cursor: u64,
     /// 每个来源当前有效的投影：键是账号、切片与会话，值是已合入的快照哈希与修订。
@@ -140,10 +143,18 @@ pub fn connect(qz_home: &Path, base_url: Option<&str>, token: &str) -> Result<St
     let me = runtime()?.block_on(client.me())?;
     let device = hostname_tag();
     let mut state = load(qz_home).unwrap_or_default();
+    let account_changed = !state.user_hash.is_empty() && state.user_hash != me.user_hash;
     state.base_url = String::from(base_url);
     state.token = String::from(token.trim());
     state.consumer_id = format!("quetzalcoatl:{device}");
     state.account = me.account.clone();
+    state.user_hash = me.user_hash.clone();
+    if account_changed {
+        // 换账号后旧游标与投影不再属于当前数据域。
+        state.cursor = 0;
+        state.projections.clear();
+        state.records.clear();
+    }
     save(qz_home, &state)?;
     Ok(me.account)
 }
@@ -210,31 +221,62 @@ fn source_key(change: &SayItChange) -> Option<(SayItSourceKey, u64)> {
     }
 }
 
-/// 同一来源在一次响应里出现多版时只保留修订号最大的那条。
+/// 把一页变更并入整次拉取的来源收敛表：同一来源保留修订号最大的那条。
 ///
 /// 词表变更与未知 `op` 不携带来源投影，直接跳过；它们不阻塞游标。
-fn latest_changes(changes: Vec<SayItChange>) -> Result<BTreeMap<SayItSourceKey, SayItChange>> {
-    let mut latest: BTreeMap<SayItSourceKey, (u64, SayItChange)> = BTreeMap::new();
+fn coalesce_changes(
+    coalesced: &mut BTreeMap<SayItSourceKey, (u64, SayItChange)>,
+    changes: Vec<SayItChange>,
+) {
     for change in changes {
         let Some((key, rev)) = source_key(&change) else {
             continue;
         };
-        match latest.get(&key) {
+        match coalesced.get(&key) {
             Some((existing_rev, _)) if *existing_rev > rev => {}
             _ => {
-                latest.insert(key, (rev, change));
+                coalesced.insert(key, (rev, change));
             }
         }
     }
-    Ok(latest
+}
+
+/// 按修订号升序排好待应用的来源，让“更早的修订先失败”可预测，也便于重建中途失败时不
+/// 把后面的来源先写进图。
+fn ordered_changes(
+    coalesced: BTreeMap<SayItSourceKey, (u64, SayItChange)>,
+) -> Vec<(SayItSourceKey, SayItChange)> {
+    let mut pending: Vec<(u64, SayItSourceKey, SayItChange)> = coalesced
         .into_iter()
-        .map(|(key, (_, change))| (key, change))
-        .collect())
+        .map(|(key, (rev, change))| (rev, key, change))
+        .collect();
+    pending.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    pending
+        .into_iter()
+        .map(|(_, key, change)| (key, change))
+        .collect()
+}
+
+fn change_rev(change: &SayItChange) -> u64 {
+    source_key(change).map_or(0, |(_, rev)| rev)
+}
+
+fn protocol_error(detail: impl Into<String>) -> QuetzalcoatlError {
+    QuetzalcoatlError::StorageError {
+        detail: format!("SAYIT_PROTOCOL: {}", detail.into()),
+    }
 }
 
 impl SharedDaemonCore {
     /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
+        // IPC 手动拉取与后台线程串行化：连接文件的读改写不能交错。
+        let _pull = self
+            .sayit_pull
+            .lock()
+            .map_err(|_| QuetzalcoatlError::StorageError {
+                detail: String::from("SayIt 拉取锁中毒"),
+            })?;
         let home = self.config.quetzalcoatl_home.clone();
         let Some(mut state) = load(&home) else {
             return Ok(SayItPullReport::default());
@@ -246,12 +288,22 @@ impl SharedDaemonCore {
             ..SayItPullReport::default()
         };
         let mut target_head = rt.block_on(client.me())?.head_rev;
+        if target_head < state.cursor {
+            return Err(protocol_error(format!(
+                "head_rev={target_head} 小于本地游标 {}，拒绝回退",
+                state.cursor
+            )));
+        }
         let epoch = self.sea_epoch();
         let old_projections = state.projections.clone();
         let mut after = state.cursor;
         let mut rebuilt = false;
         let mut staged_projections = state.projections.clone();
+        let mut coalesced: BTreeMap<SayItSourceKey, (u64, SayItChange)> = BTreeMap::new();
+        let reached_head;
 
+        // 第一阶段：先把整段变更翻到 head，并在整个区间内按来源收敛。
+        // 不能边翻页边取快照：服务端只保留当前快照，跨页的旧 sha 会 404。
         loop {
             let page = match rt.block_on(client.changes(after, PAGE)) {
                 Ok(page) => page,
@@ -259,35 +311,47 @@ impl SharedDaemonCore {
                     // 只在这次拉取内从 0 重建；持久游标等完整成功后才覆盖。
                     rebuilt = true;
                     after = 0;
+                    coalesced.clear();
                     staged_projections.clear();
                     continue;
                 }
                 Err(error) => return Err(error.into()),
             };
             target_head = target_head.max(page.head_rev);
-            for (key, change) in latest_changes(page.changes)? {
-                self.apply_sayit_change(
-                    &home,
-                    &client,
-                    &rt,
-                    epoch,
-                    &key,
-                    &change,
-                    &mut staged_projections,
-                    &mut report,
-                )?;
-            }
+            coalesce_changes(&mut coalesced, page.changes);
             let advanced = page.next > after;
             if advanced {
                 after = page.next;
             }
-            if !advanced || after >= target_head {
+            if after >= target_head {
+                reached_head = true;
                 break;
+            }
+            if !advanced {
+                // 分页没推进又没到 head：不能把它当成结束，否则会提前清理并回退游标。
+                return Err(protocol_error(format!(
+                    "变更流在 after={after} 未推进且未到 head={target_head}"
+                )));
             }
         }
 
-        if rebuilt {
-            // `after=0` 的当前全量里没出现的旧来源，按 SayIt 契约当作已删除。
+        // 第二阶段：只取收敛后每个来源的最后一条变更。
+        for (key, change) in ordered_changes(coalesced) {
+            self.apply_sayit_change(
+                &home,
+                &client,
+                &rt,
+                epoch,
+                &key,
+                &change,
+                &mut staged_projections,
+                &mut report,
+                true,
+            )?;
+        }
+
+        // 只有重建且确实翻到 head 时，才能把未出现的旧来源当作已删除。
+        if rebuilt && reached_head {
             for key in old_projections.keys() {
                 if staged_projections.contains_key(key) {
                     continue;
@@ -297,7 +361,8 @@ impl SharedDaemonCore {
                     product: String::from(SAYIT_PRODUCT),
                     account_hash: Some(key.user_hash.clone()),
                     object_id: key.session_id.clone(),
-                    revision: previous.map_or(0, |projection| projection.rev),
+                    // 重建结果里没出现：以本次 head 作为删除修订，之后更高的 re-seal 才能复活。
+                    revision: target_head,
                     snapshot_sha256: previous.map(|projection| projection.snapshot_sha256.clone()),
                 };
                 let outcome = self
@@ -334,6 +399,7 @@ impl SharedDaemonCore {
         change: &SayItChange,
         staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
         report: &mut SayItPullReport,
+        allow_resolve: bool,
     ) -> Result<()> {
         match change {
             SayItChange::Sealed {
@@ -351,12 +417,14 @@ impl SharedDaemonCore {
                 home,
                 client,
                 rt,
+                epoch,
                 key,
                 *rev,
                 snapshot_sha256,
                 Some(*compiled_at),
                 staged_projections,
                 report,
+                allow_resolve,
             ),
             SayItChange::Deleted { rev, .. } => {
                 let previous = staged_projections.get(key).cloned();
@@ -388,19 +456,64 @@ impl SharedDaemonCore {
         }
     }
 
+    /// 在快照被新版取代后，从变更流里重新解析该来源的最新一条变更。
+    fn newer_change_for(
+        &self,
+        client: &SayItClient,
+        rt: &tokio::runtime::Runtime,
+        key: &SayItSourceKey,
+        after_rev: u64,
+    ) -> Result<Option<SayItChange>> {
+        let mut after = after_rev;
+        let mut latest: Option<SayItChange> = None;
+        loop {
+            let page = rt.block_on(client.changes(after, PAGE))?;
+            for change in page.changes {
+                let Some((change_key, rev)) = source_key(&change) else {
+                    continue;
+                };
+                if change_key != *key || rev <= after_rev {
+                    continue;
+                }
+                let replace = latest
+                    .as_ref()
+                    .is_none_or(|existing| change_rev(existing) < rev);
+                if replace {
+                    latest = Some(change);
+                }
+            }
+            let advanced = page.next > after;
+            if advanced {
+                after = page.next;
+            }
+            if !advanced || after >= page.head_rev {
+                break;
+            }
+        }
+        Ok(latest)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn apply_sayit_snapshot(
         &self,
         home: &Path,
         client: &SayItClient,
         rt: &tokio::runtime::Runtime,
+        epoch: Epoch,
         key: &SayItSourceKey,
         rev: u64,
         snapshot_sha256: &str,
         compiled_at_ms: Option<u64>,
         staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
         report: &mut SayItPullReport,
+        allow_resolve: bool,
     ) -> Result<()> {
+        if let Some(existing) = staged_projections.get(key)
+            && existing.rev >= rev
+        {
+            // 已经合入过同修订或更新的版本，不回退。
+            return Ok(());
+        }
         {
             let guard = self
                 .state
@@ -408,16 +521,35 @@ impl SharedDaemonCore {
                 .map_err(|_| QuetzalcoatlError::StorageError {
                     detail: String::from("守护进程状态锁中毒"),
                 })?;
-            if guard.graph.sayit_tombstone(key).is_some() {
-                // 已删除来源：不再下载或导入正文。墓碑本身就是拒绝导入的持久记录。
+            if let Some(tombstone) = guard.graph.sayit_tombstone(key)
+                && rev <= tombstone.deleted_rev
+            {
+                // 真正删除或旧修订重放：不再下载或导入正文。更高修订的 re-seal 会继续。
                 staged_projections.remove(key);
                 return Ok(());
             }
         }
 
-        let bytes = rt
-            .block_on(client.snapshot(snapshot_sha256))
-            .map_err(QuetzalcoatlError::from)?;
+        let bytes = match rt.block_on(client.snapshot(snapshot_sha256)) {
+            Ok(bytes) => bytes,
+            Err(SayItReadError::SnapshotNotFound) if allow_resolve => {
+                let Some(newer) = self.newer_change_for(client, rt, key, rev)? else {
+                    return Err(SayItReadError::SnapshotNotFound.into());
+                };
+                return self.apply_sayit_change(
+                    home,
+                    client,
+                    rt,
+                    epoch,
+                    key,
+                    &newer,
+                    staged_projections,
+                    report,
+                    false,
+                );
+            }
+            Err(error) => return Err(error.into()),
+        };
         let snapshot: EwaveSnapshot =
             serde_json::from_slice(&bytes).map_err(|e| QuetzalcoatlError::SerializationError {
                 detail: format!("解析 SayIt 快照失败: {e}"),

@@ -8,16 +8,13 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 use quetzalcoatl_daemon::{DaemonConfig, DaemonHandle, IpcClient, IpcRequest, QuetzalcoatlDaemon};
 use quetzalcoatl_ewave::{BranchOptions, GraphOptions, ObserveOptions, SerpentineGraph};
@@ -36,9 +33,12 @@ struct FakeSayIt {
     changes: Vec<(u64, Value)>,
     /// sha → 快照原始字节。
     snapshots: BTreeMap<String, Vec<u8>>,
+    /// 这些 sha 已被新版取代，服务端只保留当前快照，请求它们返回 404。
+    superseded_shas: BTreeSet<String>,
     head_rev: u64,
     /// `after > 0 && after < floor` 时返回 410 cursor_too_old。
     floor: u64,
+    changes_requests: Vec<u64>,
     snapshot_requests: Vec<String>,
     cursor_attempts: Vec<u64>,
     cursors: Vec<u64>,
@@ -48,6 +48,13 @@ struct FakeSayIt {
     override_snapshot: Option<(String, Vec<u8>)>,
     /// 还要让接下来 N 次游标上报失败。
     fail_cursor_puts: usize,
+    /// 模拟分页服务端的截断响应：`after=0` 时只回 `{"changes":[]}`。
+    partial_after_zero: bool,
+    /// 某个 sha 404 时追加这些变更（用于验证重新解析）。
+    on_snapshot_404: Option<(String, Vec<(u64, Value)>)>,
+    /// `/v1/me` 返回的账号；`None` 用默认值。
+    me_user_hash: Option<String>,
+    me_account: Option<String>,
 }
 
 fn lock(state: &Arc<Mutex<FakeSayIt>>) -> Result<MutexGuard<'_, FakeSayIt>, Box<dyn Error>> {
@@ -126,8 +133,8 @@ fn route(
     };
     if target == "/v1/me" {
         let payload = json!({
-            "user_hash": USER_HASH,
-            "account": "SayIt abc123",
+            "user_hash": guard.me_user_hash.as_deref().unwrap_or(USER_HASH),
+            "account": guard.me_account.as_deref().unwrap_or("SayIt abc123"),
             "head_rev": guard.head_rev,
         });
         return ("200 OK".to_owned(), json_payload(&payload));
@@ -138,6 +145,10 @@ fn route(
             .find_map(|kv| kv.strip_prefix("after="))
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        guard.changes_requests.push(after);
+        if guard.partial_after_zero && after == 0 {
+            return ("200 OK".to_owned(), json_payload(&json!({ "changes": [] })));
+        }
         if after > 0 && after < guard.floor {
             return error_response(410, "Gone", "cursor_too_old");
         }
@@ -180,8 +191,19 @@ fn route(
         {
             return ("200 OK".to_owned(), bytes.clone());
         }
-        if let Some(bytes) = guard.snapshots.get(sha) {
+        if !guard.superseded_shas.contains(sha)
+            && let Some(bytes) = guard.snapshots.get(sha)
+        {
             return ("200 OK".to_owned(), bytes.clone());
+        }
+        if let Some((trigger, additions)) = guard.on_snapshot_404.clone()
+            && trigger == sha
+        {
+            guard.on_snapshot_404 = None;
+            for (rev, change) in additions {
+                guard.changes.push((rev, change));
+                guard.head_rev = guard.head_rev.max(rev);
+            }
         }
         return error_response(404, "Not Found", "snapshot_not_found");
     }
@@ -222,6 +244,23 @@ fn deleted(session: &str, rev: u64) -> Value {
         "op": "deleted", "rev": rev, "user_hash": USER_HASH,
         "slice_id": SLICE_ID, "session_id": session,
     })
+}
+
+fn vocab(rev: u64) -> Value {
+    json!({
+        "op": "vocab_put", "rev": rev, "term": format!("词{rev}"),
+        "aliases": [], "source": "edit",
+    })
+}
+
+fn unknown(rev: u64) -> Value {
+    json!({ "op": "future_op", "rev": rev, "payload": "ignored" })
+}
+
+/// 制造一次本地原子写失败：`write_private_file_atomic` 在 debug 构建里会消费这个标记。
+fn inject_write_failure(home: &Path, relative: &str) -> TestResult {
+    fs::write(home.join(format!("{relative}.fail")), b"injected")?;
+    Ok(())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -809,16 +848,7 @@ fn unknown_and_vocab_changes_do_not_block_the_cursor() -> TestResult {
 
     {
         let mut fake = lock(&state)?;
-        fake.changes = vec![
-            (
-                1,
-                json!({ "op": "vocab_put", "rev": 1, "term": "咖啡", "aliases": [], "source": "user" }),
-            ),
-            (
-                2,
-                json!({ "op": "future_op", "rev": 2, "payload": "ignored" }),
-            ),
-        ];
+        fake.changes = vec![(1, vocab(1)), (2, unknown(2))];
         fake.head_rev = 2;
     }
     quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
@@ -862,14 +892,10 @@ fn graph_save_failure_keeps_cursor_and_retry_does_not_double_apply() -> TestResu
     quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
     let (daemon, client) = start(&home)?;
 
-    let identity_dir = home.join("identity");
-    fs::set_permissions(&identity_dir, fs::Permissions::from_mode(0o500))?;
-    let detail = pull_error(&client);
-    // 先恢复权限，保证断言失败时也能清理临时目录。
-    fs::set_permissions(&identity_dir, fs::Permissions::from_mode(0o700))?;
-    let detail = detail?;
+    inject_write_failure(&home, "identity/sovereign_state.json")?;
+    let detail = pull_error(&client)?;
     assert!(
-        detail.contains("写入文件") || detail.contains("写入") || detail.contains("保存"),
+        detail.contains("注入的写盘失败"),
         "必须报告图保存失败: {detail}"
     );
     assert_eq!(connection(&home)?["cursor"], 0, "图保存失败不得推进游标");
@@ -890,7 +916,6 @@ fn graph_save_failure_keeps_cursor_and_retry_does_not_double_apply() -> TestResu
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn connection_save_failure_keeps_cursor_and_retry_is_idempotent() -> TestResult {
     let root = common::temp_root("sayit")?;
@@ -908,14 +933,10 @@ fn connection_save_failure_keeps_cursor_and_retry_is_idempotent() -> TestResult 
     quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
     let (daemon, client) = start(&home)?;
 
-    let sayit_dir = home.join("sayit");
-    fs::set_permissions(&sayit_dir, fs::Permissions::from_mode(0o500))?;
-    let detail = pull_error(&client);
-    // 先恢复权限，保证断言失败时也能清理临时目录。
-    fs::set_permissions(&sayit_dir, fs::Permissions::from_mode(0o700))?;
-    let detail = detail?;
+    inject_write_failure(&home, "sayit/connection.json")?;
+    let detail = pull_error(&client)?;
     assert!(
-        detail.contains("写入文件") || detail.contains("写入") || detail.contains("连接"),
+        detail.contains("注入的写盘失败"),
         "必须报告连接文件保存失败: {detail}"
     );
     assert_eq!(
@@ -940,6 +961,295 @@ fn connection_save_failure_keeps_cursor_and_retry_is_idempotent() -> TestResult 
         "{conn}"
     );
     assert_eq!(lock(&state)?.cursors, vec![1]);
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn revisions_straddling_a_page_boundary_fetch_only_the_current_snapshot() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let old = snapshot_for("ses_straddle", "旧页正文")?;
+    let new = snapshot_for("ses_straddle", "新页正文")?;
+    register(&new, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        let mut changes: Vec<(u64, Value)> = (1..=199).map(|rev| (rev, vocab(rev))).collect();
+        changes.push((200, sealed("ses_straddle", 200, &old.0)));
+        changes.push((201, edited("ses_straddle", 201, &new.0)));
+        fake.changes = changes;
+        fake.head_rev = 201;
+        // 服务端只保留当前快照；旧 sha 已被取代，直接请求会 404。
+        fake.superseded_shas.insert(old.0.clone());
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+
+    let report = pull_report(&client)?;
+    assert_eq!(report["added"], 1, "跨页只应合入最后修订: {report}");
+    assert_eq!(report["cursor"], 201, "{report}");
+    let graph = graph_json(&home)?;
+    assert!(node_with_text(&graph, "新页正文").is_some());
+    assert!(node_with_text(&graph, "旧页正文").is_none());
+    {
+        let fake = lock(&state)?;
+        assert!(
+            fake.changes_requests.len() >= 2,
+            "必须跨两页读取变更流: {:?}",
+            fake.changes_requests
+        );
+        assert!(
+            fake.snapshot_requests.contains(&new.0),
+            "必须请求当前快照: {:?}",
+            fake.snapshot_requests
+        );
+        assert!(
+            !fake.snapshot_requests.contains(&old.0),
+            "不得请求已被取代的快照: {:?}",
+            fake.snapshot_requests
+        );
+    }
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn multi_page_change_stream_reaches_head_and_applies_the_last_change() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let current = snapshot_for("ses_pages", "跨页正文")?;
+    register(&current, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        let mut changes: Vec<(u64, Value)> = (1..=205).map(|rev| (rev, vocab(rev))).collect();
+        changes.push((206, sealed("ses_pages", 206, &current.0)));
+        fake.changes = changes;
+        fake.head_rev = 206;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+
+    let report = pull_report(&client)?;
+    assert_eq!(report["added"], 1, "{report}");
+    assert_eq!(report["cursor"], 206, "必须翻到 head: {report}");
+    assert!(graph_text(&home)?.contains("跨页正文"));
+    {
+        let fake = lock(&state)?;
+        assert!(
+            fake.changes_requests.len() >= 2,
+            "超过一页的变更流必须分页读取: {:?}",
+            fake.changes_requests
+        );
+        assert_eq!(fake.snapshot_requests, vec![current.0.clone()]);
+    }
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn partial_rebuild_page_fails_without_cleanup_or_cursor_write() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let a = snapshot_for("ses_keep_a", "保留A")?;
+    let b = snapshot_for("ses_keep_b", "保留B")?;
+    register(&a, &state)?;
+    register(&b, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![
+            (1, sealed("ses_keep_a", 1, &a.0)),
+            (2, sealed("ses_keep_b", 2, &b.0)),
+        ];
+        fake.head_rev = 2;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let first = pull_report(&client)?;
+    assert_eq!(first["cursor"], 2, "{first}");
+
+    {
+        let mut fake = lock(&state)?;
+        fake.floor = 3;
+        fake.head_rev = 3;
+        fake.partial_after_zero = true;
+    }
+    let detail = pull_error(&client)?;
+    assert!(!detail.is_empty(), "截断的分页必须报错");
+    let conn = connection(&home)?;
+    assert_eq!(conn["cursor"], 2, "重建未到 head 不得写游标");
+    assert!(projection_state(&conn, "ses_keep_a").is_some(), "{conn}");
+    assert!(projection_state(&conn, "ses_keep_b").is_some(), "{conn}");
+    let graph = graph_json(&home)?;
+    assert!(
+        node_with_text(&graph, "保留A").is_some(),
+        "不得提前清理投影"
+    );
+    assert!(
+        node_with_text(&graph, "保留B").is_some(),
+        "不得提前清理投影"
+    );
+    assert!(!has_tombstone(&graph, "ses_keep_a"));
+    assert!(!has_tombstone(&graph, "ses_keep_b"));
+    assert_eq!(lock(&state)?.cursors, vec![2], "失败不得上报远端游标");
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn mid_rebuild_snapshot_failure_keeps_old_projections_and_cursor() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let a = snapshot_for("ses_mid_a", "A旧正文")?;
+    let b = snapshot_for("ses_mid_b", "B旧正文")?;
+    let c = snapshot_for("ses_mid_c", "C旧正文")?;
+    let a_new = snapshot_for("ses_mid_a", "A新正文")?;
+    let b_new = snapshot_for("ses_mid_b", "B新正文")?;
+    register(&a, &state)?;
+    register(&b, &state)?;
+    register(&c, &state)?;
+    register(&a_new, &state)?;
+    // b_new 故意不登记：重建到第二个来源时 404。
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![
+            (1, sealed("ses_mid_a", 1, &a.0)),
+            (2, sealed("ses_mid_b", 2, &b.0)),
+            (3, sealed("ses_mid_c", 3, &c.0)),
+        ];
+        fake.head_rev = 3;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let first = pull_report(&client)?;
+    assert_eq!(first["cursor"], 3, "{first}");
+
+    {
+        let mut fake = lock(&state)?;
+        // 重建结果里 C 消失；B 的新版快照不可用。B 的修订更小，会先失败。
+        fake.changes = vec![
+            (4, edited("ses_mid_b", 4, &b_new.0)),
+            (5, edited("ses_mid_a", 5, &a_new.0)),
+        ];
+        fake.floor = 4;
+        fake.head_rev = 5;
+    }
+    let detail = pull_error(&client)?;
+    assert!(!detail.is_empty(), "第二个来源的快照失败必须整次失败");
+    let conn = connection(&home)?;
+    assert_eq!(conn["cursor"], 3, "重建中途失败不得写游标");
+    assert_eq!(
+        projection_state(&conn, "ses_mid_a"),
+        Some((a.0.clone(), 1)),
+        "{conn}"
+    );
+    assert_eq!(
+        projection_state(&conn, "ses_mid_b"),
+        Some((b.0.clone(), 2)),
+        "{conn}"
+    );
+    assert_eq!(
+        projection_state(&conn, "ses_mid_c"),
+        Some((c.0.clone(), 3)),
+        "{conn}"
+    );
+    let graph = graph_json(&home)?;
+    assert!(node_with_text(&graph, "B旧正文").is_some());
+    assert!(node_with_text(&graph, "C旧正文").is_some());
+    assert!(!has_tombstone(&graph, "ses_mid_c"), "失败不得清理缺失投影");
+    assert_eq!(lock(&state)?.cursors, vec![3]);
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn missing_snapshot_is_re_resolved_from_a_newer_change() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let old = snapshot_for("ses_resolve", "旧解析正文")?;
+    let new = snapshot_for("ses_resolve", "新解析正文")?;
+    register(&new, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![(1, sealed("ses_resolve", 1, &old.0))];
+        fake.head_rev = 1;
+        fake.superseded_shas.insert(old.0.clone());
+        fake.on_snapshot_404 = Some((old.0.clone(), vec![(2, edited("ses_resolve", 2, &new.0))]));
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+
+    let report = pull_report(&client)?;
+    assert_eq!(report["added"], 1, "{report}");
+    assert_eq!(report["cursor"], 1, "第一阶段 head 为 1: {report}");
+    let graph = graph_json(&home)?;
+    assert!(node_with_text(&graph, "新解析正文").is_some());
+    assert!(node_with_text(&graph, "旧解析正文").is_none());
+
+    let second = pull_report(&client)?;
+    assert_eq!(second["cursor"], 2, "下一次拉取必须补到新修订: {second}");
+    assert_eq!(text_count(&home, "新解析正文")?, 1, "不得重复合入");
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn reconnecting_with_a_different_account_resets_cursor_and_projections() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let v = snapshot_for("ses_account", "账号正文")?;
+    register(&v, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![(1, sealed("ses_account", 1, &v.0))];
+        fake.head_rev = 1;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let first = pull_report(&client)?;
+    assert_eq!(first["cursor"], 1, "{first}");
+    assert!(projection_state(&connection(&home)?, "ses_account").is_some());
+
+    {
+        let mut fake = lock(&state)?;
+        fake.me_user_hash = Some(String::from("def456"));
+        fake.me_account = Some(String::from("SayIt def456"));
+    }
+    let account = quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    assert_eq!(account, "SayIt def456");
+    let conn = connection(&home)?;
+    assert_eq!(conn["user_hash"], "def456", "必须记下新的账号哈希");
+    assert_eq!(conn["cursor"], 0, "换账号必须重置游标");
+    assert!(projection_state(&conn, "ses_account").is_none(), "{conn}");
 
     drop(daemon);
     let _ = fs::remove_dir_all(&root);

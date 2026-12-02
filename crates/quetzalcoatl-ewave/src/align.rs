@@ -138,11 +138,16 @@ pub struct SayItSourceKey {
     pub session_id: String,
 }
 
-/// 来源删除后留下的墓碑：只记标识、最后快照哈希与删除时刻，不携带任何正文。
+/// 来源删除后留下的墓碑：只记标识、最后快照哈希、删除修订与删除时刻，不携带任何正文。
+///
+/// `deleted_rev` 用来区分“真的删除了”和“记录暂时移出令牌范围”：移回范围后 SayIt 会以
+/// 更高修订重新 `sealed`，消费方据此清墓碑并重新合入；真正删除不会产生更新的 sealed。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayItTombstone {
     pub key: SayItSourceKey,
     pub snapshot_sha256: String,
+    #[serde(default)]
+    pub deleted_rev: u64,
     pub deleted_at_ms: u64,
 }
 
@@ -1198,14 +1203,19 @@ impl SerpentineGraph {
             slice_id: ctx.slice_id.clone(),
             session_id: ctx.session_id.clone(),
         };
-        if self.sayit_tombstones.contains_key(&source_key) {
+        let tombstone = self.sayit_tombstones.get(&source_key).cloned();
+        let revive = tombstone
+            .as_ref()
+            .is_some_and(|tombstone| ctx.change_rev > tombstone.deleted_rev);
+        if tombstone.is_some() && !revive {
             return Ok(SayItIngestResult {
                 status: SayItIngestStatus::DeletedSourceSkipped,
                 invalidated_node_ids: Vec::new(),
                 merge_result: None,
             });
         }
-        if let Some(existing) = self.sayit_records.get(&record_key)
+        if !revive
+            && let Some(existing) = self.sayit_records.get(&record_key)
             && existing.snapshot_sha256 == ctx.snapshot_sha256
         {
             return Ok(SayItIngestResult {
@@ -1225,6 +1235,10 @@ impl SerpentineGraph {
         });
 
         let mut staged = self.clone();
+        if revive {
+            // 记录移回令牌范围后以更高修订重新 sealed：清墓碑，按新来源重新合入。
+            staged.sayit_tombstones.remove(&source_key);
+        }
         let existing_record = staged.sayit_records.get(&record_key).cloned();
         let (is_refile, invalidated_node_ids) = if let Some(existing) = existing_record.as_ref() {
             staged.remove_sayit_exclusive_edges(&existing.exclusive_edge_keys)?;
@@ -1318,6 +1332,19 @@ impl SerpentineGraph {
         key: &SayItSourceKey,
         at_ms: u64,
     ) -> Result<Option<SayItEraseResult>> {
+        self.erase_sayit_subtree_at(key, 0, at_ms)
+    }
+
+    /// 同 `erase_sayit_subtree`，但把删除修订写进墓碑。
+    ///
+    /// 记录移出令牌范围时会以 `deleted` 行告知消费方；之后移回范围会以更高修订重新
+    /// `sealed`。墓碑只挡住修订不大于 `deleted_rev` 的重放，真正删除不会产生更新的 sealed。
+    pub fn erase_sayit_subtree_at(
+        &mut self,
+        key: &SayItSourceKey,
+        deleted_rev: u64,
+        at_ms: u64,
+    ) -> Result<Option<SayItEraseResult>> {
         let record_key = (
             key.user_hash.clone(),
             key.slice_id.clone(),
@@ -1337,6 +1364,7 @@ impl SerpentineGraph {
         let tombstone = SayItTombstone {
             key: key.clone(),
             snapshot_sha256: record.snapshot_sha256,
+            deleted_rev,
             deleted_at_ms: at_ms,
         };
         staged

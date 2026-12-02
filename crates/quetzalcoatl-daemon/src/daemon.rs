@@ -504,6 +504,10 @@ pub(crate) fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()>
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
+    #[cfg(debug_assertions)]
+    if let Some(error) = injected_write_failure(path) {
+        return Err(error);
+    }
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -539,12 +543,35 @@ pub(crate) fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()>
         fs::rename(&temp, path).map_err(|e| QuetzalcoatlError::StorageError {
             detail: format!("写入文件失败 ({}): {e}", path.display()),
         })?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = fs::File::open(parent)
+        {
+            // 目录项也要落盘，rename 才算真正持久化。
+            let _ = dir.sync_all();
+        }
         Ok(())
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
     written
+}
+
+/// Debug 构建里的写盘失败注入：目标旁边存在 `<文件名>.fail` 时消费它并报错。
+///
+/// 集成测试用它在不依赖目录权限的情况下覆盖“图保存失败 / 连接保存失败”，
+/// release 构建不包含这段代码。
+#[cfg(debug_assertions)]
+fn injected_write_failure(path: &Path) -> Option<QuetzalcoatlError> {
+    let file_name = path.file_name().and_then(|name| name.to_str())?;
+    let marker = path.with_file_name(format!("{file_name}.fail"));
+    if fs::remove_file(&marker).is_ok() {
+        return Some(QuetzalcoatlError::StorageError {
+            detail: format!("注入的写盘失败 ({})", path.display()),
+        });
+    }
+    None
 }
 
 /// 首次启动时写入的占位 `SOUL.md` 的标题；用来区分占位文档与用户带进来的自述。
@@ -1197,6 +1224,8 @@ pub(crate) struct SharedDaemonCore {
     harness_host: HarnessHost,
     gateway_base_url: String,
     pub(crate) state: Mutex<DaemonMutableState>,
+    /// 串行化 SayIt 拉取：IPC 手动拉取与后台线程不能交错写连接文件。
+    pub(crate) sayit_pull: Mutex<()>,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
@@ -3182,6 +3211,7 @@ impl QuetzalcoatlDaemon {
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
+            sayit_pull: Mutex::new(()),
             fabric: Mutex::new(fabric_runtime.clone()),
         });
 

@@ -614,9 +614,10 @@ fn tombstoned_source_is_not_reimported_by_replay_or_rebuild() -> TestResult {
     let mut graph = main_graph()?;
     let built = default_built()?;
     graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_reingest", 62))?;
-    graph
-        .erase_sayit_subtree(&source_key(), ERASE_MS)?
+    let erased = graph
+        .erase_sayit_subtree_at(&source_key(), 62, ERASE_MS)?
         .ok_or("首次删除必须返回结果")?;
+    assert_eq!(erased.tombstone.deleted_rev, 62);
     let size_after_erase = graph.size();
     let json_after_erase = graph.to_json_v2()?;
     let tombstone_after_erase = graph
@@ -629,16 +630,26 @@ fn tombstoned_source_is_not_reimported_by_replay_or_rebuild() -> TestResult {
     );
     assert!(!json_after_erase.contains("条目一"));
 
-    // 410 重建或旧游标重放都会再次送来同一来源的快照；墓碑必须挡住。
-    let replay =
-        graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_reingest_rebuilt", 63))?;
+    // 410 重建或旧游标重放送来的修订不大于删除修订时，墓碑必须继续挡住。
+    let replay = graph.ingest_sayit_subtree(
+        built.snapshot.clone(),
+        ingest_context("sha_reingest_rebuilt", 62),
+    )?;
     assert_eq!(
         replay.status,
         SayItIngestStatus::DeletedSourceSkipped,
-        "已删除来源不得重新合入"
+        "与删除同修订的已删除来源不得重新合入"
+    );
+    let older =
+        graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_reingest_older", 61))?;
+    assert_eq!(
+        older.status,
+        SayItIngestStatus::DeletedSourceSkipped,
+        "早于删除修订的重放不得复活来源"
     );
     assert!(replay.merge_result.is_none());
     assert!(replay.invalidated_node_ids.is_empty());
+    assert!(older.merge_result.is_none());
     assert_eq!(graph.size(), size_after_erase, "墓碑后图不得新增节点");
     assert_eq!(
         graph.to_json_v2()?,
@@ -648,6 +659,33 @@ fn tombstoned_source_is_not_reimported_by_replay_or_rebuild() -> TestResult {
     assert_eq!(
         graph.sayit_tombstone(&source_key()),
         Some(&tombstone_after_erase)
+    );
+    graph.verify_strict()?;
+    Ok(())
+}
+
+#[test]
+fn a_scope_move_that_seals_after_the_tombstone_revives_the_source() -> TestResult {
+    let mut graph = main_graph()?;
+    let built = default_built()?;
+    graph.ingest_sayit_subtree(built.snapshot.clone(), ingest_context("sha_move_v1", 62))?;
+    graph
+        .erase_sayit_subtree_at(&source_key(), 62, ERASE_MS)?
+        .ok_or("首次删除必须返回结果")?;
+    assert!(graph.sayit_tombstone(&source_key()).is_some());
+
+    // 记录移回令牌范围后会以更高的修订重新 sealed；这不是复活真正删除的内容。
+    let revived = graph.ingest_sayit_subtree(built.snapshot, ingest_context("sha_move_v2", 63))?;
+    assert_eq!(revived.status, SayItIngestStatus::IngestedNew);
+    assert!(
+        graph.sayit_tombstone(&source_key()).is_none(),
+        "更高修订的 re-seal 必须清掉墓碑"
+    );
+    let json = graph.to_json_v2()?;
+    assert!(json.contains("条目一"), "re-seal 后来源正文必须重新可见");
+    assert!(
+        !json.contains("qz_sayit_tombstones"),
+        "墓碑清空后不得再序列化墓碑账本"
     );
     graph.verify_strict()?;
     Ok(())

@@ -16,13 +16,14 @@ pub const SAYIT_BASE_URL: &str = "https://sayit.plutokeating.beer";
 pub const SNAPSHOT_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// 变更流一页（`GET /v1/changes`）。`next` 是下一次请求用的 `after`，不要用最后一条的 `rev`。
+///
+/// `next` 与 `head_rev` 是分页控制字段：契约要求每个 200 响应都带它们。缺任意一个都按
+/// 协议错误处理，避免把“没拿到 head”误当成“已经到 head”而提前清理或推进游标。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayItChangesPage {
     #[serde(default)]
     pub changes: Vec<SayItChange>,
-    #[serde(default)]
     pub next: u64,
-    #[serde(default)]
     pub head_rev: u64,
 }
 

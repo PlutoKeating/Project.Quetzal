@@ -466,7 +466,7 @@ impl DaemonMutableState {
 
         // 先在副本上删图：失败时还没碰往事与脊柱，直接原样返回。
         if let Some(key) = sayit_key {
-            match staged_graph.erase_sayit_subtree(key, now_ms) {
+            match staged_graph.erase_sayit_subtree_at(key, source.revision, now_ms) {
                 Ok(Some(result)) => {
                     outcome.graph_erased = true;
                     outcome.redacted_node_ids = result.redacted_node_ids;
