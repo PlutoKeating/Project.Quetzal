@@ -9,6 +9,7 @@ import { ensureAccount, registerDevice, type MetaDb } from "../src/db";
 import { MAX_DEVICE_BODY_BYTES } from "../src/devices";
 import { count, openEmptyD1, openMigratedD1, type SqliteD1 } from "./helpers/sqlite-d1";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
+import { keyFor } from "./helpers/keys";
 
 const ORIGIN = "https://gleanit.plutokeating.beer";
 const CLIENT_IDS = ["gleanit-runtime", "gleanit-web"];
@@ -59,7 +60,7 @@ describe("设备登记与 /api/me", () => {
   const device = (id: string, over: Record<string, unknown> = {}) => ({
     device_id: id,
     platform: "linux",
-    public_key: `ed25519:${id}`,
+    public_key: keyFor(id),
     display_name: `Device ${id}`,
     ...over,
   });
@@ -88,7 +89,7 @@ describe("设备登记与 /api/me", () => {
     expect(await first.json()).toMatchObject({
       device_id: "dev-1",
       platform: "linux",
-      public_key: "ed25519:dev-1",
+      public_key: keyFor("dev-1"),
       display_name: "Device dev-1",
       revoked_at: null,
     });
@@ -151,18 +152,105 @@ describe("设备登记与 /api/me", () => {
     expect((await register(token, device("dev-r"))).status).toBe(200);
     expect((await call(token, "/api/devices/dev-r/revoke", { method: "POST" })).status).toBe(200);
 
-    const again = await register(token, device("dev-r", { platform: "windows", public_key: "ed25519:new" }));
+    // 同一把钥匙重登记：即使 device_id 不变，也从撤销账本拒绝。
+    const again = await register(token, device("dev-r", { platform: "windows" }));
     expect(again.status).toBe(409);
-    expect(await again.json()).toEqual({ detail: "device_revoked" });
+    expect(await again.json()).toEqual({ detail: "device_key_revoked" });
 
     const rows = rowsMatching("dev-r");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      public_key: "ed25519:dev-r",
+      public_key: keyFor("dev-r"),
       display_name: "Device dev-r",
     });
     expect(rows[0]?.revoked_at).toEqual(expect.any(Number));
     expect((await call(token, "/api/devices")).status).toBe(200);
+    expect(count(sqlite, "revoked_device_keys")).toBe(1);
+    const ledger = sqlite
+      .prepare("SELECT key_fingerprint FROM revoked_device_keys")
+      .get() as { key_fingerprint: string };
+    expect(ledger.key_fingerprint).toBe(keyFor("dev-r"));
+  });
+
+  it("同 ID 普通更新不能换钥；同钥只能更新描述", async () => {
+    const token = await fake.signAccess("user-key-lock");
+    expect((await register(token, device("dev-lock"))).status).toBe(200);
+
+    const swapped = await register(token, device("dev-lock", { public_key: keyFor("dev-lock-2") }));
+    expect(swapped.status).toBe(409);
+    expect(await swapped.json()).toEqual({ detail: "device_key_mismatch" });
+    const unchanged = rowsMatching("dev-lock");
+    expect(unchanged[0]?.public_key).toBe(keyFor("dev-lock"));
+    expect(unchanged[0]?.display_name).toBe("Device dev-lock");
+
+    const described = await register(
+      token,
+      device("dev-lock", { platform: "macos", display_name: "Renamed", public_key: keyFor("dev-lock") }),
+    );
+    expect(described.status).toBe(200);
+    expect(await described.json()).toMatchObject({
+      device_id: "dev-lock",
+      platform: "macos",
+      display_name: "Renamed",
+      public_key: keyFor("dev-lock"),
+    });
+  });
+
+  it("撤销账本独立于可删除登记行：删掉设备行后改 ID 仍不能用同一把钥匙", async () => {
+    const token = await fake.signAccess("user-ledger");
+    expect((await register(token, device("dev-ledger"))).status).toBe(200);
+    expect((await call(token, "/api/devices/dev-ledger/revoke", { method: "POST" })).status).toBe(200);
+    expect((await call(token, "/api/devices/dev-ledger", { method: "DELETE" })).status).toBe(204);
+    expect(count(sqlite, "devices")).toBe(0);
+    expect(count(sqlite, "revoked_device_keys")).toBe(1);
+
+    const newId = await register(token, {
+      device_id: "dev-ledger-relabeled",
+      platform: "linux",
+      public_key: keyFor("dev-ledger"),
+      display_name: "Relabeled",
+    });
+    expect(newId.status).toBe(409);
+    expect(await newId.json()).toEqual({ detail: "device_key_revoked" });
+    expect(count(sqlite, "devices")).toBe(0);
+  });
+
+  it("公钥规范化：大小写等价；非 64 位 hex 一律 400", async () => {
+    const token = await fake.signAccess("user-normalize");
+    const upper = keyFor("dev-upper").toUpperCase();
+    const first = await register(token, device("dev-upper", { public_key: upper }));
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ public_key: keyFor("dev-upper") });
+    expect((await call(token, "/api/devices/dev-upper/revoke", { method: "POST" })).status).toBe(200);
+
+    // 撤销后改 ID、换大小写都不能重登同一把钥匙。
+    const relabeled = await register(token, {
+      device_id: "dev-upper-2",
+      platform: "linux",
+      public_key: upper,
+      display_name: "Upper 2",
+    });
+    expect(relabeled.status).toBe(409);
+    expect(await relabeled.json()).toEqual({ detail: "device_key_revoked" });
+
+    for (const publicKey of [`ed25519:${keyFor("x")}`, keyFor("x").slice(2), `${keyFor("x")}00`, "z".repeat(64)]) {
+      const res = await register(token, { ...device("dev-invalid"), public_key: publicKey });
+      expect(res.status, publicKey).toBe(400);
+    }
+  });
+
+  it("同一把活跃公钥不能挂到另一个 device_id", async () => {
+    const token = await fake.signAccess("user-duplicate-key");
+    expect((await register(token, device("dev-primary"))).status).toBe(200);
+    const duplicate = await register(token, {
+      device_id: "dev-secondary",
+      platform: "linux",
+      public_key: keyFor("dev-primary"),
+      display_name: "Secondary",
+    });
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toEqual({ detail: "device_key_in_use" });
+    expect(count(sqlite, "devices")).toBe(1);
   });
 
   it("墓碑存在时 registerDevice 直接拒绝，不重建设备元数据（并发登记护栏）", async () => {
@@ -172,7 +260,7 @@ describe("设备登记与 /api/me", () => {
     const result = await registerDevice(db as unknown as MetaDb, "user-tomb", {
       deviceId: "dev-tomb",
       platform: "linux",
-      publicKey: "ed25519:tomb",
+      publicKey: keyFor("tomb"),
       displayName: "Tombstoned",
     });
     expect(result).toEqual({ status: "deleted" });

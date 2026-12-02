@@ -1,6 +1,7 @@
 // D1 元数据：账号索引、设备登记、删除墓碑与回执。
 // 只放索引与元数据，不放设备 payload、记忆、聊天或任何正文；用户维度一律写 sub_hash。
 import { isDeleted, subHash } from "./causally";
+import { normalizeDevicePublicKey } from "./device-key";
 
 export type MetaDb = Pick<D1Database, "prepare" | "batch">;
 
@@ -72,6 +73,7 @@ export async function recordDeletion(
   const hash = await hashed(sub);
   await db.batch([
     db.prepare("DELETE FROM devices WHERE sub_hash = ?").bind(hash),
+    db.prepare("DELETE FROM revoked_device_keys WHERE sub_hash = ?").bind(hash),
     db.prepare("INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)").bind(hash, now),
     db
       .prepare(
@@ -99,63 +101,109 @@ export interface DeviceInput {
 
 export type DeviceRegistration =
   | { status: "ok"; device: DeviceRow }
+  | { status: "invalid_key" }
   | { status: "deleted" }
+  | { status: "key_revoked" }
+  | { status: "key_mismatch" }
+  | { status: "key_in_use" }
   | { status: "revoked" }
   | { status: "limit" };
 
 /**
- * 设备登记（幂等）：同一 (sub_hash, device_id) 更新平台、公钥与显示名。
- * 单条 SQL 同时检查三件事，避免先查后写：
+ * 设备登记（幂等）：同一 (sub_hash, device_id) 只允许更新平台/显示名/最后在线，不能换公钥。
+ * 单条 SQL 同时检查，避免先查后写：
  *   1. 该 sub 没有删除墓碑（并发删除后不能重建元数据）；
- *   2. 该设备没有被撤销（撤销保留公钥/显示名，重登记不能复活）；
- *   3. 活跃设备上限 16（计数排除当前设备本身，满额时更新已有活跃设备仍放行）。
+ *   2. 规范化公钥不在撤销账本（撤销独立于可删除登记行，改 device_id 也不能重登）；
+ *   3. 同一把活跃公钥不能挂到另一个 device_id；
+ *   4. 活跃设备上限 16（计数排除当前设备本身，满额时更新已有活跃设备仍放行）；
+ *   5. 同 device_id 的现有行必须仍是同一把公钥，且没有撤销。
  */
 export async function registerDevice(db: MetaDb, sub: string, device: DeviceInput): Promise<DeviceRegistration> {
+  const normalized = normalizeDevicePublicKey(device.publicKey);
+  if (!normalized) return { status: "invalid_key" };
   const hash = await hashed(sub);
   const now = device.now ?? Date.now();
+  const publicKey = normalized.publicKey;
+  const fingerprint = normalized.fingerprint;
   const result = await db
     .prepare(
       `INSERT INTO devices (sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, NULL
        WHERE NOT EXISTS (SELECT 1 FROM deleted_subs WHERE sub_hash = ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM revoked_device_keys WHERE sub_hash = ? AND key_fingerprint = ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM devices WHERE sub_hash = ? AND public_key = ? AND device_id <> ?
+         )
          AND (
            SELECT COUNT(*) FROM devices
            WHERE sub_hash = ? AND revoked_at IS NULL AND device_id <> ?
          ) < ?
+         AND COALESCE(
+           (SELECT public_key FROM devices WHERE sub_hash = ? AND device_id = ?),
+           ?
+         ) = ?
          AND (
            SELECT revoked_at FROM devices WHERE sub_hash = ? AND device_id = ?
          ) IS NULL
        ON CONFLICT(sub_hash, device_id) DO UPDATE SET
          platform = excluded.platform,
-         public_key = excluded.public_key,
          display_name = excluded.display_name,
-         last_seen = excluded.last_seen,
-         revoked_at = NULL`,
+         last_seen = excluded.last_seen`,
     )
     .bind(
       hash,
       device.deviceId,
       device.platform,
-      device.publicKey,
+      publicKey,
       device.displayName ?? null,
       now,
       now,
       hash,
       hash,
+      fingerprint,
+      hash,
+      publicKey,
+      device.deviceId,
+      hash,
       device.deviceId,
       MAX_ACTIVE_DEVICES,
+      hash,
+      device.deviceId,
+      publicKey,
+      publicKey,
       hash,
       device.deviceId,
     )
     .run();
   if (Number(result.meta.changes) === 0) {
     if (await isDeleted(db, sub)) return { status: "deleted" };
+    if (await isKeyRevoked(db, sub, fingerprint)) return { status: "key_revoked" };
     const existing = await getDevice(db, sub, device.deviceId);
+    if (existing && existing.public_key !== publicKey) return { status: "key_mismatch" };
     if (existing?.revoked_at != null) return { status: "revoked" };
+    const inUse = await db
+      .prepare(
+        "SELECT 1 AS x FROM devices WHERE sub_hash = ? AND public_key = ? AND device_id <> ?",
+      )
+      .bind(hash, publicKey, device.deviceId)
+      .first();
+    if (inUse) return { status: "key_in_use" };
     return { status: "limit" };
   }
   const row = await getDevice(db, sub, device.deviceId);
   return row ? { status: "ok", device: row } : { status: "limit" };
+}
+
+/** 撤销账本按 (sub_hash, 规范化指纹) 查；不依赖 devices 行是否还在。 */
+export async function isKeyRevoked(db: MetaDb, sub: string, fingerprint: string): Promise<boolean> {
+  const hash = await hashed(sub);
+  const row = await db
+    .prepare("SELECT 1 AS x FROM revoked_device_keys WHERE sub_hash = ? AND key_fingerprint = ?")
+    .bind(hash, fingerprint)
+    .first();
+  return row !== null;
 }
 
 export async function getDevice(db: MetaDb, sub: string, deviceId: string): Promise<DeviceRow | null> {
@@ -193,16 +241,27 @@ export async function deleteDevice(db: MetaDb, sub: string, deviceId: string): P
   return Number(result.meta.changes) > 0;
 }
 
-/** 撤销设备（幂等）：保留首次撤销时间；行不存在返回 null。 */
+/**
+ * 撤销设备（幂等）：同一个 batch 里标记设备行，并把规范化公钥写入独立撤销账本。
+ * 账本保留首次撤销时间；之后删除设备行也不会清除撤销。
+ */
 export async function revokeDevice(db: MetaDb, sub: string, deviceId: string, now = Date.now()): Promise<DeviceRow | null> {
   const hash = await hashed(sub);
-  const result = await db
-    .prepare(
-      `UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), last_seen = ?
-       WHERE sub_hash = ? AND device_id = ?`,
-    )
-    .bind(now, now, hash, deviceId)
-    .run();
-  if (Number(result.meta.changes) === 0) return null;
+  const [updated] = await db.batch([
+    db
+      .prepare(
+        `UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), last_seen = ?
+         WHERE sub_hash = ? AND device_id = ?`,
+      )
+      .bind(now, now, hash, deviceId),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at)
+         SELECT sub_hash, lower(public_key), ?
+         FROM devices WHERE sub_hash = ? AND device_id = ?`,
+      )
+      .bind(now, hash, deviceId),
+  ]);
+  if (Number(updated?.meta.changes ?? 0) === 0) return null;
   return getDevice(db, sub, deviceId);
 }

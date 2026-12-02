@@ -14,6 +14,7 @@ import {
   type SqliteD1,
 } from "./helpers/sqlite-d1";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
+import { keyFor } from "./helpers/keys";
 
 const ORIGIN = "https://gleanit.plutokeating.beer";
 const CLIENT_IDS = ["gleanit-runtime", "gleanit-web"];
@@ -60,7 +61,13 @@ describe("POST /api/auth/events", () => {
         `INSERT INTO devices (sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at)
          VALUES (?, ?, 'linux', ?, ?, 1, 1, ?)`,
       )
-      .run(hash, id, `pub-${id}`, `Device ${id}`, revokedAt);
+      .run(hash, id, keyFor(id), `Device ${id}`, revokedAt);
+  };
+
+  const seedRevokedKey = (hash: string, id: string, revokedAt = 1) => {
+    sqlite
+      .prepare("INSERT INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at) VALUES (?, ?, ?)")
+      .run(hash, keyFor(id), revokedAt);
   };
 
   const devicesFor = (hash: string): number =>
@@ -120,6 +127,7 @@ describe("POST /api/auth/events", () => {
     seedDevice(victim, "dev-a");
     seedDevice(victim, "dev-b", 5);
     seedDevice(other, "dev-c");
+    seedRevokedKey(victim, "dev-b", 5);
 
     const res = await post(
       envFor(),
@@ -128,9 +136,14 @@ describe("POST /api/auth/events", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ state: "complete" });
 
-    // 设备公钥/显示名随设备行一起清掉；墓碑只存 sha256。
+    // 设备公钥/显示名随设备行一起清掉；撤销指纹也清掉；墓碑只存 sha256。
     expect(devicesFor(victim)).toBe(0);
     expect(devicesFor(other)).toBe(1);
+    expect(
+      Number(
+        (sqlite.prepare("SELECT count(*) AS n FROM revoked_device_keys WHERE sub_hash = ?").get(victim) as { n: number }).n,
+      ),
+    ).toBe(0);
     const tombstone = sqlite.prepare("SELECT sub_hash, deleted_at FROM deleted_subs").get() as {
       sub_hash: string;
       deleted_at: number;

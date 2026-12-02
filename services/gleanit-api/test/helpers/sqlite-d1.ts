@@ -1,6 +1,6 @@
 // node:sqlite 的 D1 门面，只给单测用；生产走真实 D1。
 // 直接执行 migrations/0000_meta.sql，而不是按语句打补丁，这样表结构、约束与索引都按真实 SQL 验证。
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { URL } from "node:url";
 
@@ -69,13 +69,29 @@ export class SqliteD1 {
   }
 }
 
-const MIGRATION = "0000_meta.sql";
+export const MIGRATIONS_DIR = new URL("../../migrations/", import.meta.url);
 
-/** 打开内存库并应用唯一的迁移脚本。 */
-export function openMigratedD1(): { sqlite: DatabaseSync; d1: SqliteD1 } {
+/** 按文件名顺序列出全部 additive 迁移。 */
+export function migrationNames(): string[] {
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+}
+
+export function applyMigration(sqlite: DatabaseSync, name: string): void {
+  sqlite.exec(readFileSync(new URL(`../../migrations/${name}`, import.meta.url), "utf8"));
+}
+
+/** 打开内存库并按顺序应用迁移；可以只应用前缀，用来测试 additive 迁移。 */
+export function openD1WithMigrations(names = migrationNames()): { sqlite: DatabaseSync; d1: SqliteD1 } {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(new URL(`../../migrations/${MIGRATION}`, import.meta.url), "utf8"));
+  for (const name of names) applyMigration(sqlite, name);
   return { sqlite, d1: new SqliteD1(sqlite) };
+}
+
+/** 打开内存库并应用全部迁移。 */
+export function openMigratedD1(): { sqlite: DatabaseSync; d1: SqliteD1 } {
+  return openD1WithMigrations();
 }
 
 /** 空库：模拟迁移未执行/表缺失，用来证明路由不把失败当成功。 */
@@ -97,7 +113,10 @@ export class FailingBatchD1 extends SqliteD1 {
   }
 }
 
-export function count(sqlite: DatabaseSync, table: "accounts" | "devices" | "deleted_subs" | "deletion_receipts"): number {
+export function count(
+  sqlite: DatabaseSync,
+  table: "accounts" | "devices" | "deleted_subs" | "deletion_receipts" | "revoked_device_keys",
+): number {
   const row = sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number } | undefined;
   return Number(row?.n ?? 0);
 }

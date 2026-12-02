@@ -85,7 +85,11 @@ export async function createDevice(c: Context<AppEnv>): Promise<Response> {
       publicKey,
       displayName,
     });
+    if (result.status === "invalid_key") return c.json({ detail: "invalid public_key" }, 400);
     if (result.status === "deleted") return c.json({ detail: "account deleted" }, 410);
+    if (result.status === "key_revoked") return c.json({ detail: "device_key_revoked" }, 409);
+    if (result.status === "key_mismatch") return c.json({ detail: "device_key_mismatch" }, 409);
+    if (result.status === "key_in_use") return c.json({ detail: "device_key_in_use" }, 409);
     if (result.status === "revoked") return c.json({ detail: "device_revoked" }, 409);
     if (result.status === "limit") return c.json({ detail: "device_limit_reached" }, 409);
     return c.json(publicDevice(result.device), 200);

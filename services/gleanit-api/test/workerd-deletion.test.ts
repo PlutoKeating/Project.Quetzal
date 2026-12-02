@@ -1,14 +1,15 @@
 // 真实本地 workerd + D1：用 Miniflare 起 Worker，D1 执行真实迁移，
 // 验证删除事件在一次事务里清设备元数据、写墓碑、完成回执，且其他账号未动。
 // 这不是 node:sqlite 门面：D1 的 batch/first/run 都由 workerd 的 D1 实现执行。
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { subHash } from "../src/causally";
-import { registerDevice, type MetaDb } from "../src/db";
+import { deleteDevice, registerDevice, revokeDevice, type MetaDb } from "../src/db";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
+import { keyFor } from "./helpers/keys";
 
 const ORIGIN = "https://gleanit.plutokeating.beer";
 
@@ -31,8 +32,16 @@ describe("workerd + D1 账号删除", () => {
         `INSERT INTO devices (sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at)
          VALUES (?, ?, 'linux', ?, ?, 1, 1, ?)`,
       )
-      .bind(hash, id, `pub-${id}`, `Device ${id}`, revokedAt)
+      .bind(hash, id, keyFor(id), `Device ${id}`, revokedAt)
       .run();
+  };
+
+  const revokedKeysFor = async (hash: string): Promise<string[]> => {
+    const rows = await db
+      .prepare("SELECT key_fingerprint FROM revoked_device_keys WHERE sub_hash = ? ORDER BY key_fingerprint")
+      .bind(hash)
+      .all<{ key_fingerprint: string }>();
+    return rows.results.map((row) => row.key_fingerprint);
   };
 
   beforeAll(async () => {
@@ -74,13 +83,18 @@ describe("workerd + D1 账号删除", () => {
       }),
     );
     db = await mf.getD1Database("DB");
-    // D1 的 exec 不把纯注释块当空语句；逐条执行去掉注释后的迁移语句。
-    const migration = readFileSync(fileURLToPath(new URL("../migrations/0000_meta.sql", import.meta.url)), "utf8")
-      .replace(/--.*$/gm, "")
-      .split(";")
-      .map((statement) => statement.trim())
-      .filter(Boolean);
-    for (const statement of migration) await db.prepare(statement).run();
+    // D1 的 exec 不把纯注释块当空语句；逐条执行去掉注释后的 additive 迁移。
+    const migrations = readdirSync(fileURLToPath(new URL("../migrations/", import.meta.url)))
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    for (const name of migrations) {
+      const sql = readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), "utf8")
+        .replace(/--.*$/gm, "")
+        .split(";")
+        .map((statement) => statement.trim())
+        .filter(Boolean);
+      for (const statement of sql) await db.prepare(statement).run();
+    }
   }, 60_000);
 
   afterAll(async () => {
@@ -94,6 +108,10 @@ describe("workerd + D1 账号删除", () => {
     await seedDevice(victim, "dev-v1");
     await seedDevice(victim, "dev-v2", 5);
     await seedDevice(other, "dev-o1");
+    await db
+      .prepare("INSERT INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at) VALUES (?, ?, 5)")
+      .bind(victim, keyFor("dev-v2"))
+      .run();
 
     const event = await fake.signEvent({ sub: "user-victim", jti: "workerd-event-1" });
     const res = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
@@ -106,6 +124,7 @@ describe("workerd + D1 账号删除", () => {
 
     expect(await countDevices(victim)).toBe(0);
     expect(await countDevices(other)).toBe(1);
+    expect(await revokedKeysFor(victim)).toEqual([]);
     const tombstone = await db
       .prepare("SELECT sub_hash, deleted_at FROM deleted_subs WHERE sub_hash = ?")
       .bind(victim)
@@ -136,7 +155,7 @@ describe("workerd + D1 账号删除", () => {
     const blocked = await registerDevice(db as unknown as MetaDb, "user-victim", {
       deviceId: "dev-after-tombstone",
       platform: "linux",
-      publicKey: "pub-after",
+      publicKey: keyFor("after"),
       displayName: "After",
     });
     expect(blocked).toEqual({ status: "deleted" });
@@ -146,10 +165,95 @@ describe("workerd + D1 账号删除", () => {
     const allowed = await registerDevice(db as unknown as MetaDb, "user-other", {
       deviceId: "dev-o2",
       platform: "linux",
-      publicKey: "pub-o2",
+      publicKey: keyFor("o2"),
       displayName: "Other 2",
     });
     expect(allowed.status).toBe("ok");
     expect(await countDevices(other)).toBe(2);
+  });
+
+  it("撤销账本独立于登记行：删掉设备后改 ID 不能重登；同 ID 不能换钥", async () => {
+    const sub = "user-keys";
+    const hash = await subHash(sub);
+    const first = await registerDevice(db as unknown as MetaDb, sub, {
+      deviceId: "dev-key-a",
+      platform: "linux",
+      publicKey: keyFor("key-a"),
+      displayName: "Key A",
+    });
+    expect(first.status).toBe("ok");
+
+    const swap = await registerDevice(db as unknown as MetaDb, sub, {
+      deviceId: "dev-key-a",
+      platform: "linux",
+      publicKey: keyFor("key-b"),
+      displayName: "Key B",
+    });
+    expect(swap).toEqual({ status: "key_mismatch" });
+
+    const revoked = await revokeDevice(db as unknown as MetaDb, sub, "dev-key-a");
+    expect(revoked?.revoked_at).toEqual(expect.any(Number));
+    expect(await revokedKeysFor(hash)).toEqual([keyFor("key-a")]);
+
+    expect(await deleteDevice(db as unknown as MetaDb, sub, "dev-key-a")).toBe(true);
+    expect(await countDevices(hash)).toBe(0);
+    expect(await revokedKeysFor(hash)).toEqual([keyFor("key-a")]);
+
+    const relabeled = await registerDevice(db as unknown as MetaDb, sub, {
+      deviceId: "dev-key-relabeled",
+      platform: "linux",
+      publicKey: keyFor("key-a"),
+      displayName: "Relabeled",
+    });
+    expect(relabeled).toEqual({ status: "key_revoked" });
+
+    const fresh = await registerDevice(db as unknown as MetaDb, sub, {
+      deviceId: "dev-key-c",
+      platform: "linux",
+      publicKey: keyFor("key-c"),
+      displayName: "Key C",
+    });
+    expect(fresh.status).toBe("ok");
+    expect(await countDevices(hash)).toBe(1);
+  });
+
+  it("批次失败回滚：回执写入失败时设备/墓碑/回执全部不落盘，重试后成功", async () => {
+    const sub = "user-fail";
+    const hash = await subHash(sub);
+    await seedDevice(hash, "dev-fail");
+    const event = await fake.signEvent({ sub, jti: "workerd-fail-1" });
+
+    await db
+      .prepare(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON deletion_receipts BEGIN SELECT RAISE(ABORT, 'forced receipt failure'); END",
+      )
+      .run();
+    const failed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      body: event,
+    });
+    expect(failed.status).toBe(503);
+    // 事务回滚：先执行的 DELETE devices 与墓碑插入都不能留下。
+    expect(await countDevices(hash)).toBe(1);
+    const tombstone = await db
+      .prepare("SELECT count(*) AS n FROM deleted_subs WHERE sub_hash = ?")
+      .bind(hash)
+      .first<{ n: number }>();
+    expect(Number(tombstone?.n ?? 0)).toBe(0);
+    const receipt = await db
+      .prepare("SELECT count(*) AS n FROM deletion_receipts WHERE sub_hash = ?")
+      .bind(hash)
+      .first<{ n: number }>();
+    expect(Number(receipt?.n ?? 0)).toBe(0);
+
+    await db.prepare("DROP TRIGGER fail_receipt").run();
+    const retried = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      body: event,
+    });
+    expect(retried.status).toBe(202);
+    expect(await countDevices(hash)).toBe(0);
   });
 });

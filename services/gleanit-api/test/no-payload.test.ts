@@ -4,19 +4,20 @@ import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openMigratedD1 } from "./helpers/sqlite-d1";
 
-const TABLES = ["accounts", "devices", "deleted_subs", "deletion_receipts"] as const;
+const TABLES = ["accounts", "devices", "deleted_subs", "deletion_receipts", "revoked_device_keys"] as const;
 
 const EXPECTED: Record<(typeof TABLES)[number], string[]> = {
   accounts: ["sub_hash", "status", "created_at"],
   devices: ["sub_hash", "device_id", "platform", "public_key", "display_name", "created_at", "last_seen", "revoked_at"],
   deleted_subs: ["sub_hash", "deleted_at"],
   deletion_receipts: ["sub_hash", "deleted_at", "kind", "state", "version"],
+  revoked_device_keys: ["sub_hash", "key_fingerprint", "revoked_at"],
 };
 
 const FORBIDDEN = /payload|content|body|message|text|title|note|memory|conscience|chat|prompt|response|attachment|blob|history/i;
 
 describe("D1 schema 不存用户 payload", () => {
-  it("四张表的列与任务约定完全一致", () => {
+  it("各表的列与任务约定完全一致", () => {
     const { sqlite } = openMigratedD1();
     for (const table of TABLES) {
       const columns = (
