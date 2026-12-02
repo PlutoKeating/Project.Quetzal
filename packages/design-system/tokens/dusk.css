@@ -1,0 +1,14 @@
+/* Optional optical horizon: add qz-dusk to the horizon before qz-grain. */
+.qz-dusk {
+  --qz-optical-horizon:
+    conic-gradient(from 195deg at 11% 35%, transparent 0 3deg, #da8d55 3.3deg, #8a5446 6deg, #3d2934 18deg, #171320 45deg, transparent 71deg),
+    conic-gradient(from 202deg at 87% 26%, transparent 0 43deg, #251c29 43.3deg, #100e17 76deg, transparent 118deg);
+  mask-image: radial-gradient(ellipse 30% 36% at 8% 37%, #000d, transparent 88%), radial-gradient(ellipse 38% 50% at 88% 26%, black, transparent);
+  --qz-optical-horizon-reading: var(--qz-optical-horizon);
+}
+.qz-dusk + .qz-grain {
+  filter: grayscale(1);
+  background-size: 180px 180px;
+  opacity: .08;
+  mask-image: radial-gradient(ellipse 19% 26% at 7% 41%, black, transparent), radial-gradient(ellipse 26% 30% at 87% 26%, #0008, transparent);
+}

@@ -8,7 +8,7 @@ import { Chevron } from "./icons";
 export function OpticalLayers({ reading }: { reading: boolean }) {
   return (
     <>
-      <div className={reading ? "qz-optical-horizon is-reading" : "qz-optical-horizon"} aria-hidden="true" />
+      <div className={reading ? "qz-optical-horizon is-reading qz-dusk" : "qz-optical-horizon qz-dusk"} aria-hidden="true" />
       <div className="qz-grain" aria-hidden="true" />
     </>
   );
@@ -94,6 +94,12 @@ function SiteFooter() {
     <footer className="qz-footer">
       <div className="qz-container qz-footer-inner">
         <span>{t.footer.license}</span>
+        <label className="qz-theme-choice">
+          <input type="checkbox" data-gleanit-morning="" ref={(el) => {
+            if (el) el.checked = document.documentElement.dataset.theme === "morning";
+          }} />
+          {lang === "zh" ? "晨光主题" : "Morning theme"}
+        </label>
         <nav className="qz-footer-links" aria-label={t.footer.label}>
           <Link to={localized(lang, "/docs")}>{t.nav.docs}</Link>
           <Link to={localized(lang, "/download")}>{t.nav.download}</Link>

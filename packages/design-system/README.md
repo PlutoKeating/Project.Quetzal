@@ -2,6 +2,12 @@
 
 > 五彩斑斓的黑。
 
+官网与本机治理面共享 `styles.css`、本地字体、光效和 `scripts/theme.js`。默认深色；用户勾选「晨光主题」后按浏览器来源保存，系统外观不会改变选择。下文的纯黑规范描述默认主题。
+
+来源锁定 `profile-readme@bee7e7bd17dbdf5f2da674034c3d5265c735d0a2`，目录 `Quetzalcoatl design system/` 的 Git tree 摘要 `e08476f2e00d3a63790d2c29d8abe52e56b11964`。产品组件、复制控件、主题偏好与原生映射随 GleanIt 提交版本锁定；回退基线 `15a0a82a`。见[逐面验收用例](THEME-QA.md)。
+
+`SHA256SUMS` 覆盖 GleanIt 实际使用的入口、全部 CSS、脚本、字体及字体许可证。在本目录执行 `sha256sum -c SHA256SUMS` 核对该提交的文件。
+
 > **本目录是 Quetzalcoatl 产品仓库里设计系统的唯一副本。** 界面改动先改这里，再由官网与各端引用；不在产品代码里重述数值。
 
 Quetzalcoatl 是我们的企业品牌设计系统。它的全部视觉语言来自一句话：**在纯黑的背景上，存在一层不扎眼的光——像自然阳光照在一块 OLED 屏幕上衍射出来的光晕。**
@@ -187,5 +193,4 @@ Quetzalcoatl 是我们的企业品牌设计系统。它的全部视觉语言来�
 
 - 光谱字标的色带位置按 Sora 的字形度量写死，换字体必须重新测量 `--qz-wm-top` 与 `--qz-wm-band`。
 - 只打包了 Latin 子集字体；生产环境请使用 `@fontsource/sora` 与 `@fontsource/jetbrains-mono` 以获得完整子集。
-- 系统只有深色，没有浅色模式，也不打算有。
 - 来源网站没有表单与对话框。治理面补充定义了字段 `.qz-field`、单行与多行输入框（`.qz-input`、`.qz-input.is-multiline`）、口令框 `.qz-input.is-secret`、确认对话框 `.qz-dialog` 与刻度滑杆 `.qz-scale`（见 `guidelines/components.md` 的「应用组件」）；复选框、开关与下拉仍未定义，需要时按本文的原则新增并回写到这里。

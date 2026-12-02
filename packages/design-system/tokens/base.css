@@ -29,7 +29,7 @@ a {
 
 ::selection {
   background: var(--qz-selection);
-  color: #ffffff;
+  color: var(--qz-ink);
 }
 
 :focus-visible {
@@ -43,7 +43,7 @@ a {
 }
 
 .qz-prose :focus-visible {
-  outline: 1.5px solid #ffffff;
+  outline: 1.5px solid var(--qz-ink);
 }
 
 ::-webkit-scrollbar {

@@ -1,0 +1,20 @@
+/* Reading and governance roles beyond the upstream showcase. */
+html[data-theme="morning"] {
+  --qz-line-rgb: 85, 67, 80;
+  --qz-ice-rgb: 34, 99, 120;
+  --qz-amber-rgb: 151, 66, 12;
+  --qz-glass-nav-reading: var(--qz-glass-nav);
+  --qz-inline-code: var(--qz-well);
+  --qz-surface-elevated: var(--qz-surface);
+  --qz-fill-press: var(--qz-fill-hover);
+  --qz-fill-current: var(--qz-fill-active);
+  --qz-fill-selected: var(--qz-fill-active);
+  --qz-line-edge: var(--qz-border);
+  --qz-line-ghost: var(--qz-hairline);
+  --qz-border-strong: var(--qz-line-control);
+  --qz-selection-reading: var(--qz-fill-active);
+}
+html[data-theme="morning"] .qz-btn-white.is-copied {
+  background: var(--qz-ice);
+  color: var(--qz-ink-invert);
+}

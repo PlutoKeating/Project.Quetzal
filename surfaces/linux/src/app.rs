@@ -23,7 +23,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use crate::api::Api;
-use crate::config::DesktopConfig;
+use crate::config::{DesktopConfig, Theme};
 use crate::routes::{PAGES, PageKey};
 use crate::shell::Shell;
 use crate::tray::{self, TrayCallbacks, TrayHandle, TrayStatus};
@@ -89,13 +89,16 @@ impl std::fmt::Debug for Desktop {
 /// 由 [`run_with_hook`] 的激活阶段统一接线。
 #[must_use]
 pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
-    crate::style::install();
     let config = DesktopConfig::load_from(options.config_path.as_deref());
+    crate::style::install(config.theme == Theme::Morning);
 
     let shell = Shell::new(Api::new(options.home.clone()));
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     header.add_css_class("qz-header");
+    let theme = gtk::CheckButton::with_label("晨光主题");
+    theme.set_active(config.theme == Theme::Morning);
+    header.pack_start(&theme);
     // 窗口标题随页走；标题区不放任何东西，让出一整条安静的细线。
     header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
     toolbar.add_top_bar(&header);
@@ -149,6 +152,18 @@ pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
     }));
 
     wire_signals(&desktop);
+    let weak = Rc::downgrade(&desktop);
+    theme.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            let morning = button.is_active();
+            crate::style::install(morning);
+            let mut state = state.borrow_mut();
+            state.config.theme = if morning { Theme::Morning } else { Theme::Dark };
+            if let Err(error) = state.persist_config() {
+                eprintln!("无法保存主题选择：{error}");
+            }
+        }
+    });
     shell.start();
     if let Some(key) = PageKey::from_slug(&config.page)
         && key != PageKey::Overview
@@ -453,8 +468,19 @@ where
         .build();
 
     let hook = Rc::new(RefCell::new(Some(hook)));
+    // Signals hold weak references; retain the desktop while the GTK loop runs.
+    let active = Rc::new(RefCell::new(None));
+    let weak_active = Rc::downgrade(&active);
     app.connect_activate(move |app| {
+        let Some(active) = weak_active.upgrade() else {
+            return;
+        };
+        if let Some(desktop) = active.borrow().as_ref() {
+            present_window(desktop);
+            return;
+        }
         let desktop = build_desktop(options.clone());
+        active.replace(Some(desktop.clone()));
         {
             let mut state = desktop.borrow_mut();
             state.app = Some(app.clone());

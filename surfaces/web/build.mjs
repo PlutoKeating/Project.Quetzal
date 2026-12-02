@@ -47,6 +47,7 @@ await build({
 });
 
 await copyFile(join(design, "scripts/optics.js"), join(assets, "optics.js"));
+await copyFile(join(design, "scripts/theme.js"), join(assets, "theme.js"));
 
 // 字体以 SIL OFL 1.1 分发：许可文本跟着字体走。
 for (const name of await readdir(join(design, "fonts"))) {

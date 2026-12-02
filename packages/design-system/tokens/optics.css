@@ -61,7 +61,7 @@
   background: var(--qz-optical-horizon);
 }
 
-.qz-optical-horizon.is-reading {
+:where(.qz-optical-horizon).is-reading {
   background: var(--qz-optical-horizon-reading);
 }
 

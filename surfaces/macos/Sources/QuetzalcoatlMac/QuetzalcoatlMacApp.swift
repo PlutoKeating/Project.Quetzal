@@ -13,53 +13,63 @@ struct QuetzalcoatlMacApp: App {
 }
 
 /// 最小治理外壳：说明治理面在哪里，并提供一个打开本机治理面的按钮。
-/// 取值来自 Quetzalcoatl 设计系统（packages/design-system/tokens）：纯黑底、白字，唯一的实色是白色主按钮。
 struct GovernanceShellView: View {
     @State private var status = ""
+    @AppStorage("gleanit.theme") private var theme = "dark"
+    private var morning: Bool { theme == "morning" }
+    private var palette: Palette { morning ? .morning : .dark }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("GleanIt")
                 .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(Palette.ink)
+                .foregroundStyle(palette.ink)
+            Toggle("晨光主题", isOn: Binding(get: { morning }, set: { theme = $0 ? "morning" : "dark" }))
+                .tint(palette.ink)
+                .accessibilityIdentifier("morning-theme")
             Text("治理面在 Web 与 Linux 上；在终端运行 qz open。")
-                .foregroundStyle(Palette.secondary)
+                .foregroundStyle(palette.secondary)
             Button("打开本机治理面") {
                 status = QzOpen.run()
                     ? "已请求打开本机治理面。"
                     : "没有找到 qz 命令；请在终端运行 qz open。"
             }
-            .buttonStyle(WhiteButtonStyle())
+            .buttonStyle(PrimaryButtonStyle(palette: palette))
             .accessibilityIdentifier("open-governance")
             if !status.isEmpty {
                 Text(status)
-                    .foregroundStyle(Palette.subtle)
+                    .foregroundStyle(palette.subtle)
             }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(Palette.void)
-        .preferredColorScheme(.dark)
+        .background(palette.void)
+        .preferredColorScheme(morning ? .light : .dark)
     }
 }
 
 /// 设计系统的颜色（tokens/colors.css）。
-enum Palette {
-    static let void = Color(red: 0, green: 0, blue: 0)
-    static let ink = Color(red: 1, green: 1, blue: 1)
-    static let secondary = Color(red: 0x8a / 255, green: 0x8a / 255, blue: 0x8a / 255)
-    static let subtle = Color(red: 0xa3 / 255, green: 0xa3 / 255, blue: 0xa3 / 255)
+struct Palette {
+    let void, ink, secondary, subtle, inverse: Color
+
+    static let dark = Palette(void: .black, ink: .white, secondary: rgb(0x8a8a8a), subtle: rgb(0xa3a3a3), inverse: .black)
+    static let morning = Palette(void: rgb(0xfffcf7), ink: rgb(0x282039), secondary: rgb(0x615362), subtle: rgb(0x61545a), inverse: rgb(0xfff8ed))
+
+    private static func rgb(_ value: UInt32) -> Color {
+        Color(.sRGB, red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
+    }
 }
 
-/// `.qz-btn-white`：白底黑字、圆角 5、没有阴影；按下时只改透明度。
-struct WhiteButtonStyle: ButtonStyle {
+/// `.qz-btn-white`：前景反相，没有阴影；按下时只改透明度。
+struct PrimaryButtonStyle: ButtonStyle {
+    let palette: Palette
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Palette.void)
+            .foregroundStyle(palette.inverse)
             .padding(.vertical, 9)
             .padding(.horizontal, 18)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Palette.ink))
+            .background(RoundedRectangle(cornerRadius: 8).fill(palette.ink))
             .opacity(configuration.isPressed ? 0.88 : 1)
     }
 }

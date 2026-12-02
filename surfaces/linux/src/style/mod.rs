@@ -80,25 +80,37 @@ pub fn register_fonts() -> usize {
     loaded
 }
 
-/// 安装样式：强制深色、登记字体、加载 CSS。幂等。
-pub fn install() {
-    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+/// 同一显示器上的窗口、对话框与托盘菜单共用同一个应用样式提供者。
+pub fn install(morning: bool) {
+    adw::StyleManager::default().set_color_scheme(if morning {
+        adw::ColorScheme::ForceLight
+    } else {
+        adw::ColorScheme::ForceDark
+    });
     let Some(display) = gtk::gdk::Display::default() else {
         return;
     };
     thread_local! {
-        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static PROVIDER: std::cell::OnceCell<gtk::CssProvider> = const { std::cell::OnceCell::new() };
     }
-    if INSTALLED.with(std::cell::Cell::get) {
-        return;
-    }
-    INSTALLED.with(|flag| flag.set(true));
-    register_fonts();
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(GOVERNANCE_CSS);
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 10,
-    );
+    PROVIDER.with(|slot| {
+        let provider = slot.get_or_init(|| {
+            register_fonts();
+            let provider = gtk::CssProvider::new();
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 10,
+            );
+            provider
+        });
+        if morning {
+            provider.load_from_string(concat!(
+                include_str!("governance.css"),
+                include_str!("morning.css")
+            ));
+        } else {
+            provider.load_from_string(GOVERNANCE_CSS);
+        }
+    });
 }

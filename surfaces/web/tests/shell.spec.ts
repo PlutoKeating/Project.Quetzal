@@ -327,6 +327,7 @@ describe("产品不变量", () => {
     "sign-passphrase-repeat",
     "dialog-passphrase",
     "focus-scale",
+    "morning-theme",
   ]);
 
   it("没有任何地方可以输入一句话发给他", async () => {
@@ -334,6 +335,7 @@ describe("产品不变量", () => {
     for (const hash of EVERY_HASH) {
       await ui.go(hash);
       for (const control of ui.all<HTMLElement>("input, textarea, [contenteditable]")) {
+        if (control.dataset.role === "morning-theme") expect(control.matches('input[type="checkbox"]')).toBe(true);
         expect(ALLOWED_INPUTS.has(control.dataset["role"] ?? ""), `${hash}: ${control.outerHTML}`).toBe(true);
       }
       // 没有发送按钮，没有对话记录。

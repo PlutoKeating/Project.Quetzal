@@ -36,6 +36,15 @@ fn default_page() -> String {
     String::from("overview")
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Morning,
+    #[default]
+    #[serde(other)]
+    Dark,
+}
+
 /// 桌面端配置（向后兼容：缺失字段一律取默认值）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopConfig {
@@ -49,6 +58,9 @@ pub struct DesktopConfig {
     /// 上次停留的页（机器名，例如 `memories`）。
     #[serde(default = "default_page")]
     pub page: String,
+    /// 应用外观；旧配置及未知名称均使用深色。
+    #[serde(default)]
+    pub theme: Theme,
 }
 
 impl Default for DesktopConfig {
@@ -58,6 +70,7 @@ impl Default for DesktopConfig {
             height: 820,
             maximized: false,
             page: default_page(),
+            theme: Theme::Dark,
         }
     }
 }
@@ -128,6 +141,15 @@ impl DesktopConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_appearance_keeps_window_and_page_settings() {
+        let raw = br#"{"theme":"unknown","width":810,"height":610,"page":"devices"}"#;
+        let config = serde_json::from_slice::<DesktopConfig>(raw).unwrap_or_default();
+        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.width, 810);
+        assert_eq!(config.page, "devices");
+    }
 
     #[test]
     fn legacy_density_field_is_ignored_and_size_is_clamped() {
