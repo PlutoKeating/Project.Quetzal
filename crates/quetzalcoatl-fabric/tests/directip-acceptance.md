@@ -13,6 +13,8 @@
 3. `cargo test -p quetzalcoatl-daemon --test fabric_integration`：只有一个设备时，租约可以成功，但 `qz status --json` 应返回 `fabric.data_sync=waiting_direct`、`last_direct_sync_ms=null`。已有成功记录时，后续等待保留旧时间。
 4. 分别在独立 NAT 后运行设备。记录控制和数据 socket 各自的选路；控制端口的 QAD 映射不能充当数据端口。阻断设备间 UDP、保留 bootstrap，再恢复直连；核对两端数据、等待状态、旧时间戳、relay 计数以及无云 pack 请求。不得以同机测试代替此项。
 
+软件双 NAT 验收入口：在仓库根执行 `bash crates/quetzalcoatl-fabric/tests/direct_only_netns.sh`。需要 Linux 非特权 user/net/mount/PID namespace、iproute2、nftables、conntrack、Rust、Go 和已缓存的 Go Hub 依赖。脚本在新 namespace 中建立两条独立 SNAT 路径，固定外部端口作为本轮模拟候选；每轮清空隔离 NAT 的连接表，产生临时身份，两边按同一时刻发起真实 Pack RPC。输出 20 轮成功数和各侧往返时延，另有全阻断轮与仅允许 relay 的独立 Go fixture。脚本不修改宿主路由，不请求生产协调接口。固定端口候选不代表公网映射能被发现；真实设备移动、候选签名与跨运营商 NAT 仍须另验。
+
 本分支不迁移、删除或排空 Hub。新心跳不执行云端 pack、MLS 群数据、sealed keys 或恢复包交换；未实现直连替代的交换留待后续。历史 Hub 客户端、显式历史流程与测试不构成新路径的回退。混合版本不能协商数据 ALPN。生产启用、旧服务排空及退役均需单独验收和授权。
 
 **Gossip NO-GO**：`--features notice-contract` 仅编译按纪元密钥派生的 iroh-gossip topic 和 72 字节通知（8 字节链头序号、64 字节设备签名），不打开 `net`，也不注册 gossip ALPN。`iroh-gossip 0.103.0/src/proto/plumtree.rs::on_gossip` 的 Swarm 路径在应用验签前缓存并转发。即使本机只调用 `broadcast_neighbors`，已配对但发出畸形消息的对端仍可使用 Swarm 帧。不能用订阅者过滤冒充转发门禁。需要可在转发前验证签名/固定长度/纪元的接口，或经独立验收的隔离实现，才能连接 daemon 的唤醒逻辑。暂时保留原轮询，不宣称已实现通知驱动。

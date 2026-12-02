@@ -45,6 +45,7 @@ type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
     use std::sync::atomic::{AtomicUsize, Ordering};
     const CONTROL: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
+    const SCOPED_PACK: &[u8] = b"/quetzalcoatl/scoped-pack/1";
     let hub = RunningGoHub::spawn().await?;
     let agent_id = AgentId::new_v4();
     let a = DeviceIdentity::generate(DeviceId::new_v4())?;
@@ -89,7 +90,11 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
             iroh::RelayConfig::new(relay.clone(), None),
         )))
         .secret_key(iroh::SecretKey::from_bytes(b.ed25519_seed()))
-        .alpns(vec![CONTROL.to_vec(), FABRIC_ALPN.to_vec()])
+        .alpns(vec![
+            CONTROL.to_vec(),
+            FABRIC_ALPN.to_vec(),
+            SCOPED_PACK.to_vec(),
+        ])
         .ca_tls_config(iroh::tls::CaTlsConfig::custom_roots([hub
             .ca_cert_der
             .clone()
@@ -98,6 +103,10 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
         .await?;
     tokio::time::timeout(Duration::from_secs(8), trap.online()).await?;
     node.wait_online(Duration::from_secs(8)).await?;
+    assert!(
+        node.direct_objects_enabled(),
+        "negative acceptance requires the object path enabled"
+    );
     assert_eq!(
         node.endpoint_addr()?.relay_urls().count(),
         0,
@@ -176,11 +185,13 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
     assert_eq!(forbidden.load(Ordering::SeqCst), 0);
     // Reverse direction: the relay terminates on the candidates-only endpoint.
     let inbound = EndpointAddr::new(node.endpoint_id()?).with_relay_url(relay);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(8), trap.connect(inbound, FABRIC_ALPN))
-            .await?
-            .is_err()
-    );
+    for alpn in [FABRIC_ALPN, SCOPED_PACK] {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(8), trap.connect(inbound.clone(), alpn))
+                .await?
+                .is_err()
+        );
+    }
     trap.close().await;
     accept.await?;
     node.shutdown().await;
