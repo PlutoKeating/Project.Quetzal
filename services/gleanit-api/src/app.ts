@@ -13,6 +13,7 @@ import {
 import { csv, DEFAULTS, type Env } from "./config";
 import { createDevice, getDevices, removeDevice, revoke } from "./devices";
 import { me } from "./me";
+import { registryRoute } from './registry';
 import { delegateRelease, type Ctx } from "./releases";
 
 export type AppEnv = {
@@ -122,6 +123,9 @@ export function makeApp(env: Env): Hono<AppEnv> {
   app.post("/api/auth/events", authEvent);
 
   app.get("/api/me", requireAuth, me);
+  app.get('/api/agents/:agent/roster', requireAuth, requireScope('gleanit.devices.read'), registryRoute);
+  app.post('/api/agents/:agent/roster', requireAuth, requireScope('gleanit.devices.write'), registryRoute);
+  app.post('/api/agents/:agent/lease', requireAuth, requireScope('gleanit.devices.write'), registryRoute);
 
   app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), getDevices);
   app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), createDevice);

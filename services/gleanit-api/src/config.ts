@@ -4,6 +4,7 @@ import type { CacheLike } from "./releases";
 export interface Env {
   /** D1：账号索引、设备登记、删除墓碑与回执。生产必须绑定。 */
   DB?: D1Database;
+  DEVICE_REGISTRY?: DurableObjectNamespace;
   /** CausallyID（三产品统一账号）issuer；账号删除事件与访问令牌都从这里发现公钥。 */
   CAUSALLY_ISSUER?: string;
   /** 在 CausallyID 登记了 GleanIt 的客户端 ID，逗号分隔。 */

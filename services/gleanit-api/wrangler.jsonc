@@ -1,6 +1,6 @@
 // Workers Builds 从 services/gleanit-api 打包；静态官网由 Git Pages 项目 gleanit-site 提供。
 // 不声明生产 Route。发布镜像获准后只绑定 /api/releases、/api/releases/latest、/dl/*。
-// D1 用于账号与设备登记/撤销/删除；签名名册与租约尚未实现，无 R2、DO 或用户 payload。
+// 每账号一个 SQLite-backed 元数据 DO；不绑定用户 payload 存储。
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "gleanit-api",
@@ -10,6 +10,8 @@
   // 不通过 workers.dev 或预览 URL 公开其他端点。
   "workers_dev": false,
   "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "DEVICE_REGISTRY", "class_name": "DeviceRegistry" }] },
+  "migrations": [{ "tag": "registry-v1", "new_sqlite_classes": ["DeviceRegistry"] }],
   "d1_databases": [
     {
       "binding": "DB",

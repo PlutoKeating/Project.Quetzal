@@ -31,6 +31,7 @@ describe("POST /api/auth/events", () => {
   const envFor = (database: unknown = db): Env =>
     ({
       DB: database,
+      DEVICE_REGISTRY: { idFromName: (name: string) => name, get: () => ({fetch: () => new Response(null,{status:204})}) },
       CAUSALLY_ISSUER: fake.issuer,
       CAUSALLY_CLIENT_IDS: CLIENT_IDS.join(","),
       ALLOWED_HOSTS: "gleanit.plutokeating.beer,quetzal.plutokeating.beer",
@@ -202,6 +203,15 @@ describe("POST /api/auth/events", () => {
     const res = await post(envFor(null), await fake.signEvent({ sub: "user-3" }));
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ detail: "deletion_not_ready" });
+  });
+
+  it('DO unavailable: D1 already fenced, pending receipt; retry completes', async () => {
+    const event = await fake.signEvent({sub:'registry-retry'});
+    expect((await post({...envFor(), DEVICE_REGISTRY:undefined},event)).status).toBe(503);
+    expect(count(sqlite,'deleted_subs')).toBe(1);
+    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('pending');
+    expect((await post(envFor(),event)).status).toBe(202);
+    expect(sqlite.prepare('SELECT state FROM deletion_receipts').get()?.state).toBe('complete');
   });
 
   it("缺表：503，不假成功", async () => {

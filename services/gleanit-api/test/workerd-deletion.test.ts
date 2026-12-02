@@ -10,6 +10,11 @@ import { subHash } from "../src/causally";
 import { deleteDevice, registerDevice, revokeDevice, type MetaDb } from "../src/db";
 import { startFakeIssuer, type FakeIssuer } from "./helpers/causally";
 import { keyFor } from "./helpers/keys";
+import vector from '../../../spec/vectors/roster_v1.json';
+import { ed25519 } from '@noble/curves/ed25519';
+import { sha256 } from '@noble/hashes/sha2';
+import { blake3 } from '@noble/hashes/blake3';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
 const ORIGIN = "https://gleanit.plutokeating.beer";
 
@@ -91,6 +96,7 @@ describe("workerd + D1 账号删除", () => {
         compatibilityDate: "2026-11-01",
         compatibilityFlags: ["nodejs_compat"],
         d1Databases: { DB: "gleanit-workerd-test" },
+        durableObjects: { DEVICE_REGISTRY: {className:'DeviceRegistry',useSQLite:true} },
         // Miniflare 的 dispatchFetch 以 loopback Host 进入 Worker；这里只验证 workerd+D1，
         // Host allowlist 由 host-cors.test.ts 覆盖，所以显式用 development。
         bindings: {
@@ -119,6 +125,138 @@ describe("workerd + D1 账号删除", () => {
     await mf?.dispose();
     await fake?.close();
   });
+
+  it("anchored log, fenced device leases, cap, and physical purge", async () => {
+    const token = await fake.signAccess("fixture-user");
+    const call = (action: string, body?: unknown, bearer = token) =>
+      mf.dispatchFetch(`${ORIGIN}/api/agents/${vector.agent_id}/${action}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { Authorization: `Bearer ${bearer}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const pin = () =>
+      db
+        .prepare("INSERT INTO registry_anchors VALUES(?,?,?)")
+        .bind(vector.sub_hash, vector.agent_id, vector.root)
+        .run();
+    const [genesis, add, revoke] = vector.entries;
+    if (!genesis || !add || !revoke) throw new Error("missing public vector");
+    expect((await call("roster", { ...genesis, root: vector.root })).status).toBe(403);
+    await pin();
+    expect((await call("roster", genesis, await fake.signAccess("other-user"))).status).toBe(403);
+    expect((await call("roster", genesis)).status).toBe(200);
+    expect((await call("roster", genesis)).status).toBe(409);
+    const seed = (label: string) => sha256(utf8ToBytes("gleanit public test vector only: " + label));
+    const forkMessage = [
+      "gleanit/roster/v1",
+      vector.sub_hash,
+      vector.agent_id,
+      1,
+      genesis.parent,
+      bytesToHex(Uint8Array.from(add.change.root_signature)),
+    ].join(":");
+    const fork = {
+      ...genesis,
+      change: add.change,
+      signature: bytesToHex(ed25519.sign(utf8ToBytes(forkMessage), seed("root"))),
+    };
+    expect((await call("roster", fork)).status).toBe(409);
+    expect((await call("roster", { ...add, payload: "canary" })).status).toBe(400);
+    expect((await call("roster", add)).status).toBe(200);
+    const claim = (d: number, tip: string, expected_witness: number, expires_at = Date.now() + 25000) => {
+      const device_id = d === 1 ? genesis.change.device_id : add.change.device_id;
+      const msg = utf8ToBytes(
+        [
+          "gleanit/lease/v1",
+          vector.sub_hash,
+          vector.agent_id,
+          device_id,
+          tip,
+          expected_witness,
+          expires_at,
+        ].join(":"),
+      );
+      return {
+        device_id,
+        tip,
+        expected_witness,
+        expires_at,
+        signature: bytesToHex(ed25519.sign(msg, seed("device" + d))),
+      };
+    };
+    const first = claim(1, revoke.parent, 0, Date.now() + 5000);
+    expect((await call("lease", { ...first, signature: "00".repeat(64) })).status).toBe(403);
+    const twins = await Promise.all([call("lease", first), call("lease", first)]);
+    expect(twins.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await call("lease", claim(2, revoke.parent, 1))).status).toBe(409);
+    expect((await call("lease", claim(1, revoke.parent, 1, first.expires_at - 1000))).status).toBe(409);
+    expect((await call("lease", claim(1, revoke.parent, 1, Date.now() - 1))).status).toBe(409);
+    const renewalEnd = first.expires_at + 2000;
+    expect((await call("lease", claim(1, revoke.parent, 1, renewalEnd))).status).toBe(200);
+    expect((await call("roster", revoke)).status).toBe(200);
+    expect((await call("lease", claim(1, vector.tip, 2))).status).toBe(403);
+    expect((await call("roster")).status).toBe(200);
+    const log = await (await call("roster")).json();
+    expect(log).toMatchObject({
+      height: 3,
+      tip: vector.tip,
+      entries: vector.entries,
+      freshness: "global_latest_unknown",
+      witness_epoch: 2,
+    });
+
+    let parent = vector.tip;
+    for (let n = 1; n <= 16; n++) {
+      const device_id = `11111111-0000-4000-8001-${String(n).padStart(12, "0")}`;
+      const ed = ed25519.getPublicKey(seed("extra" + n));
+      const canonical = {
+        agent_id: vector.agent_id,
+        device_id,
+        ed25519_pubkey: bytesToHex(ed),
+        epoch: 2,
+        op: "add_device",
+        xwing_pubkey_blake3: genesis.change.xwing_pubkey_blake3,
+      };
+      const sig = ed25519.sign(
+        blake3(utf8ToBytes(JSON.stringify(canonical)), { context: "quetzalcoatl/v2/root-membership-v1" }),
+        seed("root"),
+      );
+      const height = n + 3;
+      const signature = bytesToHex(
+        ed25519.sign(
+          utf8ToBytes(
+            ["gleanit/roster/v1", vector.sub_hash, vector.agent_id, height, parent, bytesToHex(sig)].join(
+              ":",
+            ),
+          ),
+          seed("root"),
+        ),
+      );
+      const appended = await call("roster", {
+        height,
+        parent,
+        signature,
+        change: { ...canonical, ed25519_pubkey: [...ed], root_signature: [...sig] },
+      });
+      expect(appended.status).toBe(n === 16 ? 409 : 200);
+      if (n === 16) expect(await appended.json()).toEqual({ detail: "device_limit_reached" });
+      if (appended.ok) parent = bytesToHex(sha256(hexToBytes(signature)));
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, renewalEnd - Date.now() + 10)));
+    expect((await call("lease", claim(2, parent, 2))).status).toBe(200);
+    const removed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
+      method: "POST",
+      body: await fake.signEvent({ sub: "fixture-user" }),
+    });
+    expect(await removed.json()).toEqual({ state: "complete" });
+    expect((await call("roster")).status).toBe(410);
+    // Test-only forensic probe: restore the public pin in this disposable DB and
+    // inspect the same DO. A no-op purge hidden behind a D1 tombstone now fails.
+    await db.prepare("DELETE FROM deleted_subs WHERE sub_hash=?").bind(vector.sub_hash).run();
+    await pin();
+    expect(await (await call("roster")).json()).toMatchObject({ height: 0, entries: [], witness_epoch: 0 });
+    expect((await call("roster", genesis)).status).toBe(200);
+  }, 60_000);
 
   it("删除只清受影响 sub 的设备；墓碑/回执完成；重复事件不刷新时间；其他账号保留", async () => {
     const victim = await subHash("user-victim");

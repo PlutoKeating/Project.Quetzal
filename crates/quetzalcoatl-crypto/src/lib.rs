@@ -14,6 +14,7 @@ pub mod entry_seal;
 pub mod keys;
 pub mod pack;
 pub mod passphrase;
+pub mod roster;
 
 pub use device_seal::{DeviceSealedSecret, open_for_device, seal_for_device};
 pub use entry_seal::{EntryKey, SealedEntry, open_entry, seal_entry};

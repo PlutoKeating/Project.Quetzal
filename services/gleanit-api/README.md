@@ -4,13 +4,11 @@ GleanIt 的云端元数据与发布镜像 Worker。`gleanit.plutokeating.beer` �
 
 ## 边界与已完成切片
 
-ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。本 Worker 当前只实现
-**账号 / 设备登记 / 删除墓碑与回执 / 发布代理**；签名名册、租约、DO 发现与信令尚未实现（见文末）。
+ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。此候选新增元数据 DO 的本地实现；未开放生产 Route，未验收完整 P2P。
 
 - 只存 CausallyID `sub` 的 sha256（`sub_hash`）、设备 ID / 平台 / 公钥 / 显示名、删除墓碑、回执与撤销指纹。
 - 不存 conscience、长期记忆、关系、聊天、同步 payload 或加密 Packfile，也不把这些写进日志。
-- 删除事件在**一个 D1 事务**里清掉该 sub 的全部设备行（公钥、显示名、平台）与撤销指纹、写最小墓碑、
-  把回执推进到 `complete`、把账号状态置为 `deleted`；事务提交成功后才返回 202。
+- 删除事件先用一个 D1 batch 清设备、撤销指纹与公开根锚，写墓碑、`pending` 回执及 `deleted` 状态；再清该账号唯一 DO 的全部 agent 日志、设备索引和租约；收到 204 后才写 `complete` 并返回 202。DO 不可用则保持封写、返回 503 等待事件重试。
 - 重复事件幂等：保留首次 `deleted_at`；其他账号的设备与账号状态不受影响；重放会再次清掉
   墓碑后新增的设备元数据。
 - 设备登记在单条条件 SQL 里检查墓碑、撤销账本、同 device_id 锁钥、重复活跃公钥与 16 台上限；
@@ -26,7 +24,9 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET | `/health` | 存活检查；不要求 D1 |
-| POST | `/api/auth/events` | CausallyID RISC 账号删除事件（secevent+jwt、ES256、typ/iss/aud/subject）。校验失败 400 且零写入；同事务清设备、写墓碑、回执 `complete` 后 202；缺表/写入失败 503 |
+| POST | `/api/auth/events` | CausallyID RISC 账号删除事件（secevent+jwt、ES256、typ/iss/aud/subject）。校验失败 400 且零写入；D1 封写、DO 清空、回执 `complete` 后 202；不可用则 503 |
+| GET / POST | `/api/agents/:agent/roster` | `gleanit.devices.read` / `.write`；读有序公开签名日志，或向当前头追加一条双签名记录 |
+| POST | `/api/agents/:agent/lease` | `gleanit.devices.write`；当前 tip 下活跃设备签名申请或续租 |
 | GET | `/api/me` | 需 CausallyID 访问令牌；返回 `sha256(sub)` 派生 `account_id` 与 `status`，不返回原始 sub |
 | POST | `/api/devices` | scope `gleanit.devices.write`；登记/更新设备（幂等），活跃设备上限 16；请求体 16 KiB 上限；墓碑 410、撤销指纹 409、同 ID 换钥 409 |
 | GET | `/api/devices` | scope `gleanit.devices.read`；只列本账号活跃设备 |
@@ -55,6 +55,16 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
   不把登记当作授权；设备信任由用户设备之间同步的本地签名名册决定。
 - X-Wing 公钥与完整 `DevicePublicRecord` 不在本切片；见「尚未实现」。
 
+### 首次锚定与离线检查点 v1
+
+用户在原设备保存或通过独立信道确认 `(sha256(sub), agent UUID, 32-byte Ed25519 root)`。在本地测试配置中，将该公开三元组一次性 `INSERT` 到 `registry_anchors(sub_hash,agent_id,root_key)`；主键冲突必须停止，不作 upsert。生产录入流程另验。目前没有可由登录令牌调用的首次信任、重置或换根端点，未配置锚返回 403。不得从云端返回值填充本机信任库。若根/恢复材料全失，只能新建独立 Agent；账号找回不恢复旧根。
+
+`POST roster` 体为 `{height,parent,signature,change}`，严格限制字段与 4 KiB 大小。`change` 完整保留 Rust `SignedMembershipChange` 的 JSON：公钥/根签名为字节数组；X-Wing 只含 BLAKE3 摘要，绝不上传密钥包。内签名仍是既有 BLAKE3 derive-key 域和规范 JSON。外签名由**同一根私钥**签署 UTF-8 `gleanit/roster/v1:<sub_hash>:<agent>:<height>:<parent>:<change.root_signature_hex>`；不含换行，hex 和连字符 UUID 小写，整数为十进制。创世 height=1，parent=64 个 `0`。tip 为外签名字节的 SHA-256 小写 hex。每次变更高度加一；普通加入沿用 epoch，撤销必须加一，不能撤销最后一台，不重用设备 ID 或 Ed25519 钥匙。
+
+`GET roster?after=N` 每次最多 64 条，含当前见证头、`witness_epoch` 和 `freshness: global_latest_unknown`。从创世重放到目标高度，用 Rust [`verify_prefix`](../../crates/quetzalcoatl-crypto/src/roster.rs) 和本机已固定的根及最近 `(height,tip)` 检查，成功再原子替换本地检查点。分页不锁头；收齐后仍须核对目标高度与 tip。有效前缀仅证明「已见到这里」，离线或两条未相遇的分支不能证明全球最新。跨语言[公开向量](../../spec/vectors/roster_v1.json)只含合成公开字段。
+
+租约体为 `{device_id,tip,expected_witness,expires_at,signature}`。活跃设备签署 UTF-8 `gleanit/lease/v1:<sub_hash>:<agent>:<device_id>:<tip>:<expected_witness>:<expires_at>`（相同编码规则，毫秒 Unix 时间）。每次成功连同续租都推进围栏值；旧值重放、过时头、未核验者、过期或超出 30 秒的请求均不授权。旧租约有效期未结束前不把它让给其他设备。成功响应是当前 DO 的 `witness_local_only`，不证明全球最新，也不授予数据面访问权。
+
 ## 绑定与资源
 
 | 名称 | 值 |
@@ -65,18 +75,17 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | 自定义域 | `gleanit.plutokeating.beer` |
 | CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
-| 迁移 | `0000_meta.sql` + `0001_revoked_device_keys.sql` + `0002_revoked_key_aliases.sql`（additive） |
+| 迁移 | `0000_meta.sql` 至 `0003_registry_anchors.sql`；DO migration `registry-v1` |
 
-R2 与 Durable Object 不在本 Worker 绑定；GleanIt 的 P2P payload 不经过云端。`GITHUB_TOKEN` 是可选的
+`DEVICE_REGISTRY` 是每账号一个 SQLite-backed DO，只存公开签名日志、成员公钥索引与单一租约元数据；GleanIt 的 P2P payload 不经过云端。`GITHUB_TOKEN` 是可选的
 Worker Secret，用于提高发布代理的 GitHub API 限额，不写进仓库。
 
 ## 尚未实现（完整 Task 4 未通过）
 
-以下计划要求**尚未实现**，由后续切片处理，不能把当前 D1 切片当作完整 Task 4：
+以下计划要求**尚未实现**，由后续切片处理：
 
-- Durable Object `DeviceRegistry` 与每用户元数据 DO。
-- 签名设备名册的生成、轮换、吊销广播与设备间同步。
-- 租约签发、续租、过期与租约元数据 API。
+- 真机根锚录入/保存与恢复演练，daemon 对接检查点持久化、设备间同步、吊销广播与数据路径门控。
+- 将 daemon 的现有 Hub 租约读写者切换到本见证，及消费者实际执行围栏；双写不可启用。
 - P2P 发现/信令：候选端点、NAT 类型、心跳、打洞协同。
 - X-Wing 公钥与完整 `DevicePublicRecord`；当前只登记 Ed25519 公钥。
 - 设备公钥轮换/重配对：普通更新不能换钥；需要显式的撤销 + 新登记流程，本切片未提供。
@@ -105,7 +114,7 @@ npx wrangler d1 migrations apply gleanit --remote
 
 `0001_revoked_device_keys.sql` 是 additive：新增撤销账本，补录历史 revoked 设备，清掉已删除账号的
 设备与指纹，并把合法 hex 公钥统一成小写。开放设备/账号路由前必须先应用迁移；旧 schema 下删除/撤销会
-返回 503，不会假成功。部署顺序是先应用 0001/0002、再切 `gleanit-api`；迁移后不要让旧 Worker 继续处理
+返回 503，不会假成功。开放名册前需完成 0001–0003、配置 DO 与根锚，并验证新版删除回路；迁移后不要让旧 Worker 继续处理
 撤销/删除，旧代码不写撤销账本，切换窗口内可能产生无账本的删除。
 
 `0002_revoked_key_aliases.sql` 修正已经跑过旧 0001 的本地/生产状态：同一账号同一规范化公钥的账本
@@ -145,4 +154,4 @@ npx wrangler d1 migrations apply gleanit --remote
 
 **仅发布镜像的后续 Route**：维护者另行批准后，才在 `gleanit.plutokeating.beer` 逐项绑定 `/api/releases`、`/api/releases/latest`、`/dl/*`；不要绑定 `/api/*`。验证版本封顶、同源资产链接、两个 Linux 架构的完整 GET 与 GitHub tag 的 SHA-256，再按[发版说明](../../docs/RELEASE.md#5-验证签名任何人不依赖-github-账号)核验签名清单与整包。确认 `/`、`/docs`、`/download`、`/install` 仍由 Pages 提供。仅挂 Route 不会改变现有下载页使用的发布源或 canonical。
 
-**账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、撤销与删除；签名设备名册、租约和发现仍未实现。不要因镜像可下载而开放这些端点。
+**账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、根锚、名册、租约、撤销与删除；发现尚未实现。不要因镜像可下载而开放这些端点。
