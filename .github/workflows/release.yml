@@ -437,8 +437,12 @@ jobs:
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/qz-install"
-          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳转发给 qz.exe，由 qz 登记安装与
-          # 自启任务；arm64 主程序本身就是 qz.exe。Setup 的退出码不再被吞掉。
+          home="$RUNNER_TEMP/qz-home"
+          rm -rf "$target" "$home"
+          mkdir -p "$home"
+          export QUETZALCOATL_HOME="$home"
+          # Velopack 调用主程序的 --veloapp-* 钩子：x64 外壳在 Program.Main 最前面转发给 qz.exe，
+          # 由 qz 登记安装、回执与自启任务；arm64 主程序本身就是 qz.exe。
           set +e
           "dist/quetzalcoatl-$VERSION-windows-x64-Setup.exe" --silent --installto "$target"
           rc=$?
@@ -454,6 +458,35 @@ jobs:
           if [ "$DRY_RUN" != "true" ]; then
             "$target/current/qz.exe" --version | grep -F "$VERSION"
           fi
+          receipt="$home/install/receipt.json"
+          test -f "$receipt" || { echo "::error::hook did not write $receipt"; exit 1; }
+          grep -F "$VERSION" "$receipt" >/dev/null || { echo "::error::receipt does not record $VERSION"; exit 1; }
+          schtasks /Query /TN "Quetzalcoatl Daemon" /FO LIST >/dev/null \
+            || { echo "::error::hook did not create the daemon logon task"; exit 1; }
+          hook_log="$LOCALAPPDATA/GleanIt/logs/velopack-hook.log"
+          if command -v cygpath >/dev/null 2>&1; then hook_log=$(cygpath -u "$hook_log"); fi
+          test -f "$hook_log" || { echo "::error::hook log missing: $hook_log"; exit 1; }
+          grep -F -- "--veloapp-install" "$hook_log" >/dev/null \
+            || { echo "::error::hook log does not record the install hook"; exit 1; }
+          set +e
+          "$target/current/Quetzalcoatl.App.exe" --veloapp-uninstall "$VERSION"
+          urc=$?
+          set -e
+          if [ "$urc" -ne 0 ]; then
+            echo "::error::uninstall hook exited $urc"
+            exit "$urc"
+          fi
+          if schtasks /Query /TN "Quetzalcoatl Daemon" /FO LIST >/dev/null 2>&1; then
+            echo "::error::uninstall hook left the daemon logon task behind"
+            exit 1
+          fi
+          status_json=$("$target/current/qz.exe" status --json)
+          if grep -q '"online": true' <<<"$status_json"; then
+            echo "::error::uninstall hook left the daemon running"
+            exit 1
+          fi
+          grep -F -- "--veloapp-uninstall" "$hook_log" >/dev/null \
+            || { echo "::error::hook log does not record the uninstall hook"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
