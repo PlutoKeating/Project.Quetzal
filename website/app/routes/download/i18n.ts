@@ -10,8 +10,8 @@ export type DownloadMessages = {
   title: { before: string; after: string };
   lead: string;
   os: Record<Os, string>;
-  /** 命令条下面的一行说明 */
-  under: { installer: string[] };
+  /** 命令条或安装包下面的一行说明，按选中的系统区分。 */
+  under: Record<Os, string[]>;
   windows: { note: string; installer: string };
   steps: { title: string; lead: string; cells: RailCell[] };
   release: {
@@ -36,7 +36,8 @@ const zh: DownloadMessages = {
   lead: "一行命令。安装器先验证签名，再核对内容，最后一步把它接进本机已有的宿主。",
   os: { linux: "Linux", windows: "Windows" },
   under: {
-    installer: ["x64 与 arm64 自动识别", "先验签，后安装"],
+    linux: ["x64 与 arm64 自动识别", "先验签，后安装"],
+    windows: ["选择与你系统一致的架构", "先验签，后安装"],
   },
   windows: {
     note: "Windows 安装包目前未做 Authenticode 代码签名，SmartScreen 可能提示；校验下载后再运行。",
@@ -73,7 +74,8 @@ const en: DownloadMessages = {
   lead: "One command. The installer verifies the signature, checks the contents, and as its last step connects it to the hosts already on this machine.",
   os: { linux: "Linux", windows: "Windows" },
   under: {
-    installer: ["x64 and arm64 detected for you", "verified before it installs"],
+    linux: ["x64 and arm64 detected for you", "verified before it installs"],
+    windows: ["choose the build for your PC", "verified before it installs"],
   },
   windows: {
     note: "The Windows installer is not Authenticode-signed yet, so SmartScreen may warn; check the download before running it.",

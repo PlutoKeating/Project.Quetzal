@@ -6,6 +6,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
+import { CommandBar } from "./components/CommandBar";
 import { OpticalLayers, SiteShell } from "./components/SiteShell";
 import { GITHUB_RELEASES_API, NPM_PACKAGE } from "@shared/releases";
 import { INSTALL_COMMAND, LANGS, SITE_ORIGIN, type Lang, localized } from "./i18n/core";
@@ -30,7 +31,7 @@ import SelfHostHub from "./routes/docs/self-host-hub/route";
 import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
 import { messages as trustMessages } from "./routes/docs/trust/i18n";
-import Download, { AssetDownload, assetActionLabel, meta as downloadMeta, releaseStatus } from "./routes/download/route";
+import Download, { AssetDownload, assetActionLabel, meta as downloadMeta, releaseRegionProps, releaseStatus } from "./routes/download/route";
 import { messages as downloadMessages } from "./routes/download/i18n";
 import Home, { meta as homeMeta } from "./routes/home/route";
 import NotFound, { meta as notFoundMeta } from "./routes/not-found";
@@ -376,8 +377,32 @@ describe("copy matches the product", () => {
     for (const path of ["/", "/en", "/download", "/en/download"]) {
       const html = pages.find((p) => p.path === path)?.html ?? "";
       expect(count(html, 'class="qz-command-bar"'), path).toBe(1);
-      expect(html, path).toContain("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
+      expect(html.replace(/<wbr\s*\/?>/g, ""), path).toContain("curl -fsSL https://quetzal.plutokeating.beer/install | bash");
     }
+  });
+
+  it("offers line breaks only at safe URL boundaries in the command bar", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CommandBar command={INSTALL_COMMAND} />
+      </MemoryRouter>,
+    );
+    expect(html).toMatch(/https:\/\/<wbr\s*\/?>quetzal\.plutokeating\.beer<wbr\s*\/?>\/install \| bash/);
+    expect(html).not.toContain("plutokeating.b<wbr");
+    const mobile = designCss.slice(designCss.indexOf("@media (max-width: 720px)"));
+    expect(mobile).toMatch(/\.qz-command-bar code \{[^}]*white-space: pre-wrap/);
+    expect(mobile).toMatch(/\.qz-command-bar code \{[^}]*overflow-wrap: normal/);
+  });
+
+  it("announces the loading release region and clears the ARIA state after it resolves", () => {
+    for (const path of ["/download", "/en/download"]) {
+      const html = pages.find((p) => p.path === path)?.html ?? "";
+      expect(html, path).toContain('role="status"');
+      expect(html, path).toContain('aria-live="polite"');
+      expect(html, path).toContain('aria-busy="true"');
+    }
+    expect(releaseRegionProps(true)).toEqual({ role: "status", "aria-live": "polite", "aria-busy": "true" });
+    expect(releaseRegionProps(false)).toEqual({});
   });
 
   it("keeps engineering diagnostics and migration details off the public site", () => {

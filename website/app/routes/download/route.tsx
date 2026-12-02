@@ -74,6 +74,15 @@ function formatBytes(size: unknown): string {
 
 export type LoadState = { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
 
+/** 加载中的版本区是 live region；请求结束（成功或失败）后把三个属性全部移除。 */
+export function releaseRegionProps(loading: boolean): {
+  role?: "status";
+  "aria-live"?: "polite";
+  "aria-busy"?: "true";
+} {
+  return loading ? { role: "status", "aria-live": "polite", "aria-busy": "true" } : {};
+}
+
 /** 先区分请求状态，再区分版本与资产；加载中绝不显示“这个架构没有安装包”。 */
 export function releaseStatus(
   state: LoadState,
@@ -128,11 +137,12 @@ export default function Download() {
   const published = latest ? String(latest.published_at ?? "").slice(0, 10) : "";
   const packaged = PACKAGED[os];
   const command = INSTALL_COMMAND;
-  const under = m.under.installer;
+  const loading = state.status === "loading";
+  const under = m.under[os];
 
   const releaseMeta = latest
     ? [m.release.signed, isPrerelease(latest) ? m.release.prerelease : "", published].filter(Boolean).join(" · ")
-    : state.status === "loading"
+    : loading
       ? m.release.loading
       : "";
 
@@ -195,7 +205,7 @@ export default function Download() {
             </p>
           </div>
 
-          <div className="qz-hero-stage site-panel">
+          <div className="qz-hero-stage site-panel" {...releaseRegionProps(loading)}>
             <div className="qz-rail-head">
               <span className="qz-caret" dir="ltr" aria-hidden="true">
                 &gt;

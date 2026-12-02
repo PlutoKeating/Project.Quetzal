@@ -1483,11 +1483,24 @@ html[dir="rtl"] .qz-rail.is-grid > .qz-cell {
     justify-content: space-between;
   }
 
-  /* 窄屏不靠隐藏滚动条猜内容：命令安全换行，复制按钮仍拿完整原文。 */
+  /* 窄屏不靠隐藏滚动条猜内容：只在 scheme 后与 path 前换行，主机名不被拆开；
+     复制按钮仍拿完整原文。 */
   .qz-command-bar code {
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    overflow-wrap: normal;
+    word-break: normal;
     overflow-x: visible;
+  }
+
+  /* 导航与页脚是手指点击区：移动端至少 44px 高，桌面布局不变。 */
+  .qz-brand,
+  .qz-nav-links > a,
+  .qz-menu-trigger,
+  .qz-menu-item,
+  .qz-footer-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .qz-section {
