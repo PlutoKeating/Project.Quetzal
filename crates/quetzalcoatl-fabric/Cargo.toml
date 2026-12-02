@@ -9,10 +9,16 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Local acceptance only. Default builds cannot carry packs on the RPC wire.
+direct-objects = ["dep:iroh-blobs", "dep:postcard"]
+
 [dependencies]
 blake3.workspace = true
 ed25519-dalek.workspace = true
 iroh.workspace = true
+iroh-blobs = { version = "=0.105.0", default-features = false, optional = true }
+postcard = { version = "1", features = ["alloc"], optional = true }
 iroh-mdns-address-lookup.workspace = true
 iroh-relay.workspace = true
 quetzalcoatl-crypto.workspace = true

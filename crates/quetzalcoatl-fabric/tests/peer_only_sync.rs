@@ -175,7 +175,7 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
         FabricNodeConfig {
             agent_id,
             device: device_b.clone(),
-            epoch_ring: ring,
+            epoch_ring: ring.clone(),
             bind_ipv4: Some(std::net::SocketAddr::from((
                 std::net::Ipv4Addr::LOCALHOST,
                 0,
@@ -261,6 +261,37 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
         )?
     };
     assert_eq!(ingested, 0);
+
+    // Keep the original v2 identity; transport addressing must not rewrite storage.
+    assert!(
+        kernel_b
+            .lock()
+            .map_err(|_| "lock kb")?
+            .spine()
+            .store()
+            .list_packfiles()?
+            .iter()
+            .any(|p| p == &plan.local_packs[0])
+    );
+    // A already has a pooled direct connection. Revoke on B only: stale A is
+    // not trusted to tear down its own connection or discard old references.
+    ring.revoke_device(&root_key, device_a.device_id())?;
+    node_b.sync_membership(&ring);
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(8),
+            node_a.send_rpc(
+                node_b.endpoint_addr()?,
+                &FabricRpcRequest::PullPackfiles {
+                    agent_id,
+                    sender_device_id: device_a.device_id(),
+                    known_heads: vec![]
+                }
+            )
+        )
+        .await?
+        .is_err()
+    );
 
     node_a.shutdown().await;
     node_b.shutdown().await;

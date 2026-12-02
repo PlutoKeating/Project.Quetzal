@@ -661,7 +661,7 @@ impl FabricRpcHandler for NodeRuntimeHarness {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff_and_worker_pool()
 -> TestResult {
-    assert_eq!(FABRIC_ALPN, b"/quetzalcoatl/fabric/data/1");
+    assert_eq!(FABRIC_ALPN, b"/quetzalcoatl/fabric/data/2");
 
     let hub = RunningGoHub::spawn().await?;
     let tmp = TempDirGuard::new("qz_fabric_interop_nodes")?;

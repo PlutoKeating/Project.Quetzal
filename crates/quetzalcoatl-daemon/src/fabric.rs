@@ -452,6 +452,8 @@ pub struct FabricStatus {
     #[serde(default)]
     pub data_sync: String,
     #[serde(default)]
+    pub direct_objects_enabled: bool,
+    #[serde(default)]
     pub last_direct_sync_ms: Option<u64>,
     pub enabled: bool,
     pub logged_in: bool,
@@ -470,6 +472,7 @@ impl FabricStatus {
     pub fn disabled() -> Self {
         Self {
             data_sync: String::from("disabled"),
+            direct_objects_enabled: false,
             last_direct_sync_ms: None,
             enabled: false,
             logged_in: false,
@@ -1754,12 +1757,12 @@ impl DaemonFabricRuntime {
                 .epoch_ring_mut()
                 .revoke_device(&root, device_id)?;
             let ring_snapshot = state.kernel.spine().epoch_ring().clone();
+            self.node.sync_membership(&ring_snapshot);
             (new_epoch, ring_snapshot, local_device)
         };
-        persist_membership(qz_home, &ring_snapshot, local_device)?;
-        self.node.sync_membership(&ring_snapshot);
         self.rt
             .block_on(self.node.revoke_peer_and_disconnect(device_id));
+        persist_membership(qz_home, &ring_snapshot, local_device)?;
         // 告诉 Hub：没联网时这里不成功，下一次同步会补上。
         if let Some(token) = self.session_token() {
             self.push_revocations(&token);
@@ -1786,6 +1789,7 @@ impl DaemonFabricRuntime {
             });
         let (last_direct_sync_ms, failed) = self.sync_health();
         FabricStatus {
+            direct_objects_enabled: self.node.direct_objects_enabled(),
             data_sync: if last_direct_sync_ms.is_some() && !failed {
                 "synced"
             } else {

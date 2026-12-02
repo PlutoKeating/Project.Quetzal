@@ -46,7 +46,10 @@ use crate::worker_pool::{
 };
 
 /// `quetzalcoatl-fabric` 自定义 QUIC ALPN 协议标识。
-pub const FABRIC_ALPN: &[u8] = b"/quetzalcoatl/fabric/data/1";
+pub const FABRIC_ALPN: &[u8] = b"/quetzalcoatl/fabric/data/2";
+#[path = "pack_store.rs"]
+mod pack_store;
+use pack_store::{ObjectPlane, Wire};
 const BOOTSTRAP_ALPN: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
 
 const MAX_FABRIC_RPC_BYTES: usize = 32 * 1024 * 1024;
@@ -447,8 +450,10 @@ pub trait FabricRpcHandler: Send + Sync + 'static {
     ) -> FabricRpcResponse;
 }
 
-#[derive(Default, Debug)]
+#[derive(Default)]
 struct AuthorizedPeerDirectory {
+    epoch: u64,
+    object_key: Option<quetzalcoatl_crypto::EpochKey>,
     pubkey_to_device: BTreeMap<[u8; 32], DeviceId>,
     device_to_pubkey: BTreeMap<DeviceId, [u8; 32]>,
     capabilities: BTreeMap<DeviceId, NodeCapabilityAnnouncement>,
@@ -462,8 +467,14 @@ impl AuthorizedPeerDirectory {
     }
 
     fn sync_from_ring(&mut self, ring: &EpochKeyRing, local_device_id: DeviceId) {
+        self.epoch = ring.current_epoch().get();
+        self.object_key = ring.current_epoch_key().cloned();
         self.pubkey_to_device.clear();
         self.device_to_pubkey.clear();
+        if !ring.active_devices().contains_key(&local_device_id) {
+            self.capabilities.clear();
+            return;
+        }
         for (&dev_id, rec) in ring.active_devices() {
             if dev_id == local_device_id {
                 continue;
@@ -476,11 +487,18 @@ impl AuthorizedPeerDirectory {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct SovereignAuthHook {
     alpn: &'static [u8],
+    objects: bool,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
+}
+
+impl std::fmt::Debug for SovereignAuthHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SovereignAuthHook").finish_non_exhaustive()
+    }
 }
 
 impl EndpointHooks for SovereignAuthHook {
@@ -489,7 +507,7 @@ impl EndpointHooks for SovereignAuthHook {
         remote_addr: &'a EndpointAddr,
         alpn: &'a [u8],
     ) -> BeforeConnectOutcome {
-        if alpn != self.alpn {
+        if alpn != self.alpn && !(self.objects && alpn == pack_store::ALPN) {
             return BeforeConnectOutcome::Reject;
         }
         let allowed = self
@@ -505,18 +523,17 @@ impl EndpointHooks for SovereignAuthHook {
     }
 
     async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
-        if conn.alpn() != self.alpn {
+        if conn.alpn() != self.alpn && !(self.objects && conn.alpn() == pack_store::ALPN) {
             return AfterHandshakeOutcome::Reject {
                 error_code: 400u32.into(),
                 reason: b"unsupported ALPN".to_vec(),
             };
         }
         let remote_id = conn.remote_id();
-        let allowed = self
-            .peers
-            .read()
-            .map(|g| g.pubkey_to_device.contains_key(remote_id.as_bytes()))
-            .unwrap_or(false);
+        let dir = self.peers.read().ok();
+        let allowed = dir
+            .as_ref()
+            .is_some_and(|g| g.pubkey_to_device.contains_key(remote_id.as_bytes()));
         if !allowed {
             return AfterHandshakeOutcome::Reject {
                 error_code: 403u32.into(),
@@ -527,7 +544,13 @@ impl EndpointHooks for SovereignAuthHook {
             let list = conns.entry(remote_id).or_default();
             list.retain(|w| w.upgrade().is_some());
             list.push(conn.weak_handle());
+        } else {
+            return AfterHandshakeOutcome::Reject {
+                error_code: 403u32.into(),
+                reason: b"session tracking unavailable".to_vec(),
+            };
         }
+        drop(dir);
         AfterHandshakeOutcome::Accept
     }
 }
@@ -598,7 +621,7 @@ fn waiting_direct() -> QuetzalcoatlError {
 }
 
 fn require_direct(conn: &Connection) -> Result<()> {
-    if conn.alpn() == FABRIC_ALPN
+    if (conn.alpn() == FABRIC_ALPN || conn.alpn() == pack_store::ALPN)
         && conn.close_reason().is_none()
         && matches!(
             inspect_connection_best_path(conn),
@@ -617,6 +640,7 @@ pub struct FabricNode {
     agent_id: AgentId,
     device_id: DeviceId,
     endpoint: Endpoint,
+    objects: ObjectPlane,
     bootstrap: Endpoint,
     mem_lookup: MemoryLookup,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
@@ -646,8 +670,10 @@ impl FabricNode {
         let weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>> =
             Arc::new(Mutex::new(BTreeMap::new()));
 
+        let objects_enabled = pack_store::enabled();
         let auth_hook = SovereignAuthHook {
             alpn: FABRIC_ALPN,
+            objects: objects_enabled,
             peers: Arc::clone(&peers),
             weak_conns: Arc::clone(&weak_conns),
         };
@@ -659,7 +685,11 @@ impl FabricNode {
 
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(secret_key.clone())
-            .alpns(vec![FABRIC_ALPN.to_vec()])
+            .alpns(if auth_hook.objects {
+                vec![FABRIC_ALPN.to_vec(), pack_store::ALPN.to_vec()]
+            } else {
+                vec![FABRIC_ALPN.to_vec()]
+            })
             .portmapper_config(PortmapperConfig::Disabled)
             .net_report_config(net_rep_cfg.clone())
             .relay_mode(RelayMode::Disabled)
@@ -686,6 +716,7 @@ impl FabricNode {
             .net_report_config(net_rep_cfg)
             .hooks(SovereignAuthHook {
                 alpn: BOOTSTRAP_ALPN,
+                objects: false,
                 ..auth_hook
             });
         if let Some(bind_addr) = config.bind_ipv4 {
@@ -753,6 +784,13 @@ impl FabricNode {
         };
 
         let ep_accept = endpoint.clone();
+        let objects = ObjectPlane::new(
+            endpoint.clone(),
+            peers.clone(),
+            config.agent_id,
+            objects_enabled,
+        );
+        let accept_objects = objects.clone();
         // The control protocol only emits this node's bounded data-socket hints. It
         // has neither an RPC decoder nor a reference to the application handler.
         let control = bootstrap.clone();
@@ -784,6 +822,7 @@ impl FabricNode {
                 let peers_conn = Arc::clone(&peers_accept);
                 let weak_conn = Arc::clone(&weak_accept);
                 let handler_conn = rpc_handler.clone();
+                let objects = accept_objects.clone();
                 let local_cap_clone = local_cap_ann.clone();
 
                 tokio::spawn(async move {
@@ -801,6 +840,10 @@ impl FabricNode {
                     };
                     if let Ok(mut wc) = weak_conn.lock() {
                         wc.entry(remote_id).or_default().push(conn.weak_handle());
+                    }
+                    if conn.alpn() == pack_store::ALPN {
+                        objects.serve(conn).await;
+                        return;
                     }
 
                     while let Ok((mut send, mut recv)) = conn.accept_bi().await {
@@ -822,6 +865,7 @@ impl FabricNode {
                         let handler_stream = handler_conn.clone();
                         let cap_stream = local_cap_clone.clone();
                         let stream_conn = conn.clone();
+                        let objects = objects.clone();
 
                         tokio::spawn(async move {
                             let mut len_buf = [0u8; 4];
@@ -836,19 +880,12 @@ impl FabricNode {
                             if recv.read_exact(&mut body).await.is_err() {
                                 return;
                             }
-                            let req: FabricRpcRequest = match serde_json::from_slice(&body) {
-                                Ok(r) => r,
-                                Err(e) => {
-                                    let _ = write_rpc_frame(
-                                        &mut send,
-                                        &FabricRpcResponse::Error {
-                                            code: String::from("SERIALIZATION_ERROR"),
-                                            detail: e.to_string(),
-                                        },
-                                    )
-                                    .await;
-                                    return;
-                                }
+                            let Ok(wire) = serde_json::from_slice::<Wire<FabricRpcRequest>>(&body)
+                            else {
+                                return;
+                            };
+                            let Ok(req) = objects.decode(&stream_conn, wire).await else {
+                                return;
                             };
 
                             if require_direct(&stream_conn).is_err() {
@@ -912,8 +949,8 @@ impl FabricNode {
                                 },
                             };
 
-                            if require_direct(&stream_conn).is_ok() {
-                                let _ = write_rpc_frame(&mut send, &resp).await;
+                            if let Ok(wire) = objects.encode(&stream_conn, resp).await {
+                                let _ = write_rpc_frame(&mut send, &wire).await;
                             }
                         });
                     }
@@ -925,6 +962,7 @@ impl FabricNode {
             agent_id: config.agent_id,
             device_id: local_dev_id,
             endpoint,
+            objects,
             bootstrap,
             mem_lookup,
             peers,
@@ -942,6 +980,10 @@ impl FabricNode {
 
     pub fn endpoint_addr(&self) -> Result<EndpointAddr> {
         Ok(self.endpoint.addr())
+    }
+
+    pub fn direct_objects_enabled(&self) -> bool {
+        self.objects.enabled()
     }
 
     #[must_use]
@@ -968,7 +1010,19 @@ impl FabricNode {
 
     pub fn sync_membership(&self, epoch_ring: &EpochKeyRing) {
         if let Ok(mut guard) = self.peers.write() {
+            let rotated = epoch_ring.current_epoch().get() != guard.epoch;
             guard.sync_from_ring(epoch_ring, self.device_id);
+            if let Ok(mut tracked) = self.weak_conns.lock() {
+                tracked.retain(|peer, handles| {
+                    if !rotated && guard.pubkey_to_device.contains_key(peer.as_bytes()) {
+                        return true;
+                    }
+                    for conn in handles.iter().filter_map(|h| h.upgrade()) {
+                        conn.close(403u32.into(), b"membership changed");
+                    }
+                    false
+                });
+            }
         }
     }
 
@@ -1151,7 +1205,8 @@ impl FabricNode {
                     detail: format!("打开 iroh 双向流失败: {e}"),
                 })?;
         require_direct(conn)?;
-        write_rpc_frame(&mut send, req).await?;
+        let wire = self.objects.encode(conn, req.clone()).await?;
+        write_rpc_frame(&mut send, &wire).await?;
 
         let mut len_buf = [0u8; 4];
         recv.read_exact(&mut len_buf)
@@ -1172,11 +1227,12 @@ impl FabricNode {
                 detail: format!("读取 iroh RPC 响应载荷失败: {e}"),
             })?;
         require_direct(conn)?;
-        let resp: FabricRpcResponse = serde_json::from_slice(&resp_bytes).map_err(|e| {
+        let wire: Wire<FabricRpcResponse> = serde_json::from_slice(&resp_bytes).map_err(|e| {
             QuetzalcoatlError::SerializationError {
                 detail: format!("解析 iroh RPC 响应 JSON 失败: {e}"),
             }
         })?;
+        let resp = self.objects.decode(conn, wire).await?;
         if let FabricRpcResponse::Error { code, detail } = &resp
             && code == "PERMISSION_DENIED"
         {

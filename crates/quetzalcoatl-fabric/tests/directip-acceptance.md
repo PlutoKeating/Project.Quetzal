@@ -1,6 +1,10 @@
 # ADR-020 数据端点验收（待执行）
 
-控制与数据使用同一设备身份、不同 UDP socket 和 ALPN。`candidates/1` 只返回本机数据 socket 的有限 IP 候选集，不解析 RPC。`data/1` 使用 `presets::Minimal`、`RelayMode::Disabled`，不提供动态开启 relay 的端点句柄。所有 fabric RPC（包括 Ping、能力、pack、租约移交、远程任务及响应）都走数据端点。已有 IP 候选、控制端点的 QAD 结果和在线租约均不能授权数据流。
+控制与数据使用同一设备身份、不同 UDP socket 和 ALPN。`candidates/1` 只返回本机数据 socket 的有限 IP 候选集，不解析 RPC。`data/2` 使用 `presets::Minimal`、`RelayMode::Disabled`，不提供动态开启 relay 的端点句柄。所有 fabric RPC（包括 Ping、能力、pack、租约移交、远程任务及响应）都走数据端点。已有 IP 候选、控制端点的 QAD 结果和在线租约均不能授权数据流。
+
+**本地验收开关**：以下涉及数据传输的 Cargo 命令均加 `--features quetzalcoatl-fabric/direct-objects`，运行进程前 `export QUETZALCOATL_DIRECT_OBJECTS=local-acceptance`。两者缺一，数据端点不注册 `scoped-pack/1`，pack 操作拒绝且不回退到内联。`fabric.direct_objects_enabled` 只说明是否允许尝试，不表示连接或同步成功。
+
+启用时 RPC 只列 `{hash,bytes,epoch}` pack 引用；只向该 RPC 的 TLS 对端和已选中的数据 socket 拨号。Bao GET 只允许读取当前纪元、指定收件设备的临时授权，拒绝 Push/GetMany/Observe/集合。对象内容为键控域前缀和原始 v2 密封包的紧凑编码；接收方校验 Bao、域前缀、v2 密文 pack_id，随后脊柱照常验 AEAD 和事件签名。存量 pack_id 没有改名。当前内存批次限 64 MiB、256 个引用；脊柱仍限制单包解压后 16 MiB，**不支持或宣称 1 GiB 单包**。达到限额时失败，不写成功时间。大历史的分页仍待实现。
 
 在统一验收环境执行：
 
