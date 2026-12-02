@@ -7,8 +7,8 @@ GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agen
 模型之前把它送进去，调用之后把输出当作信号、经独立审查才写回。对话和推理循环永远是宿主的。
 数据以单写者签名的 HLC 事件脊柱保存，端到端加密后才能离开设备，不托管给任何中心服务。
 
-公开产品名是 GleanIt；Quetzalcoatl（羽蛇神）保留为内部运行时与版本代号，仓库、crate、`qz`、
-服务与环境变量沿用既有的 `quetzalcoatl-*` 标识。
+公开产品名是 GleanIt；Quetzalcoatl（羽蛇神）保留为内部运行时与版本代号。CLI 仍是 `qz`；仓库名、
+crate、二进制、服务、`QUETZALCOATL_HOME` 与协议 AAD / KDF 字符串保持现有标识，不因品牌迁移改名。
 
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。

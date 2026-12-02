@@ -1,8 +1,11 @@
 # 发版手册（Release）
 
-本文是 `Quetzalcoatl` 的唯一发版操作手册：如何打 tag、需要哪个 Secret、每个资产是什么、
+本文是 `GleanIt` 的唯一发版操作手册：如何打 tag、需要哪个 Secret、每个资产是什么、
 如何独立验证签名，以及出问题时如何回滚。自动化定义在
 `.github/workflows/release.yml`，本地可先按第 6 节完整演练。
+
+GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。tag 示例、资产名、安装路径与
+脚本标识保持现有名称，不因品牌迁移改名。
 
 > 红线：打 tag、推送 tag、创建 Release 都是**维护者**动作。任何自动化都不得代替人工确认
 > `main` 已通过 CI；`release.yml` 本身不做 `git push`。

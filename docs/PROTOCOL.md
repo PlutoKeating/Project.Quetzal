@@ -1,8 +1,11 @@
-# Quetzalcoatl V2 协议
+# GleanIt V2 协议
 
 本文描述跨进程、跨设备、跨语言边界上真实存在的线格式。实现事实源为 Rust
 `crates/quetzalcoatl-crypto` / `crates/quetzalcoatl-spine` / `crates/quetzalcoatl-group`
 与 Go `hub/internal/`；跨语言测试向量位于 `spec/vectors/`。
+
+GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号。本文的协议版本、AAD / KDF 字符串、
+crate、端点与向量标识保持现有名称，不因品牌迁移改名。
 
 ## 1. 通用约定
 
