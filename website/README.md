@@ -57,13 +57,27 @@ npm run check      # typecheck + test + build
 
 ## 部署
 
+按 ADR-019 拆成 Pages 静态站 + 同域 Worker：
+
+- Pages 项目 `gleanit-web` 直接上传 `build/client`（含 `/install`、`_headers`、`_redirects`），
+  自定义域 `gleanit.plutokeating.beer`。
+- Worker `services/gleanit-api` 接管同域 `/api/*` 与 `/dl/*`，D1 `gleanit`
+  （`681b6ae5-7874-4091-a39b-141efc817202`）只存账号、设备登记与删除墓碑。
+
 ```bash
 npm run build
-npx wrangler deploy
+npm run deploy:pages   # npx wrangler pages deploy build/client --project-name gleanit-web
 ```
 
-需要 Cloudflare 凭据（`wrangler login` 或 `CLOUDFLARE_API_TOKEN`，不要写进仓库）。自定义域名在
-Cloudflare 控制台的 Settings → Domains & Routes 添加，不写进 `wrangler.jsonc`。
+Pages 自定义域在 Cloudflare 控制台的 Settings → Domains & Routes 添加，不写进 `wrangler.jsonc`。
+Worker Route 与 Pages 自定义域必须在同一个 Cloudflare 账号与 zone 下验证。
+
+切换前旧 Worker `quetzalcoatl`（`wrangler.jsonc` 的 `name`）继续托管静态资源与发布代理，
+不要删除；旧域 `quetzal.plutokeating.beer` 只对网站路径做 301，API 与 `/dl/*` 单独处理。
+`npx wrangler deploy` 仍然部署这个旧 Worker，供回滚窗口使用；新 Worker 的部署与迁移见
+`../services/gleanit-api/README.md`。
+
+需要 Cloudflare 凭据（`wrangler login` 或 `CLOUDFLARE_API_TOKEN`，不要写进仓库）。
 
 可选 Secret：
 

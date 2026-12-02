@@ -1,0 +1,30 @@
+{
+  "name": "gleanit-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "GleanIt 元数据 Worker：CausallyID 账号删除、账号派生 ID、设备登记与发布代理",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev --var APP_ENV:development --var CORS_ORIGINS:http://localhost:5173",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply gleanit --local",
+    "db:migrate:remote": "wrangler d1 migrations apply gleanit --remote"
+  },
+  "dependencies": {
+    "hono": "^4.13.16",
+    "jose": "^6.2.15"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261106.1",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.1",
+    "wrangler": "4.168.0"
+  }
+}

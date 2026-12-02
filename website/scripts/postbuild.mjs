@@ -168,4 +168,9 @@ const sitemap = [
 writeFileSync(join(client, "sitemap.xml"), sitemap);
 writeFileSync(join(client, "robots.txt"), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 
+// Pages 直接上传 build/client：/install、_headers、_redirects 必须随产物一起发布。
+for (const name of ["install", "_headers", "_redirects"]) {
+  if (!existsSync(join(client, name))) throw new Error(`postbuild: missing ${name} in the Pages output`);
+}
+
 console.log(`postbuild: ${touched} pages got a per-page CSP and passed the shell check, ${urls.length} URLs in sitemap.xml, ${moved.length * 2} redirects`);

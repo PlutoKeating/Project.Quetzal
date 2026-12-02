@@ -1,0 +1,175 @@
+// D1 元数据：账号索引、设备登记、删除墓碑与回执。
+// 只放索引与元数据，不放设备 payload、记忆、聊天或任何正文；用户维度一律写 sub_hash。
+import { subHash } from "./causally";
+
+export type MetaDb = Pick<D1Database, "prepare" | "batch">;
+
+export class MetaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MetaError";
+  }
+}
+
+export interface AccountRow {
+  sub_hash: string;
+  status: string;
+  created_at: number;
+}
+
+export interface DeviceRow {
+  sub_hash: string;
+  device_id: string;
+  platform: string;
+  public_key: string;
+  display_name: string | null;
+  created_at: number;
+  last_seen: number;
+  revoked_at: number | null;
+}
+
+export const MAX_ACTIVE_DEVICES = 16;
+
+const hashed = async (sub: string): Promise<string> => {
+  if (!sub) throw new MetaError("sub is required");
+  return subHash(sub);
+};
+
+/** 首访建账号（幂等）：同一 sub 重复调用不新建、不改 created_at。 */
+export async function ensureAccount(db: MetaDb, sub: string, now = Date.now()): Promise<AccountRow> {
+  const hash = await hashed(sub);
+  await db
+    .prepare("INSERT OR IGNORE INTO accounts (sub_hash, status, created_at) VALUES (?, 'active', ?)")
+    .bind(hash, now)
+    .run();
+  const row = await getAccount(db, sub);
+  if (!row) throw new MetaError("account row unavailable");
+  return row;
+}
+
+export async function getAccount(db: MetaDb, sub: string): Promise<AccountRow | null> {
+  const hash = await hashed(sub);
+  return db
+    .prepare("SELECT sub_hash, status, created_at FROM accounts WHERE sub_hash = ?")
+    .bind(hash)
+    .first<AccountRow>();
+}
+
+/**
+ * 账号删除事件：同一个 D1 batch 写删除墓碑与 capability 回执，提交成功才返回。
+ * 两张表都只存 sub_hash；重复推送由 INSERT OR IGNORE 保持首次删除时间。
+ */
+export async function recordDeletion(
+  db: MetaDb,
+  sub: string,
+  now = Date.now(),
+): Promise<{ subHash: string; state: "scheduled" }> {
+  const hash = await hashed(sub);
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO deleted_subs (sub_hash, deleted_at) VALUES (?, ?)").bind(hash, now),
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO deletion_receipts (sub_hash, deleted_at, kind, state, version) VALUES (?, ?, 'account_purged', 'scheduled', 1)",
+      )
+      .bind(hash, now),
+    db.prepare("UPDATE accounts SET status = 'deleted' WHERE sub_hash = ?").bind(hash),
+  ]);
+  return { subHash: hash, state: "scheduled" };
+}
+
+export interface DeviceInput {
+  deviceId: string;
+  platform: string;
+  publicKey: string;
+  displayName?: string | null;
+  now?: number;
+}
+
+/**
+ * 设备登记（幂等）：同一 (sub_hash, device_id) 更新平台、公钥与显示名。
+ * 活跃设备上限 16 在单条 SQL 里判断，避免先查后写的竞态：
+ * 计数排除当前设备本身，所以满额时更新已有设备仍然放行，新增或复活被撤销设备返回 null。
+ */
+export async function registerDevice(db: MetaDb, sub: string, device: DeviceInput): Promise<DeviceRow | null> {
+  const hash = await hashed(sub);
+  const now = device.now ?? Date.now();
+  const result = await db
+    .prepare(
+      `INSERT INTO devices (sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, NULL
+       WHERE (
+         SELECT COUNT(*) FROM devices
+         WHERE sub_hash = ? AND revoked_at IS NULL AND device_id <> ?
+       ) < ?
+       ON CONFLICT(sub_hash, device_id) DO UPDATE SET
+         platform = excluded.platform,
+         public_key = excluded.public_key,
+         display_name = excluded.display_name,
+         last_seen = excluded.last_seen,
+         revoked_at = NULL`,
+    )
+    .bind(
+      hash,
+      device.deviceId,
+      device.platform,
+      device.publicKey,
+      device.displayName ?? null,
+      now,
+      now,
+      hash,
+      device.deviceId,
+      MAX_ACTIVE_DEVICES,
+    )
+    .run();
+  if (Number(result.meta.changes) === 0) return null;
+  return getDevice(db, sub, device.deviceId);
+}
+
+export async function getDevice(db: MetaDb, sub: string, deviceId: string): Promise<DeviceRow | null> {
+  const hash = await hashed(sub);
+  return db
+    .prepare(
+      `SELECT sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at
+       FROM devices WHERE sub_hash = ? AND device_id = ?`,
+    )
+    .bind(hash, deviceId)
+    .first<DeviceRow>();
+}
+
+/** 只列活跃设备；已撤销的设备不再出现在名册里。 */
+export async function listDevices(db: MetaDb, sub: string): Promise<DeviceRow[]> {
+  const hash = await hashed(sub);
+  const rows = await db
+    .prepare(
+      `SELECT sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at
+       FROM devices WHERE sub_hash = ? AND revoked_at IS NULL
+       ORDER BY created_at, device_id`,
+    )
+    .bind(hash)
+    .all<DeviceRow>();
+  return rows.results;
+}
+
+/** 删除本账号的设备；其他 sub 的同名设备不受影响。返回是否确有该行。 */
+export async function deleteDevice(db: MetaDb, sub: string, deviceId: string): Promise<boolean> {
+  const hash = await hashed(sub);
+  const result = await db
+    .prepare("DELETE FROM devices WHERE sub_hash = ? AND device_id = ?")
+    .bind(hash, deviceId)
+    .run();
+  return Number(result.meta.changes) > 0;
+}
+
+/** 撤销设备（幂等）：保留首次撤销时间；行不存在返回 null。 */
+export async function revokeDevice(db: MetaDb, sub: string, deviceId: string, now = Date.now()): Promise<DeviceRow | null> {
+  const hash = await hashed(sub);
+  const result = await db
+    .prepare(
+      `UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), last_seen = ?
+       WHERE sub_hash = ? AND device_id = ?`,
+    )
+    .bind(now, now, hash, deviceId)
+    .run();
+  if (Number(result.meta.changes) === 0) return null;
+  return getDevice(db, sub, deviceId);
+}
