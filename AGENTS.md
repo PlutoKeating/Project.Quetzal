@@ -1,3 +1,61 @@
+# AGENTS.md — Project.Quetzal
+
+> 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
+
+## 这个仓库是什么
+
+Quetzalcoatl（`qz`）：把 Agent 的人格、价值、关系与记忆存成一份带权威等级并签名的数据，跟着你的设备走，接进你已经在用的宿主。
+
+## 命令
+
+- 安装：`cargo build --workspace --release`；Hub 在 `hub/` 里 `CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub`。Linux 需 `libgtk-4-dev`（>= 4.14）、`libadwaita-1-dev`（>= 1.9）、`xvfb`、`dbus`、`cargo-deny`。终端用户安装走 `curl -fsSL https://quetzal.plutokeating.beer/install | bash`。
+- 验证：`cargo deny check licenses bans sources && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && xvfb-run -a cargo test --workspace`；Go Hub：`cd hub && CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub && go vet ./... && CGO_ENABLED=1 go test -race ./...`；文档链接 `bash scripts/tests/docs_links.test.sh`；Web 治理面 `cd surfaces/web && npm ci && npm run build && npm test`。
+- 本地运行：`cargo run -p quetzalcoatl-daemon --bin qz -- up` 启动本机 `quetzalcoatld`，再用同一路径的 `open` 子命令打开治理面（`qz open`）。
+
+## 目录
+
+| 目录 | 装什么 | 生命周期 |
+|---|---|---|
+| `crates/` | Rust 工作区：盲微内核、签名脊柱、eWave、沙箱、Harness、daemon 与 `qz` CLI | 长期 |
+| `hub/` | Go 零知识引导服 `quetzalcoatl-hub`（`AGPL-3.0-only`） | 长期 |
+| `packages/` | 通道、领域包、设计系统与宿主插件（Claude Code / Codex / OpenCode / dsh） | 长期 |
+| `surfaces/` | 四端原生界面：`linux`（GTK4）、`macos`（SwiftUI）、`web`（TS）、`windows`（WinUI 3） | 长期 |
+| `spec/` | 跨语言规范向量 | 长期 |
+| `scripts/` | 安装、发布签名与脚本测试 | 长期 |
+| `website/` | 官网与安装脚本分发 | 长期 |
+| `docs/` | 架构、协议、安全、场景与评测基线 | 长期 |
+| `.github/` | CI 与发布工作流 | 长期 |
+| `.opencode/` | 执行计划（`plans/`） | 随计划推进替换，过期计划删改留档 |
+| `.agents/` | 规范正本 vendored 副本，升级时整份替换 | 长期 |
+
+## 文档地图
+
+- 入口与安装：`README.md`
+- 架构：`docs/ARCHITECTURE.md`
+- 线格式与端点：`docs/PROTOCOL.md`
+- 安全模型：`docs/SECURITY.md`
+- 目标与场景：`docs/ORIGIN_GOAL.md`、`docs/USER_SCENARIOS.md`
+- 第一性原理蓝图：`docs/V2_GOAL.html`
+- 当前执行计划：`.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`
+- 领域包：`docs/DOMAIN_PACK_GUIDE.md`；V1 迁移：`docs/MIGRATION_V1_TO_V2.md`；发版：`docs/RELEASE.md`
+- 评测基线：`docs/bench/`
+
+## 本地硬约束
+
+- 验证机是 Linux（CI 用 `ubuntu-26.04`）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
+- 提交前四道门禁全过：`cargo deny`（`deny.toml` 阻断 GPL/AGPL 进 `Apache-2.0` 工作区）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`。
+- 品牌：只有 CLI 二进制简写 `qz`，其余二进制、服务、环境变量与 crate 一律全拼 `quetzalcoatl-*`。
+- 不做自己的对话客户端（000 号铁律）：自有界面只看和签，`quetzalcoatld` 自身不调模型。
+- 运行态数据只写 `QUETZALCOATL_HOME`；仓库零密钥、零真实个人记忆样本。
+- 提交信息用中文写真实意图，禁 `Co-Authored-By` 等 AI 署名；收尾 `git status -s` 不留未跟踪文件。
+
+## 谁能授权
+
+- 生产发布：维护者本人。打签名 tag、`git push origin v*`、创建 Release 都是人工确认动作，自动化不得代劳（`docs/RELEASE.md`）。
+- 改仓库可见性：待补。
+
+---
+
 # AGENTS.md — Quetzalcoatl (`qz`) V2 工程与协作宪章
 
 本文件约束所有参与 `Quetzalcoatl`（原 V1 归档于 `v1-legacy` 分支与 `v1-final` 标签）开发、重构、测试、文档与交付工作的 AI Agent 与工程师。任何代码变更落地前，必须严格遵守本宪章的全部条款。
