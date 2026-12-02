@@ -125,18 +125,59 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         })
 }
 
+/// 来源删除对良知里往事条目的处置明细。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SayItDeletionReport {
+    /// 实际销毁的往事编号。
+    #[serde(default)]
+    pub erased: Vec<String>,
+    /// 不依赖被删来源、原样保留的往事编号。
+    #[serde(default)]
+    pub kept: Vec<String>,
+    /// 本人写下且显式引用该来源、需要本人确认的往事编号。
+    #[serde(default)]
+    pub needs_confirmation: Vec<String>,
+}
+
+impl SayItDeletionReport {
+    fn absorb(&mut self, outcome: &crate::sea_ops::SourceEraseOutcome) {
+        self.erased
+            .extend(outcome.erased_memory_ids.iter().cloned());
+        self.kept
+            .extend(outcome.plan.keep_memory_ids.iter().cloned());
+        self.needs_confirmation
+            .extend(outcome.plan.needs_confirmation_memory_ids.iter().cloned());
+    }
+
+    fn sort_and_dedup(&mut self) {
+        for bucket in [
+            &mut self.erased,
+            &mut self.kept,
+            &mut self.needs_confirmation,
+        ] {
+            bucket.sort();
+            bucket.dedup();
+        }
+    }
+}
+
 /// 一次拉取的结果。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SayItPullReport {
     pub connected: bool,
     pub added: usize,
     pub updated: usize,
+    /// 这次因删除或重建而动过的来源数：清掉来源投影，或销毁了依赖它的派生往事。
     pub erased: usize,
     pub cursor: u64,
-    /// 这次是否因 `410 cursor_too_old` 从零重建过。
+    /// 这次是否从零重建过：`410 cursor_too_old` 或远端 head 低于本地游标。
     #[serde(default)]
     pub rebuilt: bool,
-    /// 结构投影完整落盘后，仍保留的、可证明属于 SayIt 的旧 Markdown 记忆条数。
+    /// 删除来源时对往事条目的处置明细；没有删除时三个列表都为空。
+    #[serde(default)]
+    pub deletion: SayItDeletionReport,
+    /// 成功拉取后，仍保留的、可证明属于 SayIt 的旧 Markdown 记忆条数。
+    /// 还没有结构投影时只统计不清退。
     #[serde(default)]
     pub legacy_retained: usize,
 }
@@ -343,18 +384,32 @@ impl DaemonMutableState {
         }
 
         let before = self.conscience.clone();
+        let mut staged_conscience = before.clone();
+        let mut staged_graph = self.graph.clone();
         let mut key_blobs: Vec<String> = Vec::new();
         for id in &erase_ids {
-            self.conscience.memories.retain(|entry| &entry.id != id);
-            self.kernel.spine_mut().store_mut().delete_memory(id)?;
-            let _ = self.graph.redact_entry(id, now_ms);
+            staged_conscience.memories.retain(|entry| &entry.id != id);
+            let _ = staged_graph.redact_entry(id, now_ms);
             key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
                 quetzalcoatl_ewave::journal::SeaLayer::Memory,
                 id,
             ));
         }
-        self.finish_sea_write(
-            qz_home,
+        // 图先落盘：写失败时不改良知、不删物化记录，整次拉取报错，旧正文仍在磁盘上。
+        {
+            let DaemonMutableState {
+                ref mut persisted,
+                ref mut graph,
+                ..
+            } = *self;
+            commit_graph_snapshot(qz_home, persisted, &staged_graph)?;
+            *graph = staged_graph;
+        }
+        for id in &erase_ids {
+            self.kernel.spine_mut().store_mut().delete_memory(id)?;
+        }
+        self.conscience = staged_conscience;
+        self.commit_sea(
             before,
             SEA_ACTOR_SYSTEM,
             epoch,
@@ -476,15 +531,17 @@ impl SharedDaemonCore {
                         detail: String::from("守护进程状态锁中毒"),
                     })?
                     .erase_source_projection(&home, &dependency, Some(key), epoch, now_unix_ms())?;
-                if outcome.graph_erased {
+                report.deletion.absorb(&outcome);
+                if outcome.graph_erased || !outcome.erased_memory_ids.is_empty() {
                     report.erased += 1;
                 }
             }
         }
 
-        // 结构投影完整落盘后才清退旧 Markdown 记忆。旧版与新版同时覆盖的会话，
-        // 外加这次删除/重建掉的会话，都可以证明旧文本属于 SayIt。
-        if reached_head && !(old_projections.is_empty() && staged_projections.is_empty()) {
+        // 成功拉取后统计（并在有结构投影时清退）旧 Markdown 记忆。旧版与新版同时
+        // 覆盖的会话，外加这次删除/重建掉的会话，都可以证明旧文本属于 SayIt；
+        // 还没有任何结构投影时只统计、不清退。
+        if reached_head {
             let projected_sessions: BTreeSet<String> = old_projections
                 .keys()
                 .chain(staged_projections.keys())
@@ -505,6 +562,7 @@ impl SharedDaemonCore {
             report.legacy_retained = legacy.retained;
         }
 
+        report.deletion.sort_and_dedup();
         state.projections = staged_projections;
         state.cursor = after;
         save(&home, &state)?;
@@ -571,8 +629,9 @@ impl SharedDaemonCore {
                         detail: String::from("守护进程状态锁中毒"),
                     })?
                     .erase_source_projection(home, &dependency, Some(key), epoch, now_unix_ms())?;
+                report.deletion.absorb(&outcome);
                 let had_projection = staged_projections.remove(key).is_some();
-                if had_projection || outcome.graph_erased {
+                if had_projection || outcome.graph_erased || !outcome.erased_memory_ids.is_empty() {
                     report.erased += 1;
                 }
                 Ok(())

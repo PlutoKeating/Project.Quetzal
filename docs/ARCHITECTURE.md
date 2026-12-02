@@ -230,9 +230,10 @@ sequenceDiagram
   `identity/sovereign_state.json`，再写 `sayit/connection.json`，最后才上报游标。任何一条失败都不
   推进游标；`410 cursor_too_old` 从 `after=0` 重建，远端 head 低于本地游标时按回退重建处理。
 - 来源投影按 `(user_hash, slice_id, session_id)` 记在连接文件里，按 `snapshot_sha256` 幂等替换；
-  删除只清来源独占节点与边并留无正文墓碑，`after=0` 重建不会复活。旧版 Markdown 往事只在结构
-  导入完整成功后、且 `written_by=sayit`、来源标记命中本次投影、未被用户改写时清退；其余保留并
-  计入拉取报告的 `legacy_retained`。
+  删除只清来源独占节点与边并留无正文墓碑，`after=0` 重建不会复活。删除报告按往事编号区分
+  `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
+- 每次成功拉取都会统计 `legacy_retained`；有结构投影时，另清退 `written_by=sayit`、来源标记命中
+  本次投影、未被用户改写的旧 Markdown 往事。还没有结构投影时只统计、不清退。
 
 ## 14. 客户端
 

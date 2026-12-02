@@ -10,7 +10,7 @@
       "kind": "root",
       "data": null,
       "text": null,
-      "label": null,
+      "label": "操作系统大作业的选题",
       "embedding": null,
       "parents": [],
       "primaryParent": null,
@@ -476,7 +476,7 @@
       "kind": "hierarchy",
       "weight": 0.5,
       "polarity": 1,
-      "relation": "also_belongs_to",
+      "relation": null,
       "createdAt": 1795700000000
     },
     {

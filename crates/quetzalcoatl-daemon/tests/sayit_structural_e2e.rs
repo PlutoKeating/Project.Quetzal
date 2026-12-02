@@ -17,13 +17,16 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use quetzalcoatl_crypto::{AccountRootKey, hex_encode};
+use quetzalcoatl_crypto::{
+    AccountRootKey, DeviceIdentity, EpochKey, EpochKeyRing, hex_decode_fixed, hex_encode,
+};
 use quetzalcoatl_daemon::{DaemonConfig, DaemonHandle, IpcClient, IpcRequest, QuetzalcoatlDaemon};
 use quetzalcoatl_ewave::{
     Authority, Conscience, ConscienceManifest, FocusConfig, GraphOptions, MemoryEntry, MemoryKind,
-    Mutability, ObserveOptions, ProvenanceRecord, SerpentineGraph, SourceDependency,
+    Mutability, ObserveOptions, ProvenanceRecord, SerpentineGraph, SourceDependency, journal,
 };
-use quetzalcoatl_types::{AgentId, DeviceId};
+use quetzalcoatl_spine::{RusqliteWalStore, SpineEngine};
+use quetzalcoatl_types::{AgentId, DeviceId, Epoch, HlcTimestamp};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -45,6 +48,8 @@ const OWNER_SUCCESSOR_TEXT: &str = "我改写过的 alpha 要点";
 const SYS_ALPHA_TEXT: &str = "系统派生的 alpha 摘要";
 const USER_ALPHA_TEXT: &str = "我记得 alpha 的要点";
 const SYS_OTHER_TEXT: &str = "其他项目的摘要";
+const SYS_MEM_ONLY_TEXT: &str = "只依赖一个没有图的来源";
+const LEGACY_LATE_TEXT: &str = "迟到的旧 Markdown 正文";
 
 fn fixture_bytes() -> &'static [u8] {
     include_bytes!("fixtures/sayit/v2_1/multi_parent_edge_snapshot.json")
@@ -236,11 +241,15 @@ fn edited(rev: u64, sha: &str) -> Value {
     })
 }
 
-fn deleted(rev: u64) -> Value {
+fn deleted_for(session: &str, rev: u64) -> Value {
     json!({
         "op": "deleted", "rev": rev, "user_hash": USER_HASH,
-        "slice_id": SLICE_ID, "session_id": SESSION,
+        "slice_id": SLICE_ID, "session_id": session,
     })
+}
+
+fn deleted(rev: u64) -> Value {
+    deleted_for(SESSION, rev)
 }
 
 // ---------------------------------------------------------------- 家目录夹具
@@ -382,6 +391,14 @@ fn seed_conscience() -> Result<Conscience, Box<dyn Error>> {
                     snapshot_sha256: None,
                 }],
             ),
+            memory(
+                "sys-mem-only",
+                SYS_MEM_ONLY_TEXT,
+                "agent_reflection",
+                &["arbiter:mem-only"],
+                None,
+                vec![sayit_dependency("ses_mem_only")],
+            ),
         ],
         focus: FocusConfig::default(),
         grants_given: Vec::new(),
@@ -432,6 +449,77 @@ fn seed_home(home: &Path) -> TestResult {
         home.join("identity/keys.json"),
         serde_json::to_vec_pretty(&keys)?,
     )?;
+    fs::write(
+        home.join("identity/sovereign_state.json"),
+        serde_json::to_vec_pretty(&state)?,
+    )?;
+    Ok(())
+}
+
+/// 守护进程停下后追加一条旧版 SayIt 记忆（同时写进良知与图），模拟升级前流入的往事。
+fn append_legacy_memory(home: &Path, id: &str, text: &str) -> TestResult {
+    let keys: Value = serde_json::from_slice(&fs::read(home.join("identity/keys.json"))?)?;
+    let mut state: Value =
+        serde_json::from_slice(&fs::read(home.join("identity/sovereign_state.json"))?)?;
+    let root = AccountRootKey::from_bytes(hex_decode_fixed::<32>(
+        "root_key_hex",
+        keys["root_key_hex"].as_str().ok_or("缺少根密钥")?,
+    )?);
+    let ed_seed = hex_decode_fixed::<32>(
+        "ed25519_seed_hex",
+        keys["ed25519_seed_hex"].as_str().ok_or("缺少设备种子")?,
+    )?;
+    let xwing_seed = hex_decode_fixed::<32>(
+        "xwing_seed_hex",
+        keys["xwing_seed_hex"].as_str().ok_or("缺少 X-Wing 种子")?,
+    )?;
+    let epoch1 = hex_decode_fixed::<32>(
+        "epoch1_key_hex",
+        keys["epoch1_key_hex"].as_str().ok_or("缺少纪元密钥")?,
+    )?;
+    let agent: AgentId = serde_json::from_value(state["agent_id"].clone())?;
+    let device_id: DeviceId = serde_json::from_value(state["device_id"].clone())?;
+    let device = DeviceIdentity::from_seeds(device_id, ed_seed, xwing_seed)?;
+    let mut ring = EpochKeyRing::new_genesis(agent, &root, device.public_record())?;
+    ring.insert_epoch_key(Epoch::new(1), EpochKey::from_bytes(epoch1));
+    let store = RusqliteWalStore::open(&home.join("spine/spine.sqlite"))?;
+    let hlc = HlcTimestamp::from_parts(NOW_MS, 0, device.device_id().hlc_node_tag());
+    let mut spine = SpineEngine::new(agent, device, ring, hlc, store)?;
+    let mut conscience = journal::replay(&mut spine)?.ok_or("脊柱里没有良知基线")?;
+    let before = conscience.clone();
+    let alpha_source = format!("sayit:{SESSION}");
+    conscience.memories.push(memory(
+        id,
+        text,
+        "sayit",
+        &[alpha_source.as_str()],
+        None,
+        Vec::new(),
+    ));
+    journal::commit(
+        &mut spine,
+        Some(&before),
+        &conscience,
+        "system",
+        1,
+        "测试追加旧文本",
+        NOW_MS,
+    )?;
+    drop(spine);
+
+    let graph_raw = state["graph_json_v2"]
+        .as_str()
+        .ok_or("主权状态缺少 graph_json_v2")?;
+    let mut graph = SerpentineGraph::from_json_v2(graph_raw)?;
+    graph.observe(
+        json!({ "memory_id": id }),
+        ObserveOptions {
+            id: Some(String::from(id)),
+            text: Some(String::from(text)),
+            ..ObserveOptions::default()
+        },
+    )?;
+    state["graph_json_v2"] = json!(graph.to_json_v2()?);
     fs::write(
         home.join("identity/sovereign_state.json"),
         serde_json::to_vec_pretty(&state)?,
@@ -497,11 +585,11 @@ fn graph_text(home: &Path) -> Result<String, Box<dyn Error>> {
     Ok(serde_json::to_string(&graph_json(home)?)?)
 }
 
-fn node_with_label<'a>(graph: &'a Value, label: &str) -> Option<&'a Value> {
+fn node_with_role<'a>(graph: &'a Value, role: &str) -> Option<&'a Value> {
     graph["nodes"]
         .as_array()?
         .iter()
-        .find(|node| node["label"].as_str() == Some(label))
+        .find(|node| node["data"]["role"].as_str() == Some(role))
 }
 
 fn node_with_text<'a>(graph: &'a Value, text: &str) -> Option<&'a Value> {
@@ -528,6 +616,18 @@ fn has_tombstone(graph: &Value, session: &str) -> bool {
                     })
         })
     })
+}
+
+fn string_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn projection_sessions(conn: &Value) -> Vec<String> {
@@ -567,6 +667,17 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
         long_section.chars().count() > 4_000,
         "夹具里的长章节必须超过 4000 字符"
     );
+    let fixture_root_label = fixture["nodes"].as_array().and_then(|nodes| {
+        nodes
+            .iter()
+            .find(|node| node["kind"] == "root")
+            .and_then(|node| node["label"].as_str())
+    });
+    assert_eq!(
+        fixture_root_label,
+        Some("操作系统大作业的选题"),
+        "compileRecord 会把记录标题写进根节点标签"
+    );
 
     let sha = register(&state, bytes)?;
     {
@@ -583,11 +694,11 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
     assert_eq!(first["legacy_retained"], 2, "{first}");
 
     let graph = graph_json(&home)?;
-    let record = node_with_label(&graph, "操作系统大作业的选题").ok_or("缺少记录分支")?;
+    let record = node_with_role(&graph, "record").ok_or("缺少记录分支")?;
     assert_eq!(
-        record["data"]["role"].as_str(),
-        Some("record"),
-        "记录节点的 role"
+        record["label"].as_str(),
+        Some("操作系统大作业的选题"),
+        "记录标签"
     );
     assert_eq!(
         record["meta"]["qz_sayit_source"]["session_id"].as_str(),
@@ -613,6 +724,20 @@ fn static_v2_1_fixture_keeps_structure_and_independent_annotations() -> TestResu
     assert!(
         project_labels.contains(&"做点不一样的"),
         "{project_labels:?}"
+    );
+    let secondary_parent_edge = graph["edges"]
+        .as_array()
+        .and_then(|edges| {
+            edges.iter().find(|edge| {
+                edge["kind"] == "hierarchy"
+                    && edge["weight"].as_f64() == Some(0.5)
+                    && edge["to"].as_str() == record["id"].as_str()
+            })
+        })
+        .ok_or("缺少 0.5 权重的次级父边")?;
+    assert!(
+        secondary_parent_edge["relation"].is_null(),
+        "compileRecord 的默认次级父边不带 relation"
     );
 
     let section = node_with_text(&graph, long_section).ok_or("长章节必须完整存在")?;
@@ -750,6 +875,140 @@ fn legacy_markdown_is_retired_only_after_a_complete_structural_import() -> TestR
 }
 
 #[test]
+fn legacy_retained_is_reported_without_any_projection() -> TestResult {
+    let root = common::temp_root("sayit_e2e")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let report = pull_report(&client)?;
+    assert_eq!(report["connected"], true, "{report}");
+    assert_eq!(report["cursor"], 0, "{report}");
+    assert_eq!(
+        report["legacy_retained"], 3,
+        "没有结构投影时也要统计仍保留的 SayIt 旧文本: {report}"
+    );
+    assert_eq!(
+        report["deletion"],
+        json!({ "erased": [], "kept": [], "needs_confirmation": [] }),
+        "{report}"
+    );
+    assert!(
+        memory_texts(&client)?
+            .iter()
+            .any(|text| text == LEGACY_ALPHA_TEXT),
+        "没有结构投影前不得清退旧 Markdown"
+    );
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn deletion_report_does_not_hide_memory_only_erasure() -> TestResult {
+    let root = common::temp_root("sayit_e2e")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    {
+        let mut fake = lock(&state)?;
+        // 这个来源没有图投影，只有依赖它的派生往事。
+        fake.changes = vec![(2, deleted_for("ses_mem_only", 2))];
+        fake.head_rev = 2;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let report = pull_report(&client)?;
+    assert_eq!(report["cursor"], 2, "{report}");
+    assert_eq!(
+        report["erased"], 1,
+        "只销毁派生往事也必须算一次删除，不能报 0: {report}"
+    );
+    let erased = string_list(&report["deletion"]["erased"]);
+    assert!(
+        erased.iter().any(|id| id == "sys-mem-only"),
+        "删除报告不能因为只有往事被删就报 0: {report}"
+    );
+    assert!(
+        !memory_texts(&client)?
+            .iter()
+            .any(|text| text == SYS_MEM_ONLY_TEXT),
+        "依赖该来源的派生往事必须销毁"
+    );
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn retirement_graph_save_failure_keeps_old_text_and_retry_finishes() -> TestResult {
+    let root = common::temp_root("sayit_e2e")?;
+    let home = root.join("h");
+    seed_home(&home)?;
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let sha = register(&state, fixture_bytes())?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![(1, sealed(1, &sha))];
+        fake.head_rev = 1;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+    let first = pull_report(&client)?;
+    assert_eq!(first["legacy_retained"], 2, "{first}");
+    drop(daemon);
+
+    append_legacy_memory(&home, "legacy-late", LEGACY_LATE_TEXT)?;
+    let (daemon, client) = start(&home)?;
+    let marker = home.join("identity/sovereign_state.json.fail");
+    fs::write(&marker, b"injected")?;
+
+    let detail = pull_error(&client)?;
+    assert!(
+        detail.contains("注入的写盘失败"),
+        "清退落盘失败必须整次报错: {detail}"
+    );
+    assert_eq!(connection(&home)?["cursor"], 1, "清退失败不得推进游标");
+    assert!(
+        graph_text(&home)?.contains(LEGACY_LATE_TEXT),
+        "图保存失败时旧正文必须还在磁盘上"
+    );
+    assert!(
+        memory_texts(&client)?
+            .iter()
+            .any(|text| text == LEGACY_LATE_TEXT),
+        "清退失败不得提前删掉往事"
+    );
+
+    let _ = fs::remove_file(&marker);
+    let retried = pull_report(&client)?;
+    assert_eq!(retried["legacy_retained"], 2, "{retried}");
+    assert!(
+        !graph_text(&home)?.contains(LEGACY_LATE_TEXT),
+        "重试成功后图里不得残留旧正文"
+    );
+    assert!(
+        !memory_texts(&client)?
+            .iter()
+            .any(|text| text == LEGACY_LATE_TEXT),
+        "重试成功后往事应清退"
+    );
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
 fn deletion_clears_projection_keeps_independent_annotations_and_does_not_resurrect() -> TestResult {
     let root = common::temp_root("sayit_e2e")?;
     let home = root.join("h");
@@ -787,9 +1046,28 @@ fn deletion_clears_projection_keeps_independent_annotations_and_does_not_resurre
     let removed = pull_report(&client)?;
     assert_eq!(removed["erased"], 1, "{removed}");
     assert_eq!(removed["cursor"], 2, "{removed}");
-    assert_eq!(
-        projection_sessions(&connection(&home)?),
-        Vec::<String>::new()
+    let erased_memory_ids = string_list(&removed["deletion"]["erased"]);
+    let kept_memory_ids = string_list(&removed["deletion"]["kept"]);
+    let need_confirmation = string_list(&removed["deletion"]["needs_confirmation"]);
+    assert!(
+        erased_memory_ids.iter().any(|id| id == "sys-alpha"),
+        "删除报告必须列出系统派生销毁的往事: {removed}"
+    );
+    assert!(
+        kept_memory_ids.iter().any(|id| id == "owner-note"),
+        "删除报告必须列出保留的独立记忆: {removed}"
+    );
+    assert!(
+        kept_memory_ids.iter().any(|id| id == "sys-other"),
+        "删除报告必须列出保留的其他来源记忆: {removed}"
+    );
+    assert!(
+        need_confirmation.iter().any(|id| id == "user-alpha"),
+        "删除报告必须列出手写依赖的待确认记忆: {removed}"
+    );
+    assert!(
+        projection_sessions(&connection(&home)?).is_empty(),
+        "删除后投影应清空"
     );
 
     let graph = graph_json(&home)?;

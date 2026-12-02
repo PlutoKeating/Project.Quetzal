@@ -42,7 +42,6 @@ pub(crate) struct WrittenEntry {
 }
 
 /// 一次来源删除的结果，供拉取报告使用。
-#[allow(dead_code)] // Task 4 的主拉取链路接入后读取报告字段。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SourceEraseOutcome {
     pub plan: SourceDeletionPlan,
