@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handle, type CacheLike, type Env } from "./index";
 
 const REPO = "PlutoKeating/Project.Quetzal";
@@ -87,10 +87,15 @@ const run = async (path: string, env: Env, method = "GET"): Promise<Response> =>
 
 const json = async (res: Response): Promise<unknown> => JSON.parse(await res.text());
 
+const installableFixture = (tag: string, assets: Parameters<typeof releaseFixture>[1]) => {
+  const required = ["SHA256SUMS", "SHA256SUMS.sig", `quetzalcoatl-${tag.slice(1)}-linux-x64.tar.gz`];
+  return releaseFixture(tag, [...assets, ...required.filter(name => !assets.some(a => a.name === name)).map(name => ({ name }))]);
+};
+
 describe("worker: signed asset mirror", () => {
   it("streams a small asset whose sha256 matches the release digest and caches it", async () => {
     const bytes = new TextEncoder().encode("signed-artifact");
-    const rel = releaseFixture("v1.0.0", [{ name: "SHA256SUMS", bytes }]);
+    const rel = installableFixture("v1.0.0", [{ name: "SHA256SUMS", bytes }]);
     const env = makeEnv((url) => {
       if (url.includes("/releases/tags/v1.0.0")) return textResponse(JSON.stringify(rel));
       if (url.includes("SHA256SUMS")) return new Response(bytes);
@@ -99,14 +104,15 @@ describe("worker: signed asset mirror", () => {
     const res = await run("/dl/v1.0.0/SHA256SUMS", env);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("signed-artifact");
-    expect(res.headers.get("Cache-Control")).toContain("max-age=604800");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect([...env.cache.entries].find(([key]) => key.includes("/dl/"))?.[1].headers.get("Cache-Control")).toContain("max-age=604800");
     expect(env.cache.dlPuts).toBe(1);
   });
 
   it("aborts a small asset whose digest does not match (canary is never delivered)", async () => {
     const signed = new TextEncoder().encode("signed-artifact");
     const canary = new TextEncoder().encode("TAMPERED-CANARY");
-    const rel = releaseFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: signed }]);
+    const rel = installableFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: signed }]);
     const env = makeEnv((url) => {
       if (url.includes("/releases/tags/v1.0.0")) return textResponse(JSON.stringify(rel));
       if (url.includes("SHA256SUMS")) return new Response(canary);
@@ -125,7 +131,7 @@ describe("worker: signed asset mirror", () => {
     for (let i = 0; i < size; i++) signed[i] = i % 251;
     const tampered = signed.slice();
     tampered[Math.floor(size / 2)] = (tampered[Math.floor(size / 2)] ?? 0) ^ 0xff; // 单字节翻转
-    const rel = releaseFixture("v1.0.0", [{ name: "quetzalcoatl-1.0.0-linux-x64.tar.gz", bytes: signed }]);
+    const rel = installableFixture("v1.0.0", [{ name: "quetzalcoatl-1.0.0-linux-x64.tar.gz", bytes: signed }]);
     const env = makeEnv((url) => {
       if (url.includes("/releases/tags/v1.0.0")) return textResponse(JSON.stringify(rel));
       if (url.includes(".tar.gz")) {
@@ -148,8 +154,19 @@ describe("worker: signed asset mirror", () => {
     expect(env.cache.dlPuts).toBe(0);
   });
 
+  it("does not submit a large stream to Cache.put before its digest has been verified", async () => {
+    const bytes = new Uint8Array((1 << 20) + 1);
+    const name = "quetzalcoatl-1.0.0-linux-x64.tar.gz";
+    const rel = installableFixture("v1.0.0", [{ name, bytes }]);
+    const env = makeEnv(url => url.includes("/tags/") ? textResponse(JSON.stringify(rel)) : new Response(bytes));
+    const put = vi.spyOn(env.cache, "put");
+    const response = await run(`/dl/v1.0.0/${name}`, env);
+    expect(hex(new Uint8Array(await response.arrayBuffer()))).toBe(hex(bytes));
+    expect(put.mock.calls.some(([key]) => key.url.includes("/dl/"))).toBe(false);
+  });
+
   it("refuses to forward an asset whose release has no GitHub digest", async () => {
-    const rel = releaseFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: new Uint8Array([1]), digest: null }]);
+    const rel = installableFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: new Uint8Array([1]), digest: null }]);
     const env = makeEnv((url) => (url.includes("/releases/tags/v1.0.0") ? textResponse(JSON.stringify(rel)) : new Response("x")));
     const res = await run("/dl/v1.0.0/SHA256SUMS", env);
     expect(res.status).toBe(502);
@@ -178,7 +195,7 @@ describe("worker: signed asset mirror", () => {
   });
 
   it("rejects an asset that exists on GitHub but is not in this release", async () => {
-    const rel = releaseFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: new TextEncoder().encode("x") }]);
+    const rel = installableFixture("v1.0.0", [{ name: "SHA256SUMS", bytes: new TextEncoder().encode("x") }]);
     const env = makeEnv((url) => (url.includes("/releases/tags/v1.0.0") ? textResponse(JSON.stringify(rel)) : new Response("x")));
     const res = await run("/dl/v1.0.0/quetzalcoatl-1.0.0-macos-arm64.tar.gz", env);
     expect(res.status).toBe(404);
@@ -198,6 +215,135 @@ describe("worker: release API", () => {
     if (url.includes("registry.npmjs.org")) return npm ? textResponse(JSON.stringify({ version: npm })) : new Response("nope", { status: 404 });
     return undefined;
   };
+
+  it("only reuses a fresh list after GitHub confirms its ETag, including on cached downloads", async () => {
+    let revalidate = false;
+    let confirmed = true;
+    const etag = '"github-list-1"';
+    const env = makeEnv((url) => {
+      if (url.includes("/tags/")) return new Response(null, { status: 503 });
+      if (url.includes("/releases?")) return textResponse(JSON.stringify(list), { headers: { ETag: etag } });
+      if (url.endsWith("/SHA256SUMS")) return new Response("sums");
+      return apiRoute("1.2.0")(url);
+    });
+    const original = env.FETCH!;
+    env.FETCH = async (input, init) => revalidate && String(input).includes("/releases?") ?
+      new Response(null, { status: 304, headers: { ETag: confirmed && new Headers(init?.headers).get("If-None-Match") === etag ? etag : '"other"' } }) : original(input, init);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const start = Date.now();
+      clock.mockReturnValue(start);
+      await run("/api/releases", env);
+      revalidate = true;
+      const path = "/dl/v1.2.0/SHA256SUMS";
+      clock.mockReturnValue(start + 299_000);
+      expect(await (await run(path, env)).text()).toBe("sums");
+      confirmed = false;
+      expect((await run(path, env)).status).toBe(502); // no prior confirmation may authorize another GET
+      confirmed = true;
+      clock.mockReturnValue(start + 300_000);
+      expect((await run(path, env)).status).toBe(502); // neither tag nor blob may extend list TTL
+      env.cache.entries.delete(`${ORIGIN}/api/releases`);
+      expect((await run(path, env)).status).toBe(502); // seven-day stale list still present
+    } finally { clock.mockRestore(); }
+  });
+
+  it("a live list can verify a cold download, but cannot override a withdrawn tag or new digest", async () => {
+    let tag: Response = new Response(null, { status: 503 });
+    const env = makeEnv((url) => url.includes("/tags/") ? tag.clone() : url.endsWith("/SHA256SUMS") ? new Response("sums") : apiRoute("1.2.0")(url));
+    const path = "/dl/v1.2.0/SHA256SUMS";
+    expect(await (await run(path, env)).text()).toBe("sums");
+    tag = new Response(null, { status: 404 });
+    expect((await run(path, env)).status).toBe(404);
+    tag = textResponse(JSON.stringify(installableFixture("v1.2.0", [{ name: "SHA256SUMS", bytes: new Uint8Array([9]) }])));
+    expect((await run(path, env)).status).toBe(502);
+    expect(env.cache.dlPuts).toBe(1);
+  });
+
+  it("revalidates a cached download immediately when the release becomes a draft", async () => {
+    const release = releaseFixture("v1.2.0", signedAssets("1.2.0"));
+    const env = makeEnv(url => url.includes("/tags/") ? textResponse(JSON.stringify(release)) : new Response("sums"));
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const path = "/dl/v1.2.0/SHA256SUMS";
+      expect(await (await run(path, env)).text()).toBe("sums");
+      expect(await (await run(path, env)).text()).toBe("sums");
+      expect(env.cache.dlPuts).toBe(1);
+      release.draft = true;
+      clock.mockReturnValue(start + 1);
+      expect((await run(path, env)).status).toBe(404);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("cannot use another tag, draft or unsigned release from a live fallback list", async () => {
+    const tag = "v1.2.0";
+    const releases = [releaseFixture("v1.1.0", signedAssets("1.1.0")),
+      { ...releaseFixture(tag, signedAssets("1.2.0")), draft: true },
+      releaseFixture(tag, signedAssets("1.1.0")),
+      releaseFixture(tag, [{ name: "quetzalcoatl-notes.txt" }, { name: "SHA256SUMS" }, { name: "SHA256SUMS.sig" }]),
+      releaseFixture(tag, signedAssets("1.2.0").filter(a => a.name !== "SHA256SUMS.sig"))];
+    for (const release of releases) {
+      const env = makeEnv(url => url.includes("/tags/") ? new Response(null, { status: 503 }) : url.includes("/releases?") ? textResponse(JSON.stringify([release])) : new Response("sums"));
+      expect((await run(`/dl/${tag}/SHA256SUMS`, env)).status).toBe(502);
+      expect(env.cache.dlPuts).toBe(0);
+    }
+  });
+
+  it("a list write completing after a withdrawal cannot authorize a subsequent GET", async () => {
+    let outage = false;
+    const env = makeEnv(url => url.includes("/tags/") ? new Response(null, { status: outage ? 503 : 410 }) : url.endsWith("/SHA256SUMS") ? new Response("sums") : outage ? new Response(null, { status: 503 }) : apiRoute("1.2.0")(url));
+    let writing!: () => void, finish!: () => void;
+    const started = new Promise<void>(r => { writing = r; });
+    const delay = new Promise<void>(r => { finish = r; });
+    const put = env.cache.put.bind(env.cache);
+    env.cache.put = async (key, res) => {
+      if (key.url === `${ORIGIN}/api/releases`) { writing(); await delay; }
+      return put(key, res);
+    };
+    const earlier = run("/api/releases", env);
+    await started;
+    const path = "/dl/v1.2.0/SHA256SUMS";
+    try { expect((await run(path, env)).status).toBe(404); } finally { finish(); }
+    await earlier;
+    outage = true;
+    expect((await run(path, env)).status).toBe(404);
+    env.cache.entries.delete(`${ORIGIN}/api/_release-withdrawn/v1.2.0`);
+    expect((await run(path, env)).status).toBe(502);
+    expect(env.cache.dlPuts).toBe(0);
+  });
+
+  it.each([404, 410, 200])("a known withdrawal (%s) fences an older signed list when the tag then fails", async status => {
+    let outage = false;
+    const unsigned = releaseFixture("v1.2.0", signedAssets("1.2.0").filter(a => a.name !== "SHA256SUMS.sig"));
+    const env = makeEnv(url => url.includes("/tags/") ? outage ? new Response(null, { status: 503 }) : textResponse(JSON.stringify(unsigned), { status }) : url.endsWith("/SHA256SUMS") ? new Response("sums") : apiRoute("1.2.0")(url));
+    await run("/api/releases", env);
+    expect((await run("/dl/v1.2.0/SHA256SUMS", env)).status).toBe(404);
+    outage = true;
+    expect((await run("/dl/v1.2.0/SHA256SUMS", env)).status).toBe(404);
+    expect(env.cache.dlPuts).toBe(0);
+    // Workers may evict an individual entry before its TTL. Losing the negative
+    // receipt must not leave the previously observed list usable on rate-limit.
+    env.cache.entries.delete(`${ORIGIN}/api/_release-withdrawn/v1.2.0`);
+    env.FETCH = async input => String(input).endsWith("/SHA256SUMS") ? new Response("sums") : new Response(null, { status: 429 });
+    expect((await run("/dl/v1.2.0/SHA256SUMS", env)).status).toBe(502);
+  });
+
+  it.each([null, `sha256:${"0".repeat(64)}`])("rejects missing or mismatching fallback digests (%s)", async (digest) => {
+    const release = releaseFixture("v1.2.0", signedAssets("1.2.0").map(a => ({ ...a, digest })));
+    const env = makeEnv(url => url.includes("/tags/") ? new Response(null, { status: 503 }) : url.includes("/releases?") ? textResponse(JSON.stringify([release])) : new Response("sums"));
+    const res = await run("/dl/v1.2.0/SHA256SUMS?digest=ignored", env);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain(digest ? "does not match" : "did not publish");
+    expect(env.cache.dlPuts).toBe(0);
+  });
+
+  it("honours GitHub rate limiting without a second cold API request", async () => {
+    const calls: string[] = [];
+    const env = makeEnv(url => { calls.push(url); return new Response(null, { status: 429 }); });
+    expect((await run("/dl/v1.2.0/SHA256SUMS", env)).status).toBe(502);
+    expect(calls).toEqual([`https://api.github.com/repos/${REPO}/releases/tags/v1.2.0`]);
+  });
 
   it("caps releases at the npm-published binary version", async () => {
     const env = makeEnv(apiRoute("1.1.0"));

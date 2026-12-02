@@ -74,6 +74,13 @@ Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，�
 
 `npm run build` 仍生成 `build/client/`，下载页默认优先请求同源 `/api/releases`。`wrangler.jsonc` 保留旧 Worker 的入口与绑定。
 
+**下载返回 `502 release metadata unavailable` 时**：先看发布 Worker 的 `release tag lookup` 日志。日志只记录 HTTP 状态、网络错误或无效 JSON；本机能读 GitHub tag、官网列表返回 200，都不能说明 Worker 能读该 tag。`X-Upstream: stale` 是供页面展示的七天副本，不能验证安装包。
+
+- 每次下载先查询固定仓库的 GitHub tag。临时断网或返回 5xx 时，只追加一次公开 GitHub 发布列表请求（最近 30 条）。若已有五分钟内的列表和对应的 GitHub ETag，使用条件请求；只有 GitHub 返回匹配的 304 才可复用该列表。当次无法确认、明确限流或要求稍后重试时，保持关闭。至多 1 MiB 的文件整体验证后可按摘要缓存；更大的包每次从 GitHub 流式核对，不写字节缓存。
+- 若日志显示 401 / 权限类 403，由发布负责人核对目标 Worker 的 GitHub 授权；限流时遵守 GitHub 的重试窗口。不要把令牌、完整请求头或上游响应写入日志。安装器可回退到 GitHub 直连，仍须验证签名和 SHA-256。
+- tag 返回 404/410、转为草稿、缺少同版本平台包或签名清单文件时，当前节点拒绝下载，并记录五分钟的列表回退禁用期。实时 tag 查询成功可提前恢复；节点间不共享撤回记录。内部的七天字节缓存不能独自授权下载。紧急撤回时按[发版回滚说明](../docs/RELEASE.md)处理；更新前客户端已缓存或保存的旧文件无法追回。
+- 发布验收须对 `/dl/<tag>/<asset>` 做完整 GET，将收到的字节与公开 GitHub tag 的 `assets[].digest` 比对，再按[签名验证步骤](../docs/RELEASE.md#5-验证签名任何人不依赖-github-账号)验证清单和包。仅 HEAD、状态码或 `X-Digest` 均不够。
+
 需要 Cloudflare 凭据（`wrangler login` 或 `CLOUDFLARE_API_TOKEN`，不要写进仓库）。
 
 可选 Secret：

@@ -1,8 +1,8 @@
 // 发布代理：官网 Worker 与 gleanit-api 共用这一份代码，避免两处 SHA-256 校验/缓存/版本封顶漂移。
 //
 //   /dl/<tag>/<资产>       GitHub Release 资产的镜像源。只代理本仓库、符合命名规则的资产；
-//                          转发时用 GitHub 发布 JSON 里的 digest 核对 SHA-256，核对通过才缓存 7 天。
-//                          小文件整体校验后发出；大文件边转发边算、扣住最后一块，不符就让流出错且不缓存。
+//                          用 GitHub 发布 JSON 里的 digest 核对 SHA-256，小文件整体校验后才缓存 7 天。
+//                          大文件边转发边算、扣住最后一块，不符就让流出错；流不送入缓存。
 //   /api/releases[/latest] GitHub 发布接口的镜像：改写下载地址、按 npm 版本封顶、边缘缓存 5 分钟，
 //                          另存 7 天的陈旧副本供上游限流时顶上。
 //
@@ -11,16 +11,19 @@ import { Sha256 } from "./sha256";
 import {
   GITHUB_RELEASES_API,
   NPM_LATEST_API,
+  PLATFORMS,
   REPO,
   TAG_RE,
   assetsOf,
   capReleases,
+  findPlatformAsset,
   isAllowedAsset,
   isInstallableRelease,
   pickLatest,
   rewriteAssets,
   sortReleases,
   type Release,
+  type ReleaseAsset,
 } from "../shared/releases";
 
 export interface CacheLike {
@@ -107,60 +110,83 @@ export async function handleRelease(request: Request, env: ReleaseEnv, ctx: Ctx)
   return text(404, "no such API");
 }
 
-type ReleaseAssetInfo = { name: string; digest?: string | null; size?: number };
 type ReleaseLookup =
-  | { status: "ok"; assets: ReleaseAssetInfo[] }
+  | { status: "ok"; assets: ReleaseAsset[] }
   | { status: "missing" }
   | { status: "unavailable" };
 
-/** 按 tag 取发布 JSON 的资产清单（只留 name/digest/size），边缘缓存 5 分钟。 */
-async function releaseByTag(origin: string, tag: string, env: ReleaseEnv, ctx: Ctx): Promise<ReleaseLookup> {
-  const cache = cacheOf(env);
-  const key = new Request(`${origin}/api/_release-tag/${tag}`, { method: "GET" });
-  const hit = await cache?.match(key);
-  const parse = (data: unknown): ReleaseLookup => {
-    const assets = Array.isArray((data as { assets?: unknown })?.assets) ? (data as { assets: ReleaseAssetInfo[] }).assets : [];
-    return {
-      status: "ok",
-      assets: assets.map((a) => ({ name: String(a.name ?? ""), digest: a.digest ?? null, size: a.size })),
-    };
-  };
-  if (hit) return parse(await hit.json());
+const githubHeaders = {
+  "User-Agent": "quetzalcoatl-site-mirror",
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+};
+const checkedAt = "X-Release-Checked-At";
+const githubETag = "X-GitHub-List-ETag";
+const recent = (res: Response) => {
+  const timestamp = res.headers.get(checkedAt);
+  if (!timestamp) return false;
+  const age = Date.now() - Number(timestamp);
+  return age >= 0 && age < RELEASE_TTL * 1000;
+};
 
-  const headers: Record<string, string> = {
-    "User-Agent": "quetzalcoatl-site-mirror",
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
+const qualifies = (r: Release | undefined, tag: string): r is Release =>
+  r?.tag_name === tag && r.draft === false && isInstallableRelease(r) && PLATFORMS.some(p => findPlatformAsset(r, p));
+
+/** Only GitHub's current list or its explicit revalidation can authorize a fallback. */
+async function releaseFromList(origin: string, tag: string, env: ReleaseEnv): Promise<ReleaseLookup> {
+  try {
+    const cached = await cacheOf(env)?.match(new Request(`${origin}/api/releases`));
+    const etag = cached?.headers.get("X-Upstream") === "github" && recent(cached) ? cached.headers.get(githubETag) : null;
+    const upstream = await fetchOf(env)(`${GITHUB_RELEASES_API}?per_page=30`, {
+      headers: etag ? { ...githubHeaders, "If-None-Match": etag } : githubHeaders, cache: "no-store", redirect: "manual",
+    });
+    const response = upstream.status === 304 && etag && upstream.headers.get("ETag") === etag && cached && recent(cached) ? cached : upstream;
+    if (response.status !== 200) return { status: "unavailable" };
+    const list: unknown = await response.json();
+    const release = Array.isArray(list) ? list.find((r: Release) => r?.tag_name === tag) : undefined;
+    if (!qualifies(release, tag)) return { status: "unavailable" };
+    return { status: "ok", assets: assetsOf(release) };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+/** 只由当前 GitHub 响应授权；边缘缓存不是撤回账本。 */
+async function releaseByTag(origin: string, tag: string, env: ReleaseEnv): Promise<ReleaseLookup> {
+  const cache = cacheOf(env);
+  const key = new Request(`${origin}/api/_release-withdrawn/${tag}`);
+  const fallback = async (): Promise<ReleaseLookup> => {
+    const negative = await cache?.match(key);
+    if (negative && recent(negative)) return { status: "missing" };
+    return releaseFromList(origin, tag, env);
   };
+  const withdrawn = async (): Promise<ReleaseLookup> => {
+    await cache?.put(key, new Response("withdrawn", { headers: { [checkedAt]: String(Date.now()), "Cache-Control": `public, max-age=${RELEASE_TTL}` } }));
+    return { status: "missing" };
+  };
+
+  const headers: Record<string, string> = { ...githubHeaders };
   if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
   let res: Response;
   try {
-    res = await fetchOf(env)(`https://api.github.com/repos/${REPO}/releases/tags/${encodeURIComponent(tag)}`, { headers });
+    res = await fetchOf(env)(`${GITHUB_RELEASES_API}/tags/${encodeURIComponent(tag)}`, { headers, cache: "no-store", redirect: "manual" });
   } catch {
-    return { status: "unavailable" };
+    console.warn("release tag lookup: network error");
+    return fallback();
   }
-  if (res.status === 404) return { status: "missing" };
-  if (!res.ok) return { status: "unavailable" };
-  let data: unknown;
+  if (res.status === 404 || res.status === 410) return withdrawn();
+  if (!res.ok) console.warn("release tag lookup: GitHub HTTP", res.status);
+  if (res.status >= 500 && !res.headers.has("Retry-After")) return fallback();
+  if (res.status !== 200) return { status: "unavailable" };
+  let data: Release;
   try {
-    data = await res.json();
+    data = await res.json() as Release;
   } catch {
+    console.warn("release tag lookup: invalid GitHub JSON");
     return { status: "unavailable" };
   }
-  const out = parse(data);
-  if (out.status === "ok" && cache) {
-    ctx.waitUntil(
-      cache
-        .put(
-          key,
-          new Response(JSON.stringify({ assets: out.assets }), {
-            headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${RELEASE_TTL}` },
-          }),
-        )
-        .catch(() => undefined),
-    );
-  }
-  return out;
+  if (!qualifies(data, tag)) return withdrawn();
+  return { status: "ok", assets: assetsOf(data) };
 }
 
 /** 边转发边算 SHA-256；始终扣住最后一块，核对通过才放出，不符则让流出错。 */
@@ -190,11 +216,7 @@ async function download(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   }
   const head = request.method === "HEAD";
   const cache = cacheOf(env);
-  const key = new Request(`${url.origin}/dl/${tag}/${asset}`, { method: "GET" });
-  const hit = await cache?.match(key);
-  if (hit) return new Response(head ? null : hit.body, { status: hit.status, headers: security(cors(new Headers(hit.headers))) });
-
-  const rel = await releaseByTag(url.origin, tag, env, ctx);
+  const rel = await releaseByTag(url.origin, tag, env);
   if (rel.status === "missing") return text(404, `no such release: ${tag}`);
   // 拿不到发布元数据就无法核对 digest：宁可拒绝（fail-closed），不转发未经核对的字节。
   // 客户端与安装脚本都会在镜像失败时退回 GitHub 直连，签名校验仍是最后一道门。
@@ -207,11 +229,18 @@ async function download(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   if (!expected) return text(502, `GitHub did not publish a sha256 digest for ${asset}; refusing to forward`);
   let size: number | undefined;
   if (typeof found.size === "number" && found.size >= 0) size = found.size;
+  const key = new Request(`${url.origin}/api/_verified/dl/${tag}/${asset}?sha256=${expected}`);
+  const hit = size !== undefined && size <= SMALL_MAX ? await cache?.match(key) : undefined;
+  if (hit) {
+    const out = withHeaders(hit, head);
+    out.headers.set("Cache-Control", "no-store");
+    return out;
+  }
 
   const upstream = `https://github.com/${REPO}/releases/download/${tag}/${asset}`;
   let res: Response;
   try {
-    res = await fetchOf(env)(upstream, { redirect: "follow", headers: { "User-Agent": "quetzalcoatl-site-mirror" } });
+    res = await fetchOf(env)(upstream, { cache: "no-store", redirect: "follow", headers: { "User-Agent": "quetzalcoatl-site-mirror" } });
   } catch (e) {
     return text(502, `cannot reach GitHub: ${(e as Error).message}`);
   }
@@ -223,7 +252,7 @@ async function download(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   headers.set("X-Upstream", "github");
   const len = res.headers.get("Content-Length");
 
-  headers.set("Cache-Control", `public, max-age=${DL_TTL}, immutable`);
+  headers.set("Cache-Control", "no-store");
   headers.set("X-Digest", `sha256:${expected}`);
   if (size === undefined && len && /^\d+$/.test(len)) size = Number(len);
   if (size !== undefined) headers.set("Content-Length", String(size));
@@ -234,16 +263,16 @@ async function download(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
       return text(502, `${asset}: sha256 does not match the digest GitHub published; not forwarding`);
     }
     if (cache && !head) {
-      ctx.waitUntil(cache.put(key, new Response(buf, { status: 200, headers })).catch(() => undefined));
+      const cacheHeaders = new Headers(headers);
+      cacheHeaders.set("Cache-Control", `public, max-age=${DL_TTL}`);
+      ctx.waitUntil(cache.put(key, new Response(buf, { status: 200, headers: cacheHeaders })).catch(() => undefined));
     }
     return new Response(head ? null : buf, { status: 200, headers });
   }
 
-  const verified = verifying(res.body, expected, asset);
   if (head) return new Response(null, { status: 200, headers });
-  const [client, toCache] = verified.tee();
-  if (cache) ctx.waitUntil(cache.put(key, new Response(toCache, { status: 200, headers })).catch(() => undefined));
-  return new Response(client, { status: 200, headers });
+  // workerd can expose a Cache.put entry even if its input stream later fails.
+  return new Response(verifying(res.body, expected, asset), { status: 200, headers });
 }
 
 /** npm 上引导包的最新版本（边缘缓存 5 分钟 + 7 天陈旧副本）。读不到返回 undefined。 */
@@ -301,11 +330,7 @@ async function releases(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
   const hit = latestOnly ? undefined : await cache?.match(key);
   if (hit) return fresh(withHeaders(hit, head));
 
-  const headers: Record<string, string> = {
-    "User-Agent": "quetzalcoatl-site-mirror",
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
+  const headers: Record<string, string> = { ...githubHeaders };
   if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
 
   const stale = async (): Promise<Response | undefined> => {
@@ -316,9 +341,10 @@ async function releases(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
     return fresh(res);
   };
 
+  const observed = String(Date.now());
   let res: Response;
   try {
-    res = await fetchOf(env)(`${GITHUB_RELEASES_API}?per_page=30`, { headers });
+    res = await fetchOf(env)(`${GITHUB_RELEASES_API}?per_page=30`, { headers, cache: "no-store", redirect: "manual" });
   } catch (e) {
     return (await stale()) ?? text(502, `cannot reach the GitHub API: ${(e as Error).message}`);
   }
@@ -364,7 +390,7 @@ async function releases(url: URL, request: Request, env: ReleaseEnv, ctx: Ctx): 
     staleHeaders.set("Cache-Control", `public, max-age=${STALE_TTL}`);
     ctx.waitUntil(
       Promise.all([
-        cache.put(key, new Response(payload, { status: 200, headers: outHeaders })).catch(() => undefined),
+        cache.put(key, new Response(payload, { status: 200, headers: { ...Object.fromEntries(outHeaders), [checkedAt]: observed, [githubETag]: res.headers.get("ETag") ?? "" } })).catch(() => undefined),
         cache.put(staleKey, new Response(payload, { status: 200, headers: staleHeaders })).catch(() => undefined),
       ]),
     );
