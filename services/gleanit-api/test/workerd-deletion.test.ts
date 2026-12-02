@@ -26,14 +26,39 @@ describe("workerd + D1 账号删除", () => {
     return Number(row?.n ?? 0);
   };
 
-  const seedDevice = async (hash: string, id: string, revokedAt: number | null = null): Promise<void> => {
+  const seedDeviceWithKey = async (
+    hash: string,
+    id: string,
+    key: string,
+    revokedAt: number | null = null,
+  ): Promise<void> => {
     await db
       .prepare(
         `INSERT INTO devices (sub_hash, device_id, platform, public_key, display_name, created_at, last_seen, revoked_at)
          VALUES (?, ?, 'linux', ?, ?, 1, 1, ?)`,
       )
-      .bind(hash, id, keyFor(id), `Device ${id}`, revokedAt)
+      .bind(hash, id, key, `Device ${id}`, revokedAt)
       .run();
+  };
+
+  const seedDevice = (hash: string, id: string, revokedAt: number | null = null): Promise<void> =>
+    seedDeviceWithKey(hash, id, keyFor(id), revokedAt);
+
+  const activeDevices = async (hash: string): Promise<number> => {
+    const row = await db
+      .prepare("SELECT count(*) AS n FROM devices WHERE sub_hash = ? AND revoked_at IS NULL")
+      .bind(hash)
+      .first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  };
+
+  const runMigration = async (name: string): Promise<void> => {
+    const statements = readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), "utf8")
+      .replace(/--.*$/gm, "")
+      .split(";")
+      .map((statement) => statement.trim())
+      .filter(Boolean);
+    for (const statement of statements) await db.prepare(statement).run();
   };
 
   const revokedKeysFor = async (hash: string): Promise<string[]> => {
@@ -87,14 +112,7 @@ describe("workerd + D1 账号删除", () => {
     const migrations = readdirSync(fileURLToPath(new URL("../migrations/", import.meta.url)))
       .filter((name) => name.endsWith(".sql"))
       .sort();
-    for (const name of migrations) {
-      const sql = readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), "utf8")
-        .replace(/--.*$/gm, "")
-        .split(";")
-        .map((statement) => statement.trim())
-        .filter(Boolean);
-      for (const statement of sql) await db.prepare(statement).run();
-    }
+    for (const name of migrations) await runMigration(name);
   }, 60_000);
 
   afterAll(async () => {
@@ -255,5 +273,104 @@ describe("workerd + D1 账号删除", () => {
     });
     expect(retried.status).toBe(202);
     expect(await countDevices(hash)).toBe(0);
+  });
+
+  it("批次失败时两账号指纹都保留；重试只清目标账号", async () => {
+    const targetSub = "user-batch-target";
+    const bystanderSub = "user-batch-bystander";
+    const target = await subHash(targetSub);
+    const bystander = await subHash(bystanderSub);
+    await seedDevice(target, "dev-batch-target");
+    await seedDevice(bystander, "dev-batch-bystander");
+    await db
+      .prepare("INSERT INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at) VALUES (?, ?, 100)")
+      .bind(target, keyFor("batch-target"))
+      .run();
+    await db
+      .prepare("INSERT INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at) VALUES (?, ?, 200)")
+      .bind(bystander, keyFor("batch-bystander"))
+      .run();
+
+    const event = await fake.signEvent({ sub: targetSub, jti: "workerd-batch-target" });
+    await db
+      .prepare(
+        "CREATE TRIGGER fail_receipt_two BEFORE INSERT ON deletion_receipts BEGIN SELECT RAISE(ABORT, 'forced receipt failure'); END",
+      )
+      .run();
+    const failed = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      body: event,
+    });
+    expect(failed.status).toBe(503);
+    // 回滚：目标与旁观账号的指纹、设备都还在。
+    expect(await revokedKeysFor(target)).toEqual([keyFor("batch-target")]);
+    expect(await revokedKeysFor(bystander)).toEqual([keyFor("batch-bystander")]);
+    expect(await countDevices(target)).toBe(1);
+    expect(await countDevices(bystander)).toBe(1);
+
+    await db.prepare("DROP TRIGGER fail_receipt_two").run();
+    const retried = await mf.dispatchFetch(`${ORIGIN}/api/auth/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/secevent+jwt", Host: "gleanit.plutokeating.beer" },
+      body: event,
+    });
+    expect(retried.status).toBe(202);
+    // 只清目标账号：旁观账号的设备与指纹保持。
+    expect(await revokedKeysFor(target)).toEqual([]);
+    expect(await revokedKeysFor(bystander)).toEqual([keyFor("batch-bystander")]);
+    expect(await countDevices(target)).toBe(0);
+    expect(await countDevices(bystander)).toBe(1);
+  });
+
+  it("0002 在真实 D1 修正旧 0001 状态：最早撤销、活跃别名失效、另一账号同钥不受影响", async () => {
+    const accountSub = "user-alias-account";
+    const otherSub = "user-alias-other";
+    const account = await subHash(accountSub);
+    const other = await subHash(otherSub);
+    const aliased = keyFor("alias-key");
+    // 16 台活跃：15 台不同公钥 + 1 台使用 aliased 的活跃别名。
+    for (let i = 0; i < 15; i++) await seedDevice(account, `alias-near-${i}`);
+    await seedDeviceWithKey(account, "alias-active", aliased, null);
+    await seedDeviceWithKey(account, "alias-revoked-100", aliased, 100);
+    await seedDeviceWithKey(account, "alias-revoked-200", aliased, 200);
+    await seedDeviceWithKey(other, "alias-other", aliased, null);
+    // 模拟旧 0001 选了较晚的 200。
+    await db
+      .prepare("INSERT INTO revoked_device_keys (sub_hash, key_fingerprint, revoked_at) VALUES (?, ?, 200)")
+      .bind(account, aliased)
+      .run();
+
+    await runMigration("0002_revoked_key_aliases.sql");
+
+    const ledger = await db
+      .prepare("SELECT revoked_at FROM revoked_device_keys WHERE sub_hash = ? AND key_fingerprint = ?")
+      .bind(account, aliased)
+      .first<{ revoked_at: number }>();
+    expect(ledger?.revoked_at).toBe(100);
+    const alias = await db
+      .prepare("SELECT revoked_at FROM devices WHERE sub_hash = ? AND device_id = ?")
+      .bind(account, "alias-active")
+      .first<{ revoked_at: number | null }>();
+    expect(alias?.revoked_at).toBe(100);
+    expect(await activeDevices(account)).toBe(15);
+    expect(await revokedKeysFor(other)).toEqual([]);
+    const otherDevice = await db
+      .prepare("SELECT revoked_at FROM devices WHERE sub_hash = ? AND device_id = ?")
+      .bind(other, "alias-other")
+      .first<{ revoked_at: number | null }>();
+    expect(otherDevice?.revoked_at).toBeNull();
+    expect(await countDevices(account)).toBe(18);
+    expect(await countDevices(other)).toBe(1);
+
+    // 释放的名额可登记新设备。
+    const added = await registerDevice(db as unknown as MetaDb, accountSub, {
+      deviceId: "alias-new",
+      platform: "linux",
+      publicKey: keyFor("alias-new"),
+      displayName: "Alias New",
+    });
+    expect(added.status).toBe("ok");
+    expect(await activeDevices(account)).toBe(16);
   });
 });

@@ -66,7 +66,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | 自定义域 | `gleanit.plutokeating.beer` |
 | CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
-| 迁移 | `migrations/0000_meta.sql` + `migrations/0001_revoked_device_keys.sql`（additive） |
+| 迁移 | `0000_meta.sql` + `0001_revoked_device_keys.sql` + `0002_revoked_key_aliases.sql`（additive） |
 
 R2 与 Durable Object 不在本 Worker 绑定；GleanIt 的 P2P payload 不经过云端。`GITHUB_TOKEN` 是可选的
 Worker Secret，用于提高发布代理的 GitHub API 限额，不写进仓库。
@@ -106,8 +106,13 @@ npx wrangler d1 migrations apply gleanit --remote
 
 `0001_revoked_device_keys.sql` 是 additive：新增撤销账本，补录历史 revoked 设备，清掉已删除账号的
 设备与指纹，并把合法 hex 公钥统一成小写。部署新 Worker 前必须先应用迁移；旧 schema 下删除/撤销会
-返回 503，不会假成功。部署顺序是先应用 0001、再切 `gleanit-api`；迁移后不要让旧 Worker 继续处理
+返回 503，不会假成功。部署顺序是先应用 0001/0002、再切 `gleanit-api`；迁移后不要让旧 Worker 继续处理
 撤销/删除，旧代码不写撤销账本，切换窗口内可能产生无账本的删除。
+
+`0002_revoked_key_aliases.sql` 修正已经跑过旧 0001 的本地/生产状态：同一账号同一规范化公钥的账本
+取最早撤销时间（例如设备行 100/200，账本取 100）；同账号同钥的活跃别名写入该时间，不再占用 16 台
+活跃配额。它只更新 `revoked_at`，不删除其他设备元数据；所有条件都带 `sub_hash`，另一账号即使使用
+同一把公钥也不受影响。重复执行幂等。
 
 ## 测试说明
 
@@ -119,8 +124,11 @@ npx wrangler d1 migrations apply gleanit --remote
   重复事件、其他账号隔离、撤销账本独立于登记行、同 ID 锁钥，以及“回执写入失败时设备/墓碑/回执全部回滚、
   重试后成功”。Miniflare 以 loopback Host 进入 Worker，所以该测试显式使用 `APP_ENV=development`；
   Host allowlist 由 `test/host-cors.test.ts` 覆盖。
-- `test/migration.test.ts` 验证 0001 对旧数据的补录与补清：历史 revoked 设备进入账本，已删除账号的
-  设备与指纹清空，活跃设备不动；重复应用幂等。
+- `test/migration.test.ts` 验证 0001 对旧数据的补录与补清，以及 0002 对旧 0001 状态的纠正：
+  同账号同钥的活跃别名与两条撤销记录（100/200）合并为最早 100、别名失效并释放 16 台名额、
+  另一账号同钥不受影响、其他设备元数据不删除；从空库执行全套迁移也通过。
+- `test/workerd-deletion.test.ts` 还验证真实 workerd D1 上的 0002 修正（最早 100、活跃别名失效、
+  另一账号同钥不动），以及批次失败时两个账号的指纹都保留、重试只清目标账号的指纹与设备。
 - 发布代理的 SHA-256 校验与撤销密钥保留规则未降低；本切片没有修改 `website/`。
 
 ## 部署与切换
