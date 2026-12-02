@@ -6,6 +6,8 @@
 
 pub mod endpoint;
 pub mod lease_router;
+#[cfg(feature = "notice-contract")]
+pub mod notify;
 pub mod sayit;
 pub mod sync_actor;
 pub mod worker_pool;

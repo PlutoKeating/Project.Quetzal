@@ -14,3 +14,5 @@
 4. 分别在独立 NAT 后运行设备。记录控制和数据 socket 各自的选路；控制端口的 QAD 映射不能充当数据端口。阻断设备间 UDP、保留 bootstrap，再恢复直连；核对两端数据、等待状态、旧时间戳、relay 计数以及无云 pack 请求。不得以同机测试代替此项。
 
 本分支不迁移、删除或排空 Hub。新心跳不执行云端 pack、MLS 群数据、sealed keys 或恢复包交换；未实现直连替代的交换留待后续。历史 Hub 客户端、显式历史流程与测试不构成新路径的回退。混合版本不能协商数据 ALPN。生产启用、旧服务排空及退役均需单独验收和授权。
+
+**Gossip NO-GO**：`--features notice-contract` 仅编译按纪元密钥派生的 iroh-gossip topic 和 72 字节通知（8 字节链头序号、64 字节设备签名），不打开 `net`，也不注册 gossip ALPN。`iroh-gossip 0.103.0/src/proto/plumtree.rs::on_gossip` 的 Swarm 路径在应用验签前缓存并转发。即使本机只调用 `broadcast_neighbors`，已配对但发出畸形消息的对端仍可使用 Swarm 帧。不能用订阅者过滤冒充转发门禁。需要可在转发前验证签名/固定长度/纪元的接口，或经独立验收的隔离实现，才能连接 daemon 的唤醒逻辑。暂时保留原轮询，不宣称已实现通知驱动。
