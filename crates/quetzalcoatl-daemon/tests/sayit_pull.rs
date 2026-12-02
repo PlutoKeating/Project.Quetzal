@@ -50,6 +50,8 @@ struct FakeSayIt {
     fail_cursor_puts: usize,
     /// 模拟分页服务端的截断响应：`after=0` 时只回 `{"changes":[]}`。
     partial_after_zero: bool,
+    /// 模拟分页不推进：`next` 恒等于 `after`，但 `head_rev` 更高。
+    stall: bool,
     /// 某个 sha 404 时追加这些变更（用于验证重新解析）。
     on_snapshot_404: Option<(String, Vec<(u64, Value)>)>,
     /// `/v1/me` 返回的账号；`None` 用默认值。
@@ -148,6 +150,16 @@ fn route(
         guard.changes_requests.push(after);
         if guard.partial_after_zero && after == 0 {
             return ("200 OK".to_owned(), json_payload(&json!({ "changes": [] })));
+        }
+        if guard.stall {
+            return (
+                "200 OK".to_owned(),
+                json_payload(&json!({
+                    "changes": [],
+                    "next": after,
+                    "head_rev": guard.head_rev,
+                })),
+            );
         }
         if after > 0 && after < guard.floor {
             return error_response(410, "Gone", "cursor_too_old");
@@ -1252,6 +1264,130 @@ fn reconnecting_with_a_different_account_resets_cursor_and_projections() -> Test
     assert!(projection_state(&conn, "ses_account").is_none(), "{conn}");
 
     drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn remote_head_behind_local_cursor_rebuilds_instead_of_wedging() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let a = snapshot_for("ses_rollback_a", "回退前的A")?;
+    let b = snapshot_for("ses_rollback_b", "回退前的B")?;
+    register(&a, &state)?;
+    register(&b, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![
+            (1, sealed("ses_rollback_a", 1, &a.0)),
+            (2, sealed("ses_rollback_b", 2, &b.0)),
+        ];
+        fake.head_rev = 2;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+
+    let first = pull_report(&client)?;
+    assert_eq!(first["cursor"], 2, "{first}");
+    assert_eq!(
+        projection_sessions(&connection(&home)?),
+        vec!["ses_rollback_a", "ses_rollback_b"]
+    );
+
+    {
+        let mut fake = lock(&state)?;
+        // 服务端回退：head 低于本地游标，不能一直卡在“拒绝回退”。
+        fake.changes = vec![(1, sealed("ses_rollback_a", 1, &a.0))];
+        fake.head_rev = 1;
+    }
+    let rebuilt = pull_report(&client)?;
+    assert_eq!(rebuilt["rebuilt"], true, "{rebuilt}");
+    assert_eq!(rebuilt["cursor"], 1, "{rebuilt}");
+    assert_eq!(rebuilt["erased"], 1, "{rebuilt}");
+    let conn = connection(&home)?;
+    assert_eq!(conn["cursor"], 1, "{conn}");
+    assert_eq!(projection_sessions(&conn), vec!["ses_rollback_a"], "{conn}");
+    let graph = graph_json(&home)?;
+    assert!(node_with_text(&graph, "回退前的A").is_some());
+    assert!(
+        node_with_text(&graph, "回退前的B").is_none(),
+        "重建结果里没出现的旧投影必须清掉"
+    );
+    assert!(has_tombstone(&graph, "ses_rollback_b"));
+    assert_eq!(lock(&state)?.cursors, vec![2, 1]);
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn a_change_page_that_does_not_advance_before_head_is_a_protocol_error() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    let v = snapshot_for("ses_stall", "不应被合入")?;
+    register(&v, &state)?;
+    {
+        let mut fake = lock(&state)?;
+        fake.changes = vec![(1, sealed("ses_stall", 1, &v.0))];
+        fake.head_rev = 1;
+        fake.stall = true;
+    }
+    quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    let (daemon, client) = start(&home)?;
+
+    let detail = pull_error(&client)?;
+    assert!(detail.contains("未推进"), "必须报告分页卡住: {detail}");
+    assert_eq!(connection(&home)?["cursor"], 0, "卡住的页不得推进游标");
+    assert!(!graph_text(&home)?.contains("不应被合入"));
+    assert_eq!(lock(&state)?.cursors, Vec::<u64>::new());
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn connecting_without_a_legacy_user_hash_resets_the_old_cursor() -> TestResult {
+    let root = common::temp_root("sayit")?;
+    let home = root.join("h");
+    let state = Arc::new(Mutex::new(FakeSayIt::default()));
+    let base = serve(Arc::clone(&state))?;
+
+    fs::create_dir_all(home.join("sayit"))?;
+    let legacy = json!({
+        "base_url": base,
+        "token": "token-ok",
+        "consumer_id": "quetzalcoatl:legacy",
+        "account": "SayIt old",
+        "user_hash": "",
+        "cursor": 7,
+        "projections": [{
+            "key": { "user_hash": "old", "slice_id": "2026-W40", "session_id": "ses_old" },
+            "state": { "snapshot_sha256": "deadbeef", "rev": 7 }
+        }],
+        "records": { "s_old": "mem-old" }
+    });
+    fs::write(
+        home.join("sayit/connection.json"),
+        serde_json::to_vec_pretty(&legacy)?,
+    )?;
+
+    let account = quetzalcoatl_daemon::sayit_pull::connect(&home, Some(&base), "token-ok")?;
+    assert_eq!(account, "SayIt abc123");
+    let conn = connection(&home)?;
+    assert_eq!(conn["user_hash"], USER_HASH, "{conn}");
+    assert_eq!(conn["cursor"], 0, "无法核对账号时必须重置游标");
+    assert_eq!(conn["projections"], json!([]), "{conn}");
+    assert_eq!(conn["records"], json!({}), "{conn}");
+
+    drop(state);
     let _ = fs::remove_dir_all(&root);
     Ok(())
 }

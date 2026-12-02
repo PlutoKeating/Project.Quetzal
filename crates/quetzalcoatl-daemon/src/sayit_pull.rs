@@ -7,7 +7,7 @@
 //! - `410 cursor_too_old`：从 `after=0` 重建；重建完整成功前不覆盖持久游标。
 //! - 任何一条失败都让整次拉取失败，不写新游标；重试靠快照哈希与来源账本幂等。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -16,13 +16,15 @@ use quetzalcoatl_ewave::{
     SourceDependency,
 };
 use quetzalcoatl_fabric::sayit::{SAYIT_BASE_URL, SayItChange, SayItClient, SayItReadError};
+use quetzalcoatl_spine::MaterializedStore;
 use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{
-    DaemonMutableState, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
+    DaemonMutableState, SEA_ACTOR_SYSTEM, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
     write_private_file_atomic,
 };
+use crate::sea_ops::SEA_ACTOR_OWNER;
 
 const STATE_FILE: &str = "sayit/connection.json";
 const PAGE: u32 = 200;
@@ -134,6 +136,9 @@ pub struct SayItPullReport {
     /// 这次是否因 `410 cursor_too_old` 从零重建过。
     #[serde(default)]
     pub rebuilt: bool,
+    /// 结构投影完整落盘后，仍保留的、可证明属于 SayIt 的旧 Markdown 记忆条数。
+    #[serde(default)]
+    pub legacy_retained: usize,
 }
 
 /// 接上 SayIt：核对令牌，记下连接（令牌只存在本机，0600）。
@@ -143,14 +148,20 @@ pub fn connect(qz_home: &Path, base_url: Option<&str>, token: &str) -> Result<St
     let me = runtime()?.block_on(client.me())?;
     let device = hostname_tag();
     let mut state = load(qz_home).unwrap_or_default();
-    let account_changed = !state.user_hash.is_empty() && state.user_hash != me.user_hash;
+    // 旧版连接文件可能没有 user_hash：那时无法核对游标属于哪个账号，只能重置。
+    // 有 user_hash 但和这次 `/v1/me` 不同，同样说明换了账号。
+    let account_changed = if state.user_hash.is_empty() {
+        state.cursor != 0 || !state.projections.is_empty() || !state.records.is_empty()
+    } else {
+        state.user_hash != me.user_hash
+    };
     state.base_url = String::from(base_url);
     state.token = String::from(token.trim());
     state.consumer_id = format!("quetzalcoatl:{device}");
     state.account = me.account.clone();
     state.user_hash = me.user_hash.clone();
     if account_changed {
-        // 换账号后旧游标与投影不再属于当前数据域。
+        // 换账号（或无法核对账号）后旧游标与投影不再属于当前数据域。
         state.cursor = 0;
         state.projections.clear();
         state.records.clear();
@@ -267,6 +278,99 @@ fn protocol_error(detail: impl Into<String>) -> QuetzalcoatlError {
     }
 }
 
+/// 旧 Markdown 记忆的一次清退结果。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LegacyRetireOutcome {
+    erased: usize,
+    retained: usize,
+}
+
+impl DaemonMutableState {
+    /// 结构投影完整落盘后，清退能证明属于 SayIt 的旧 Markdown 记忆。
+    ///
+    /// 只处理三重条件同时成立的条目：
+    /// - `written_by=sayit`（旧版主链路写下的来源标记）；
+    /// - 来源标记 `sayit:<session_id>` 命中本次结构投影覆盖的会话；
+    /// - 没有被本人改写（没有任何 `owner` / `user` 条目以 `supersedes` 指向它）。
+    ///
+    /// 用户改写过的那条仍作历史保留；来源标记对不上的（移出范围、别的产品）也保留，
+    /// 一并计入 `retained`，供拉取报告说明迁移没清干净多少。
+    fn retire_legacy_sayit_memories(
+        &mut self,
+        qz_home: &Path,
+        projected_sessions: &BTreeSet<String>,
+        epoch: Epoch,
+        now_ms: u64,
+    ) -> Result<LegacyRetireOutcome> {
+        let rewritten: BTreeSet<&str> = self
+            .conscience
+            .memories
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.provenance.written_by.as_str(),
+                    SEA_ACTOR_OWNER | "user"
+                )
+            })
+            .filter_map(|entry| entry.provenance.supersedes.as_deref())
+            .collect();
+        let total_sayit = self
+            .conscience
+            .memories
+            .iter()
+            .filter(|entry| entry.provenance.written_by == "sayit")
+            .count();
+        let mut erase_ids: Vec<String> = Vec::new();
+        for entry in &self.conscience.memories {
+            if entry.provenance.written_by != "sayit" || rewritten.contains(entry.id.as_str()) {
+                continue;
+            }
+            let owned = entry
+                .provenance
+                .source_event_ids
+                .iter()
+                .filter_map(|source| source.strip_prefix("sayit:"))
+                .any(|session| projected_sessions.contains(session));
+            if owned {
+                erase_ids.push(entry.id.clone());
+            }
+        }
+        if erase_ids.is_empty() {
+            return Ok(LegacyRetireOutcome {
+                erased: 0,
+                retained: total_sayit,
+            });
+        }
+
+        let before = self.conscience.clone();
+        let mut key_blobs: Vec<String> = Vec::new();
+        for id in &erase_ids {
+            self.conscience.memories.retain(|entry| &entry.id != id);
+            self.kernel.spine_mut().store_mut().delete_memory(id)?;
+            let _ = self.graph.redact_entry(id, now_ms);
+            key_blobs.push(quetzalcoatl_ewave::journal::entry_key_blob_name(
+                quetzalcoatl_ewave::journal::SeaLayer::Memory,
+                id,
+            ));
+        }
+        self.finish_sea_write(
+            qz_home,
+            before,
+            SEA_ACTOR_SYSTEM,
+            epoch,
+            "清退 SayIt 旧文本投影",
+            now_ms,
+        )?;
+        for blob in key_blobs {
+            crate::sea_sync::queue_remote_key_delete(qz_home, &blob);
+        }
+        Ok(LegacyRetireOutcome {
+            erased: erase_ids.len(),
+            retained: total_sayit - erase_ids.len(),
+        })
+    }
+}
+
 impl SharedDaemonCore {
     /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
@@ -288,17 +392,17 @@ impl SharedDaemonCore {
             ..SayItPullReport::default()
         };
         let mut target_head = rt.block_on(client.me())?.head_rev;
-        if target_head < state.cursor {
-            return Err(protocol_error(format!(
-                "head_rev={target_head} 小于本地游标 {}，拒绝回退",
-                state.cursor
-            )));
-        }
+        // 远端 head 落后于本地游标：服务端数据被清理或账号换过。按从零重建处理，
+        // 不能被这个比较卡死，也不能用旧游标去请求一个已经不存在的区间。
+        let rolled_back = target_head < state.cursor;
         let epoch = self.sea_epoch();
         let old_projections = state.projections.clone();
-        let mut after = state.cursor;
-        let mut rebuilt = false;
+        let mut after = if rolled_back { 0 } else { state.cursor };
+        let mut rebuilt = rolled_back;
         let mut staged_projections = state.projections.clone();
+        if rebuilt {
+            staged_projections.clear();
+        }
         let mut coalesced: BTreeMap<SayItSourceKey, (u64, SayItChange)> = BTreeMap::new();
         let reached_head;
 
@@ -376,6 +480,29 @@ impl SharedDaemonCore {
                     report.erased += 1;
                 }
             }
+        }
+
+        // 结构投影完整落盘后才清退旧 Markdown 记忆。旧版与新版同时覆盖的会话，
+        // 外加这次删除/重建掉的会话，都可以证明旧文本属于 SayIt。
+        if reached_head && !(old_projections.is_empty() && staged_projections.is_empty()) {
+            let projected_sessions: BTreeSet<String> = old_projections
+                .keys()
+                .chain(staged_projections.keys())
+                .map(|key| key.session_id.clone())
+                .collect();
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| QuetzalcoatlError::StorageError {
+                    detail: String::from("守护进程状态锁中毒"),
+                })?;
+            let legacy = guard.retire_legacy_sayit_memories(
+                &home,
+                &projected_sessions,
+                epoch,
+                now_unix_ms(),
+            )?;
+            report.legacy_retained = legacy.retained;
         }
 
         state.projections = staged_projections;
