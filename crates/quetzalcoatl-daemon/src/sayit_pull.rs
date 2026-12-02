@@ -1,24 +1,84 @@
-//! SayIt 自动流入：你在 SayIt 里说过、整理过的记录，按修订号增量拉下来，一条记录成为一条往事。
+//! SayIt 自动流入：消费 `/v1/changes` 变更流与 v2.1 结构快照，按来源修订幂等替换投影。
 //!
-//! - 只读拉取；唯一的写是在「合并并落盘」之后上报游标，SayIt 据此在记录上显示「已入海」。
-//! - 记录改了：旧的那条往事抹除，新的接替（历史在 SayIt 那边）。
-//! - 记录删了，或移出了令牌的项目范围：对应的往事抹除，不可恢复。
+//! - 只读拉取；唯一的远端写是在「图与连接文件都已落盘」之后上报游标。
+//! - `sealed` / `edited`：取快照字节、验 sha、解析、准入、在图的副本上合入、`verify_strict`、
+//!   原子保存图，然后才更新内存与连接账本。
+//! - `deleted`：按来源删除投影并留无正文墓碑；已留墓碑的来源在 `410` 重建中也不会复活。
+//! - `410 cursor_too_old`：从 `after=0` 重建；重建完整成功前不覆盖持久游标。
+//! - 任何一条失败都让整次拉取失败，不写新游标；重试靠快照哈希与来源账本幂等。
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use quetzalcoatl_fabric::sayit::{SAYIT_BASE_URL, SayItClient, SayItRecord};
-use quetzalcoatl_types::{QuetzalcoatlError, Result};
+use quetzalcoatl_ewave::{
+    EwaveSnapshot, MergeOptions, SayItIngestContext, SayItIngestStatus, SayItSourceKey,
+    SourceDependency,
+};
+use quetzalcoatl_fabric::sayit::{SAYIT_BASE_URL, SayItChange, SayItClient, SayItReadError};
+use quetzalcoatl_types::{Epoch, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::{SharedDaemonCore, now_unix_ms, write_private_file};
+use crate::daemon::{
+    DaemonMutableState, SharedDaemonCore, commit_graph_snapshot, now_unix_ms,
+    write_private_file_atomic,
+};
 
 const STATE_FILE: &str = "sayit/connection.json";
-/// 写下这类往事的来源标记（治理面据此显示「SayIt」）。
-const WRITTEN_BY: &str = "sayit";
 const PAGE: u32 = 200;
-const MAX_TEXT_CHARS: usize = 3_800;
+/// 构造 `SourceDependency` 时用的产品名；与 SayIt 来源标记一致。
+const SAYIT_PRODUCT: &str = "sayit";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SayItProjectionState {
+    pub snapshot_sha256: String,
+    pub rev: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SayItProjectionEntry {
+    key: SayItSourceKey,
+    state: SayItProjectionState,
+}
+
+mod projections_serde {
+    use std::collections::BTreeMap;
+
+    use quetzalcoatl_ewave::SayItSourceKey;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{SayItProjectionEntry, SayItProjectionState};
+
+    pub(super) fn serialize<S>(
+        projections: &BTreeMap<SayItSourceKey, SayItProjectionState>,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let entries: Vec<SayItProjectionEntry> = projections
+            .iter()
+            .map(|(key, state)| SayItProjectionEntry {
+                key: key.clone(),
+                state: state.clone(),
+            })
+            .collect();
+        entries.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> std::result::Result<BTreeMap<SayItSourceKey, SayItProjectionState>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let entries = Vec::<SayItProjectionEntry>::deserialize(deserializer)?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| (entry.key, entry.state))
+            .collect())
+    }
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct SayItConnection {
@@ -28,7 +88,11 @@ pub(crate) struct SayItConnection {
     pub account: String,
     #[serde(default)]
     pub cursor: u64,
-    /// SayIt 记录编号 → 往事编号。
+    /// 每个来源当前有效的投影：键是账号、切片与会话，值是已合入的快照哈希与修订。
+    #[serde(default, with = "projections_serde")]
+    pub projections: BTreeMap<SayItSourceKey, SayItProjectionState>,
+    /// 旧版 Markdown 投影的记录账本；迁移期保留，结构主链路不再写它。
+    #[allow(dead_code)]
     #[serde(default)]
     pub records: BTreeMap<String, String>,
 }
@@ -40,31 +104,11 @@ pub(crate) fn load(qz_home: &Path) -> Option<SayItConnection> {
 }
 
 fn save(qz_home: &Path, state: &SayItConnection) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(state).map_err(|e| QuetzalcoatlError::StorageError {
-        detail: format!("无法写出 SayIt 连接: {e}"),
-    })?;
-    write_private_file(&qz_home.join(STATE_FILE), &bytes)
-}
-
-/// 去掉 YAML 头，标题放在第一行，过长的截断。
-pub(crate) fn record_text(record: &SayItRecord) -> Option<String> {
-    let markdown = record.markdown.as_deref().unwrap_or_default();
-    let body = markdown
-        .strip_prefix("---")
-        .and_then(|rest| rest.split_once("\n---").map(|(_, after)| after))
-        .unwrap_or(markdown)
-        .trim();
-    let title = record.title.as_deref().unwrap_or_default().trim();
-    let mut text = if body.starts_with('#') || title.is_empty() {
-        String::from(body)
-    } else {
-        format!("{title}\n{body}")
-    };
-    if text.chars().count() > MAX_TEXT_CHARS {
-        text = text.chars().take(MAX_TEXT_CHARS).collect::<String>() + "…";
-    }
-    let text = text.trim().to_owned();
-    (!text.is_empty()).then_some(text)
+    let bytes =
+        serde_json::to_vec_pretty(state).map_err(|e| QuetzalcoatlError::SerializationError {
+            detail: format!("无法写出 SayIt 连接: {e}"),
+        })?;
+    write_private_file_atomic(&qz_home.join(STATE_FILE), &bytes)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -84,6 +128,9 @@ pub struct SayItPullReport {
     pub updated: usize,
     pub erased: usize,
     pub cursor: u64,
+    /// 这次是否因 `410 cursor_too_old` 从零重建过。
+    #[serde(default)]
+    pub rebuilt: bool,
 }
 
 /// 接上 SayIt：核对令牌，记下连接（令牌只存在本机，0600）。
@@ -113,7 +160,6 @@ pub fn disconnect(qz_home: &Path) -> Result<()> {
 }
 
 fn hostname_tag() -> String {
-    // Windows 没有 /etc/hostname；机器名由 COMPUTERNAME 提供。
     #[cfg(windows)]
     let raw = std::env::var("COMPUTERNAME").ok();
     #[cfg(not(windows))]
@@ -129,8 +175,65 @@ fn hostname_tag() -> String {
     .unwrap_or_else(|| String::from("device"))
 }
 
+fn source_key(change: &SayItChange) -> Option<(SayItSourceKey, u64)> {
+    match change {
+        SayItChange::Sealed {
+            rev,
+            user_hash,
+            slice_id,
+            session_id,
+            ..
+        }
+        | SayItChange::Edited {
+            rev,
+            user_hash,
+            slice_id,
+            session_id,
+            ..
+        }
+        | SayItChange::Deleted {
+            rev,
+            user_hash,
+            slice_id,
+            session_id,
+        } => Some((
+            SayItSourceKey {
+                user_hash: user_hash.clone(),
+                slice_id: slice_id.clone(),
+                session_id: session_id.clone(),
+            },
+            *rev,
+        )),
+        SayItChange::VocabPut { .. } | SayItChange::VocabDeleted { .. } | SayItChange::Unknown => {
+            None
+        }
+    }
+}
+
+/// 同一来源在一次响应里出现多版时只保留修订号最大的那条。
+///
+/// 词表变更与未知 `op` 不携带来源投影，直接跳过；它们不阻塞游标。
+fn latest_changes(changes: Vec<SayItChange>) -> Result<BTreeMap<SayItSourceKey, SayItChange>> {
+    let mut latest: BTreeMap<SayItSourceKey, (u64, SayItChange)> = BTreeMap::new();
+    for change in changes {
+        let Some((key, rev)) = source_key(&change) else {
+            continue;
+        };
+        match latest.get(&key) {
+            Some((existing_rev, _)) if *existing_rev > rev => {}
+            _ => {
+                latest.insert(key, (rev, change));
+            }
+        }
+    }
+    Ok(latest
+        .into_iter()
+        .map(|(key, (_, change))| (key, change))
+        .collect())
+}
+
 impl SharedDaemonCore {
-    /// 拉一次：取到最新为止，逐条合进海里，落盘之后再上报游标。
+    /// 拉一次：取到目标 head 为止，逐条合进海里，图与连接都落盘之后再上报游标。
     pub(crate) fn pull_sayit(&self) -> Result<SayItPullReport> {
         let home = self.config.quetzalcoatl_home.clone();
         let Some(mut state) = load(&home) else {
@@ -142,90 +245,227 @@ impl SharedDaemonCore {
             connected: true,
             ..SayItPullReport::default()
         };
+        let mut target_head = rt.block_on(client.me())?.head_rev;
+        let epoch = self.sea_epoch();
+        let old_projections = state.projections.clone();
+        let mut after = state.cursor;
+        let mut rebuilt = false;
+        let mut staged_projections = state.projections.clone();
+
         loop {
-            let page = rt.block_on(client.records(state.cursor, PAGE))?;
-            if !page.records.is_empty() {
-                let epoch = self.sea_epoch();
-                let mut guard = self
+            let page = match rt.block_on(client.changes(after, PAGE)) {
+                Ok(page) => page,
+                Err(SayItReadError::CursorTooOld) if !rebuilt => {
+                    // 只在这次拉取内从 0 重建；持久游标等完整成功后才覆盖。
+                    rebuilt = true;
+                    after = 0;
+                    staged_projections.clear();
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            target_head = target_head.max(page.head_rev);
+            for (key, change) in latest_changes(page.changes)? {
+                self.apply_sayit_change(
+                    &home,
+                    &client,
+                    &rt,
+                    epoch,
+                    &key,
+                    &change,
+                    &mut staged_projections,
+                    &mut report,
+                )?;
+            }
+            let advanced = page.next > after;
+            if advanced {
+                after = page.next;
+            }
+            if !advanced || after >= target_head {
+                break;
+            }
+        }
+
+        if rebuilt {
+            // `after=0` 的当前全量里没出现的旧来源，按 SayIt 契约当作已删除。
+            for key in old_projections.keys() {
+                if staged_projections.contains_key(key) {
+                    continue;
+                }
+                let previous = old_projections.get(key);
+                let dependency = SourceDependency {
+                    product: String::from(SAYIT_PRODUCT),
+                    account_hash: Some(key.user_hash.clone()),
+                    object_id: key.session_id.clone(),
+                    revision: previous.map_or(0, |projection| projection.rev),
+                    snapshot_sha256: previous.map(|projection| projection.snapshot_sha256.clone()),
+                };
+                let outcome = self
                     .state
                     .lock()
                     .map_err(|_| QuetzalcoatlError::StorageError {
                         detail: String::from("守护进程状态锁中毒"),
-                    })?;
-                for record in &page.records {
-                    let previous = state.records.get(&record.id).cloned();
-                    if let Some(old) = &previous {
-                        // 改了或删了：旧的那条抹除。
-                        if guard.conscience.memories.iter().any(|m| &m.id == old) {
-                            guard.owner_erase(&home, old, epoch, now_unix_ms())?;
-                        }
-                        state.records.remove(&record.id);
-                        if record.deleted {
-                            report.erased += 1;
-                        }
-                    }
-                    if record.deleted {
-                        continue;
-                    }
-                    let Some(text) = record_text(record) else {
-                        continue;
-                    };
-                    let written = guard.remember_written_by(
-                        &home,
-                        &text,
-                        false,
-                        record.title.as_deref(),
-                        &format!("sayit:{}", record.id),
-                        WRITTEN_BY,
-                        epoch,
-                        now_unix_ms(),
-                    )?;
-                    state.records.insert(record.id.clone(), written.id);
-                    if previous.is_some() {
-                        report.updated += 1;
-                    } else {
-                        report.added += 1;
-                    }
+                    })?
+                    .erase_source_projection(&home, &dependency, Some(key), epoch, now_unix_ms())?;
+                if outcome.graph_erased {
+                    report.erased += 1;
                 }
             }
-            let advanced = page.next > state.cursor;
-            if advanced {
-                state.cursor = page.next;
-            }
-            // 先落盘，再上报游标。
-            save(&home, &state)?;
-            if advanced {
-                let _ = rt.block_on(client.put_cursor(&state.consumer_id, state.cursor));
-            }
-            if !page.more || !advanced {
-                break;
-            }
         }
+
+        state.projections = staged_projections;
+        state.cursor = after;
+        save(&home, &state)?;
+        // 图和连接文件都已成功落盘，才上报远端游标；失败留给下一次拉取重试。
+        let _ = rt.block_on(client.put_cursor(&state.consumer_id, state.cursor));
         report.cursor = state.cursor;
+        report.rebuilt = rebuilt;
         Ok(report)
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::record_text;
-    use quetzalcoatl_fabric::sayit::SayItRecord;
+    #[allow(clippy::too_many_arguments)]
+    fn apply_sayit_change(
+        &self,
+        home: &Path,
+        client: &SayItClient,
+        rt: &tokio::runtime::Runtime,
+        epoch: Epoch,
+        key: &SayItSourceKey,
+        change: &SayItChange,
+        staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
+        report: &mut SayItPullReport,
+    ) -> Result<()> {
+        match change {
+            SayItChange::Sealed {
+                rev,
+                snapshot_sha256,
+                compiled_at,
+                ..
+            }
+            | SayItChange::Edited {
+                rev,
+                snapshot_sha256,
+                compiled_at,
+                ..
+            } => self.apply_sayit_snapshot(
+                home,
+                client,
+                rt,
+                key,
+                *rev,
+                snapshot_sha256,
+                Some(*compiled_at),
+                staged_projections,
+                report,
+            ),
+            SayItChange::Deleted { rev, .. } => {
+                let previous = staged_projections.get(key).cloned();
+                let dependency = SourceDependency {
+                    product: String::from(SAYIT_PRODUCT),
+                    account_hash: Some(key.user_hash.clone()),
+                    object_id: key.session_id.clone(),
+                    revision: *rev,
+                    snapshot_sha256: previous
+                        .as_ref()
+                        .map(|projection| projection.snapshot_sha256.clone()),
+                };
+                let outcome = self
+                    .state
+                    .lock()
+                    .map_err(|_| QuetzalcoatlError::StorageError {
+                        detail: String::from("守护进程状态锁中毒"),
+                    })?
+                    .erase_source_projection(home, &dependency, Some(key), epoch, now_unix_ms())?;
+                let had_projection = staged_projections.remove(key).is_some();
+                if had_projection || outcome.graph_erased {
+                    report.erased += 1;
+                }
+                Ok(())
+            }
+            SayItChange::VocabPut { .. }
+            | SayItChange::VocabDeleted { .. }
+            | SayItChange::Unknown => Ok(()),
+        }
+    }
 
-    #[test]
-    fn the_yaml_header_is_dropped_and_the_title_kept() {
-        let record = SayItRecord {
-            id: String::from("s_1"),
-            rev: 3,
-            deleted: false,
-            title: Some(String::from("周末咖啡车出摊")),
-            captured_at: None,
-            markdown: Some(String::from(
-                "---\nid: \"s_1\"\ntitle: \"周末咖啡车出摊\"\n---\n# 周末咖啡车出摊\n周六上午九点在河边。",
-            )),
+    #[allow(clippy::too_many_arguments)]
+    fn apply_sayit_snapshot(
+        &self,
+        home: &Path,
+        client: &SayItClient,
+        rt: &tokio::runtime::Runtime,
+        key: &SayItSourceKey,
+        rev: u64,
+        snapshot_sha256: &str,
+        compiled_at_ms: Option<u64>,
+        staged_projections: &mut BTreeMap<SayItSourceKey, SayItProjectionState>,
+        report: &mut SayItPullReport,
+    ) -> Result<()> {
+        {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| QuetzalcoatlError::StorageError {
+                    detail: String::from("守护进程状态锁中毒"),
+                })?;
+            if guard.graph.sayit_tombstone(key).is_some() {
+                // 已删除来源：不再下载或导入正文。墓碑本身就是拒绝导入的持久记录。
+                staged_projections.remove(key);
+                return Ok(());
+            }
+        }
+
+        let bytes = rt
+            .block_on(client.snapshot(snapshot_sha256))
+            .map_err(QuetzalcoatlError::from)?;
+        let snapshot: EwaveSnapshot =
+            serde_json::from_slice(&bytes).map_err(|e| QuetzalcoatlError::SerializationError {
+                detail: format!("解析 SayIt 快照失败: {e}"),
+            })?;
+        let context = SayItIngestContext {
+            sayit_user_hash: key.user_hash.clone(),
+            slice_id: key.slice_id.clone(),
+            session_id: key.session_id.clone(),
+            snapshot_sha256: String::from(snapshot_sha256),
+            change_rev: rev,
+            compiled_at_ms,
+            now_ms: now_unix_ms(),
+            merge_options: MergeOptions::default(),
         };
-        let text = record_text(&record).unwrap_or_default();
-        assert!(text.starts_with("# 周末咖啡车出摊"), "{text}");
-        assert!(!text.contains("id:"), "{text}");
-        assert!(text.contains("周六上午九点在河边"));
+
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| QuetzalcoatlError::StorageError {
+                detail: String::from("守护进程状态锁中毒"),
+            })?;
+        let DaemonMutableState {
+            ref mut persisted,
+            ref mut graph,
+            ..
+        } = *guard;
+        let mut staged = graph.clone();
+        let ingested = staged.ingest_sayit_subtree(snapshot, context)?;
+        match ingested.status {
+            SayItIngestStatus::IngestedNew => report.added += 1,
+            SayItIngestStatus::RefiledUpdated => report.updated += 1,
+            SayItIngestStatus::DuplicateNoOp => {}
+            SayItIngestStatus::DeletedSourceSkipped => {
+                staged_projections.remove(key);
+                return Ok(());
+            }
+        }
+        if ingested.status != SayItIngestStatus::DuplicateNoOp {
+            commit_graph_snapshot(home, persisted, &staged)?;
+            *graph = staged;
+        }
+        staged_projections.insert(
+            key.clone(),
+            SayItProjectionState {
+                snapshot_sha256: String::from(snapshot_sha256),
+                rev,
+            },
+        );
+        Ok(())
     }
 }
