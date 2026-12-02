@@ -225,6 +225,15 @@ sequenceDiagram
 - 同时可同源托管 Web 客户端静态资源（`QUETZALCOATL_WEB_DIR`），不额外开端口。
 - 回环模型网关：不改写 `system[0]`、保留 `anthropic-beta`/`anthropic-version`、`cache_control`
   归一化到 ≤4、Codex WebSocket 升级返回 `426` 降级、`zstd` 请求解压、Gemini 双变量握手透传。
+- SayIt 自动流入（`sayit_pull.rs`）：只读拉取 `/v1/changes`，按来源取 `/v1/snapshots/:sha` 并核对
+  sha；在图的副本上合入 v2.1 结构快照，`verify_strict` 通过后先原子写
+  `identity/sovereign_state.json`，再写 `sayit/connection.json`，最后才上报游标。任何一条失败都不
+  推进游标；`410 cursor_too_old` 从 `after=0` 重建，远端 head 低于本地游标时按回退重建处理。
+- 来源投影按 `(user_hash, slice_id, session_id)` 记在连接文件里，按 `snapshot_sha256` 幂等替换；
+  删除只清来源独占节点与边并留无正文墓碑，`after=0` 重建不会复活。删除报告按往事编号区分
+  `erased`（系统派生、已销毁）、`kept`（不依赖该来源）与 `needs_confirmation`（本人显式引用）。
+- 每次成功拉取都会统计 `legacy_retained`；有结构投影时，另清退 `written_by=sayit`、来源标记命中
+  本次投影、未被用户改写的旧 Markdown 往事。还没有结构投影时只统计、不清退。
 
 ## 14. 客户端
 

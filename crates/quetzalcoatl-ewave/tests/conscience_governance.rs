@@ -95,6 +95,7 @@ fn make_sample_conscience(
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
 
     let identity = vec![IdentityBlock {

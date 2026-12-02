@@ -232,6 +232,7 @@ fn memory(id: &str, content: &str, index: u64) -> MemoryEntry {
             source_event_ids: Vec::new(),
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
     }
 }

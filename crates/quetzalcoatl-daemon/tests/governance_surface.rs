@@ -381,6 +381,11 @@ fn an_export_carries_him_to_an_empty_home_and_only_the_passphrase_opens_it() -> 
     );
 
     sealed_keys(&home_b)?;
+    let restored_state = fs::read_to_string(home_b.join("identity/sovereign_state.json"))?;
+    assert!(
+        !restored_state.contains(&erased_text),
+        "抹除的正文不得留在恢复后的图快照里: {erased_text}"
+    );
     let daemon_b = QuetzalcoatlDaemon::start(DaemonConfig::new(home_b.clone()))?;
     let client_b =
         IpcClient::from_runtime_info(daemon_b.runtime_info(), daemon_b.ipc_token().to_owned());

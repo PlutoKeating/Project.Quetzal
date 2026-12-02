@@ -100,6 +100,7 @@ fn build_sample_conscience_and_graph() -> Result<(Conscience, SerpentineGraph), 
         source_event_ids: vec![String::from("ev-1")],
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
     let conscience = Conscience {
         schema_version: String::from("ewave-conscience/v1"),

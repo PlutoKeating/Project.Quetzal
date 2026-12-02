@@ -12,8 +12,9 @@ pub mod journal;
 pub mod recall;
 
 pub use align::{
-    AlignOptions, AlignmentPair, AlignmentResult, MergeOptions, MergeResult, SayItIngestContext,
-    SayItIngestResult, SayItIngestStatus, SayItSessionRecord,
+    AlignOptions, AlignmentPair, AlignmentResult, MergeOptions, MergeResult, SayItEraseResult,
+    SayItIngestContext, SayItIngestResult, SayItIngestStatus, SayItSessionRecord,
+    SayItSnapshotMeta, SayItSourceKey, SayItTombstone, validate_sayit_snapshot,
 };
 pub use arbiter::{
     ArbiterBatchReport, ArbiterMode, ConscienceArbiter, Proposal, ProposalEvaluation,
@@ -27,8 +28,8 @@ pub use conscience::{
     Authority, Conscience, ConscienceManifest, DisclosureNotice, Episode, FocusConfig,
     FocusShiftOutcome, GrantScope, IdentityBlock, MemoryEntry, MemoryKind, ModelRef, ModelRole,
     Mutability, MutabilityMode, PeerKind, PersonaGrant, ProtectedDirective, ProvenanceRecord,
-    Relationship, SharedField, SignalKind, ValueEntry, canonicalize_protected_text,
-    compute_directive_blake3,
+    Relationship, SharedField, SignalKind, SourceDeletionPlan, SourceDependency, ValueEntry,
+    canonicalize_protected_text, compute_directive_blake3,
 };
 pub use graph::{
     ActivateOptions, ActivatedRegion, AddOptions, AttachOptions, BranchOptions, ClusteringFeature,

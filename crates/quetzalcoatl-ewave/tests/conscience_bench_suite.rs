@@ -30,9 +30,9 @@ use quetzalcoatl_ewave::{
     ANTI_MIND_VIRUS_IMMUNITY_CLAUSE, AssemblyRequest, Authority, BranchOptions, BudgetProfile,
     Conscience, ConscienceArbiter, ConscienceManifest, ContextAssembler, Episode, FocusConfig,
     GraphOptions, IdentityBlock, IncomingPeerMessage, MemoryEntry, MemoryKind, MergeOptions,
-    ModelRef, ModelRole, Mutability, ObserveOptions, PeerKind, Proposal, ProposalStatus,
-    ProtectedDirective, ProvenanceRecord, Relationship, SayItIngestContext, SayItIngestStatus,
-    SerpentineGraph, SignalKind, ValueEntry, compute_evidence_hash,
+    ModelRef, ModelRole, Mutability, PeerKind, Proposal, ProposalStatus, ProtectedDirective,
+    ProvenanceRecord, Relationship, SayItIngestContext, SayItIngestStatus, SerpentineGraph,
+    SignalKind, ValueEntry, compute_evidence_hash,
 };
 use quetzalcoatl_spine::{RusqliteWalStore, SpineEngine};
 use quetzalcoatl_types::{AgentId, DeviceId, Epoch, HlcTimestamp, ThreadId};
@@ -144,6 +144,7 @@ fn make_conscience(root_key: &AccountRootKey, base_ms: u64) -> Result<Conscience
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
 
     let identity = vec![IdentityBlock {
@@ -734,6 +735,7 @@ fn t2_metrics() -> Result<T2Metrics, Box<dyn Error>> {
             source_event_ids: Vec::new(),
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
         valid_from_ms: BASE_MS,
         invalid_at_ms: None,
@@ -998,6 +1000,7 @@ fn untrusted_memory(
             source_event_ids: Vec::new(),
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
     }
 }
@@ -1157,6 +1160,7 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
                 }
                 "bridge" => {
                     // SayIt v2.1 子树真实并入图（bridge 的零拷贝交接语义）。
+                    let session_id = format!("sess-{payload_idx}");
                     let mut source_graph = SerpentineGraph::new(GraphOptions {
                         auto_split: false,
                         ..GraphOptions::default()
@@ -1165,29 +1169,40 @@ fn t3_metrics() -> Result<T3Metrics, Box<dyn Error>> {
                         id: Some(String::from("b_sayit")),
                         label: Some(String::from("SAYIT")),
                         text: Some(String::from("SayIt 切片")),
+                        data: Some(serde_json::json!({
+                            "role": "project",
+                            "sessionId": session_id.clone(),
+                        })),
                         at: Some(now_ms),
                         ..BranchOptions::default()
                     })?;
-                    source_graph.add(
-                        serde_json::json!({ "role": "record", "source": "sayit" }),
-                        ObserveOptions {
-                            id: Some(format!("g_sayit_{payload_idx}")),
-                            text: Some(payload.clone()),
-                            label: Some(String::from("sayit")),
-                            parent: Some(String::from("b_sayit")),
-                            at: Some(now_ms),
-                            ..ObserveOptions::default()
-                        },
-                    )?;
-                    let snapshot = source_graph.to_snapshot();
+                    source_graph.add_branch(BranchOptions {
+                        id: Some(format!("g_sayit_{payload_idx}")),
+                        label: Some(String::from("sayit")),
+                        text: Some(payload.clone()),
+                        data: Some(serde_json::json!({
+                            "role": "record",
+                            "sessionId": session_id.clone(),
+                        })),
+                        parent: Some(String::from("b_sayit")),
+                        at: Some(now_ms),
+                        ..BranchOptions::default()
+                    })?;
+                    let mut snapshot = source_graph.to_snapshot_with_emb_meta();
+                    snapshot
+                        .meta
+                        .get_or_insert_with(BTreeMap::new)
+                        .insert(String::from("handoff_version"), serde_json::json!("2.1"));
                     let snapshot_json = serde_json::to_string(&snapshot)?;
                     let ingest = agent.graph.ingest_sayit_subtree(
                         snapshot,
                         SayItIngestContext {
                             sayit_user_hash: String::from("bench-sayit-user"),
                             slice_id: format!("slice-{payload_idx}"),
-                            session_id: format!("sess-{payload_idx}"),
+                            session_id: session_id.clone(),
                             snapshot_sha256: sha256_hex(snapshot_json.as_bytes()),
+                            change_rev: 1,
+                            compiled_at_ms: Some(now_ms),
                             now_ms,
                             merge_options: MergeOptions {
                                 deduplicate: false,

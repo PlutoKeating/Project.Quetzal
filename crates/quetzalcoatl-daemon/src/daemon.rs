@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -474,7 +474,7 @@ fn write_json_private<T: Serialize>(path: &Path, value: &T, what: &str) -> Resul
         serde_json::to_vec_pretty(value).map_err(|e| QuetzalcoatlError::SerializationError {
             detail: format!("编码{what}失败: {e}"),
         })?;
-    write_private_file(path, &bytes)
+    write_private_file_atomic(path, &bytes)
 }
 
 fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> Result<T> {
@@ -508,6 +508,94 @@ pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// 原子写一个私有文件：先写同目录临时文件、同步到磁盘，再改名覆盖目标。
+///
+/// 崩溃或写盘失败时目标文件保持旧内容，不会留下被截断的半份。已存在的目录不改权限：
+/// 调用方若故意收紧目录权限来制造写盘失败，这里不能把它悄悄恢复成可写。
+pub(crate) fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let parent_created = path.parent().is_some_and(|parent| !parent.exists());
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| QuetzalcoatlError::StorageError {
+            detail: format!("创建目录失败 ({}): {e}", parent.display()),
+        })?;
+        #[cfg(unix)]
+        if parent_created {
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    #[cfg(debug_assertions)]
+    if let Some(error) = injected_write_failure(path) {
+        return Err(error);
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temp = path.with_file_name(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = (|| -> Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp)
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: format!("写入文件失败 ({}): {e}", temp.display()),
+            })?;
+        file.write_all(bytes)
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: format!("写入文件失败 ({}): {e}", temp.display()),
+            })?;
+        file.sync_all()
+            .map_err(|e| QuetzalcoatlError::StorageError {
+                detail: format!("写入文件失败 ({}): {e}", temp.display()),
+            })?;
+        #[cfg(unix)]
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            QuetzalcoatlError::StorageError {
+                detail: format!("写入文件失败 ({}): {e}", temp.display()),
+            }
+        })?;
+        fs::rename(&temp, path).map_err(|e| QuetzalcoatlError::StorageError {
+            detail: format!("写入文件失败 ({}): {e}", path.display()),
+        })?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = fs::File::open(parent)
+        {
+            // 目录项也要落盘，rename 才算真正持久化。
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Debug 构建里的写盘失败注入：目标旁边存在 `<文件名>.fail` 时消费它并报错。
+///
+/// 集成测试用它在不依赖目录权限的情况下覆盖“图保存失败 / 连接保存失败”，
+/// release 构建不包含这段代码。
+#[cfg(debug_assertions)]
+fn injected_write_failure(path: &Path) -> Option<QuetzalcoatlError> {
+    let file_name = path.file_name().and_then(|name| name.to_str())?;
+    let marker = path.with_file_name(format!("{file_name}.fail"));
+    if fs::remove_file(&marker).is_ok() {
+        return Some(QuetzalcoatlError::StorageError {
+            detail: format!("注入的写盘失败 ({})", path.display()),
+        });
+    }
+    None
 }
 
 /// 首次启动时写入的占位 `SOUL.md` 的标题；用来区分占位文档与用户带进来的自述。
@@ -577,6 +665,7 @@ fn default_seed_conscience(root_key: &AccountRootKey, now_ms: u64) -> Result<Con
         source_event_ids: vec![String::from("genesis")],
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
     Ok(Conscience {
         schema_version: String::from("ewave-conscience/v1"),
@@ -969,13 +1058,29 @@ fn save_sovereign_state(qz_home: &Path, persisted: &PersistedSovereignState) -> 
 }
 
 /// 记忆图是本机的检索索引，整份存成快照。
+///
+/// 这里是 Task 4 主拉取链路的图提交边界：只有 `identity/sovereign_state.json` 写成功，
+/// 调用方才可以继续写 `sayit/connection.json` 并上报远端游标。写盘失败时把内存里的
+/// 持久化载荷回滚到旧值。
+pub(crate) fn commit_graph_snapshot(
+    qz_home: &Path,
+    persisted: &mut PersistedSovereignState,
+    graph: &SerpentineGraph,
+) -> Result<()> {
+    let previous = std::mem::replace(&mut persisted.graph_json_v2, graph.to_json_v2()?);
+    if let Err(err) = save_sovereign_state(qz_home, persisted) {
+        persisted.graph_json_v2 = previous;
+        return Err(err);
+    }
+    Ok(())
+}
+
 pub(crate) fn save_graph_snapshot(
     qz_home: &Path,
     persisted: &mut PersistedSovereignState,
     graph: &SerpentineGraph,
 ) -> Result<()> {
-    persisted.graph_json_v2 = graph.to_json_v2()?;
-    save_sovereign_state(qz_home, persisted)
+    commit_graph_snapshot(qz_home, persisted, graph)
 }
 
 /// 变更事件里的执行者标记。
@@ -1143,6 +1248,9 @@ pub(crate) struct SharedDaemonCore {
     harness_host: HarnessHost,
     gateway_base_url: String,
     pub(crate) state: Mutex<DaemonMutableState>,
+    /// 串行化 SayIt 拉取：IPC 手动拉取与后台线程不能交错写连接文件。
+    pub(crate) sayit_pull: Mutex<()>,
+    jellit: Mutex<crate::jellit_behavior::LocalConnections>,
     /// 用户自己的宿主会话登记表（有自己的锁，读它不需要全局状态锁）。
     pub(crate) host_sessions: crate::host_sessions::HostSessionRegistry,
     pub(crate) approvals: crate::approvals::ApprovalQueue,
@@ -1804,6 +1912,36 @@ impl SharedDaemonCore {
                 match self.decide_approval(&id, approve) {
                     Ok(outcome) => (IpcResponse::ApprovalDecide(outcome), false),
                     Err(err) => ipc_error_response(err),
+                }
+            }
+            IpcRequest::JellitBehavior { binding, command } => {
+                if self.runtime_info.agent_id != binding.agent_id {
+                    return ipc_error_response(QuetzalcoatlError::PermissionDenied {
+                        detail: "JellIt 连接不属于当前 Agent".into(),
+                    });
+                }
+                let result = (|| {
+                    let mut connections =
+                        self.jellit
+                            .lock()
+                            .map_err(|_| QuetzalcoatlError::StorageError {
+                                detail: "JellIt 连接锁不可用".into(),
+                            })?;
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|_| QuetzalcoatlError::StorageError {
+                            detail: "JellIt 只读运行时不可用".into(),
+                        })?;
+                    rt.block_on(connections.handle(
+                        &self.config.quetzalcoatl_home,
+                        binding,
+                        command,
+                    ))
+                })();
+                match result {
+                    Ok(status) => (IpcResponse::JellitBehavior(status), false),
+                    Err(e) => ipc_error_response(e),
                 }
             }
             IpcRequest::SayItPull => match self.pull_sayit() {
@@ -2791,6 +2929,7 @@ fn absorb_materialized_memory(
             source_event_ids: vec![mm.memory_id.clone()],
             model: None,
             supersedes: None,
+            dependencies: Vec::new(),
         },
     });
     let _ = graph.observe(
@@ -2815,6 +2954,7 @@ fn absorb_v1_identity(
         source_event_ids: Vec::new(),
         model: None,
         supersedes: None,
+        dependencies: Vec::new(),
     };
     let has_block =
         |conscience: &Conscience, id: &str| conscience.identity.iter().any(|b| b.id == id);
@@ -3181,6 +3321,8 @@ impl QuetzalcoatlDaemon {
             }),
             host_sessions: crate::host_sessions::HostSessionRegistry::default(),
             approvals: crate::approvals::ApprovalQueue::default(),
+            sayit_pull: Mutex::new(()),
+            jellit: Mutex::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
             registry: registry.as_ref().map(|lease| lease.view()),
         });

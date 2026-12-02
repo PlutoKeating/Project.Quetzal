@@ -115,6 +115,10 @@ pub enum IpcRequest {
     ExploreNow,
     /// 从 SayIt 拉一次（平时每隔几分钟自己拉）。
     SayItPull,
+    JellitBehavior {
+        binding: crate::jellit_behavior::Binding,
+        command: crate::jellit_behavior::Command,
+    },
     /// 生成（或换掉）应急码。
     RecoveryCodeCreate,
     /// 应急码的现状。
@@ -394,6 +398,7 @@ pub enum IpcResponse {
     HostStatusLine(HostStatusLineView),
     Reflection(crate::reflection::ReflectionReport),
     SayItPull(crate::sayit_pull::SayItPullReport),
+    JellitBehavior(String),
     Approvals(Vec<crate::approvals::ApprovalView>),
     RecoveryCode(crate::recovery_kit::RecoveryCodeStatus),
     ApprovalDecide(crate::approvals::ApprovalOutcome),
@@ -1029,6 +1034,11 @@ impl IpcClient {
     }
 
     pub fn call(&self, req: &IpcRequest) -> Result<IpcResponse> {
+        if matches!(req, IpcRequest::JellitBehavior { .. }) && !self.http_addr.ip().is_loopback() {
+            return Err(QuetzalcoatlError::PermissionDenied {
+                detail: "JellIt 连接管理只允许本机 IPC".into(),
+            });
+        }
         let body = serde_json::to_vec(req).map_err(|e| QuetzalcoatlError::SerializationError {
             detail: format!("序列化 IPC 请求失败: {e}"),
         })?;

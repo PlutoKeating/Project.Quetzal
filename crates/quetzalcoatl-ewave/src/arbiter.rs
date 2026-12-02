@@ -710,6 +710,7 @@ impl ConscienceArbiter {
                         source_event_ids: prop.evidence_episode_ids.clone(),
                         model: Some(prop.reflector.clone()),
                         supersedes: prop.supersedes.clone(),
+                        dependencies: Vec::new(),
                     },
                 });
                 Self::sync_graph_entry(
@@ -877,6 +878,7 @@ impl ConscienceArbiter {
                         source_event_ids: prop.evidence_episode_ids.clone(),
                         model: Some(prop.reflector.clone()),
                         supersedes: prop.supersedes.clone(),
+                        dependencies: Vec::new(),
                     },
                     valid_from_ms: now_ms,
                     invalid_at_ms: None,
@@ -1161,6 +1163,7 @@ impl ConscienceArbiter {
                     source_event_ids: prop.evidence_episode_ids.clone(),
                     model: Some(prop.reflector.clone()),
                     supersedes: prop.supersedes.clone(),
+                    dependencies: Vec::new(),
                 },
                 valid_from_ms: now_ms,
                 invalid_at_ms: None,
