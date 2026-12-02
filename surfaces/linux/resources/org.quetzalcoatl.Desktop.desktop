@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Quetzalcoatl
+Name=GleanIt
 GenericName=Personal Sovereign Agent
-Comment=Quetzalcoatl 个人主权助手：只看和签的九页原生治理面
+Comment=GleanIt 个人主权助手：只看和签的九页原生治理面
 Exec=quetzalcoatl-desktop
 Icon=org.quetzalcoatl.Desktop
 Terminal=false

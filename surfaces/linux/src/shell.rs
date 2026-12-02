@@ -101,7 +101,7 @@ impl Shell {
         side_column.add_css_class("qz-app-nav");
         side_column.set_width_request(NAV_WIDTH);
         side_column.set_hexpand(false);
-        let brand = crate::ui::spectrum_wordmark("Quetzalcoatl", 18.0);
+        let brand = crate::ui::spectrum_wordmark("GleanIt", 18.0);
         brand.add_css_class("qz-app-brand");
         brand.set_widget_name("brand");
         side_column.append(&brand);
@@ -273,7 +273,7 @@ impl Shell {
     fn update_title(&self) {
         if let Some(window) = self.window.borrow().as_ref() {
             window.set_title(Some(&format!(
-                "Quetzalcoatl · {}",
+                "GleanIt · {}",
                 self.current.get().info().label
             )));
         }

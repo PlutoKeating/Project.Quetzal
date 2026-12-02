@@ -12,7 +12,7 @@
         HorizontalAlignment="Center"
         VerticalAlignment="Center">
         <TextBlock
-            Text="Quetzalcoatl"
+            Text="GleanIt"
             FontSize="26"
             FontWeight="Medium"
             Foreground="#FFFFFF" />

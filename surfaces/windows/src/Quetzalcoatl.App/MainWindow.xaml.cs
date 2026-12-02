@@ -10,7 +10,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = "Quetzalcoatl";
+        Title = "GleanIt";
     }
 
     private void OnOpenGovernance(object sender, RoutedEventArgs e)

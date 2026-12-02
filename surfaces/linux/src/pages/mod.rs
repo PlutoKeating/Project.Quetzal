@@ -89,7 +89,7 @@ pub fn unavailable(body: &gtk::Box, error: &ApiError, retry: Rc<dyn Fn()>) {
                 steps: &[
                     Step {
                         title: "升级",
-                        text: "把 Quetzalcoatl 升级到最新版本。",
+                        text: "把 GleanIt 升级到最新版本。",
                     },
                     Step {
                         title: "重启守护进程",

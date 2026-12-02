@@ -346,7 +346,7 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     for required in [
         "[Desktop Entry]",
         "Type=Application",
-        "Name=Quetzalcoatl",
+        "Name=GleanIt",
         "Exec=quetzalcoatl-desktop",
         "Icon=org.quetzalcoatl.Desktop",
         "Categories=Utility;Office;",
@@ -389,6 +389,59 @@ fn desktop_entry_icon_and_readme_install_rules_are_present() {
     assert!(!manifest.contains("webkit2gtk"));
     assert!(!manifest.contains("tauri"));
     assert!(!manifest.contains("electron"));
+}
+
+/// 公开界面统一显示 GleanIt；构建目标、环境变量与命名空间等内部标识保持原样。
+#[test]
+fn public_brand_is_gleanit_and_internal_identifiers_stay() {
+    let read = |rel: &str| {
+        let path = manifest_dir().join(rel);
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()))
+    };
+
+    let app = read("src/app.rs");
+    for required in [
+        ".title(\"GleanIt\")",
+        "\"GleanIt 托盘菜单\"",
+        "gtk::Label::new(Some(\"GleanIt\"))",
+        "button_outline(\"退出 GleanIt\"",
+        "\"显示 GleanIt 主窗口\"",
+        "tray::start(\"GleanIt\"",
+        "QUETZALCOATL_HOME",
+    ] {
+        assert!(app.contains(required), "app.rs 缺少 `{required}`");
+    }
+
+    let shell = read("src/shell.rs");
+    for required in ["spectrum_wordmark(\"GleanIt\", 18.0)", "\"GleanIt · {}\""] {
+        assert!(shell.contains(required), "shell.rs 缺少 `{required}`");
+    }
+
+    let pages = read("src/pages/mod.rs");
+    assert!(
+        pages.contains("把 GleanIt 升级到最新版本。"),
+        "治理面帮助文字仍在使用旧公开名"
+    );
+
+    let desktop = read("resources/org.quetzalcoatl.Desktop.desktop");
+    assert!(desktop.lines().any(|line| line.trim() == "Name=GleanIt"));
+    assert!(desktop.contains("GleanIt 个人主权助手"));
+    assert!(desktop.contains("Exec=quetzalcoatl-desktop"));
+    assert!(desktop.contains("Icon=org.quetzalcoatl.Desktop"));
+
+    let mac = read("../macos/Sources/QuetzalcoatlMac/QuetzalcoatlMacApp.swift");
+    assert!(mac.contains("struct QuetzalcoatlMacApp: App"));
+    assert!(mac.contains("WindowGroup(\"GleanIt\")"));
+    assert!(mac.contains("Text(\"GleanIt\")"));
+    let package = read("../macos/Package.swift");
+    assert!(package.contains(".executableTarget(\n            name: \"QuetzalcoatlMac\""));
+
+    let windows_xaml = read("../windows/src/Quetzalcoatl.App/MainWindow.xaml");
+    assert!(windows_xaml.contains("x:Class=\"Quetzalcoatl.App.MainWindow\""));
+    assert!(windows_xaml.contains("Text=\"GleanIt\""));
+    let windows_code = read("../windows/src/Quetzalcoatl.App/MainWindow.xaml.cs");
+    assert!(windows_code.contains("namespace Quetzalcoatl.App;"));
+    assert!(windows_code.contains("Title = \"GleanIt\";"));
 }
 
 // ---------------------------------------------------------------------------

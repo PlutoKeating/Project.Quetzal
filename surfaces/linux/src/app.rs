@@ -103,7 +103,7 @@ pub fn build_desktop(options: DesktopOptions) -> Rc<RefCell<Desktop>> {
 
     let maximize_requested = config.maximized;
     let window = adw::ApplicationWindow::builder()
-        .title("Quetzalcoatl")
+        .title("GleanIt")
         .default_width(config.width)
         .default_height(config.height)
         .content(&toolbar)
@@ -337,7 +337,7 @@ fn show_tray_menu(state: &Rc<RefCell<Desktop>>) {
         Some(menu) => menu,
         None => {
             let menu = gtk::Window::builder()
-                .title("Quetzalcoatl 托盘菜单")
+                .title("GleanIt 托盘菜单")
                 .default_width(320)
                 .resizable(false)
                 .build();
@@ -352,7 +352,7 @@ fn show_tray_menu(state: &Rc<RefCell<Desktop>>) {
             root.set_margin_start(16);
             root.set_margin_end(16);
 
-            let title = gtk::Label::new(Some("Quetzalcoatl"));
+            let title = gtk::Label::new(Some("GleanIt"));
             title.set_xalign(0.0);
             title.add_css_class("qz-cell-title");
             crate::a11y::set_label(&title, "托盘菜单标题");
@@ -360,12 +360,12 @@ fn show_tray_menu(state: &Rc<RefCell<Desktop>>) {
             let show = crate::ui::button_outline("显示主窗口", false);
             show.set_size_request(-1, 56);
             show.set_action_name(Some("app.show-window"));
-            crate::a11y::set_label(&show, "显示 Quetzalcoatl 主窗口");
+            crate::a11y::set_label(&show, "显示 GleanIt 主窗口");
 
-            let quit = crate::ui::button_outline("退出 Quetzalcoatl", false);
+            let quit = crate::ui::button_outline("退出 GleanIt", false);
             quit.set_size_request(-1, 56);
             quit.set_action_name(Some("app.quit"));
-            crate::a11y::set_label(&quit, "退出 Quetzalcoatl");
+            crate::a11y::set_label(&quit, "退出 GleanIt");
 
             root.append(&title);
             root.append(&show);
@@ -393,7 +393,7 @@ fn attach_tray(app: &adw::Application, state: &Rc<RefCell<Desktop>>) {
             let _ = tx.send(TrayEvent::Menu);
         }),
     };
-    let handle = tray::start("Quetzalcoatl", callbacks);
+    let handle = tray::start("GleanIt", callbacks);
     let status = handle.status;
     let hold_guard = if status.is_active() {
         Some(app.hold())

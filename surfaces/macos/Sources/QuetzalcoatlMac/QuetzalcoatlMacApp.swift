@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct QuetzalcoatlMacApp: App {
     var body: some Scene {
-        WindowGroup("Quetzalcoatl") {
+        WindowGroup("GleanIt") {
             GovernanceShellView()
                 .frame(minWidth: 420, minHeight: 240)
         }
@@ -19,7 +19,7 @@ struct GovernanceShellView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Quetzalcoatl")
+            Text("GleanIt")
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(Palette.ink)
             Text("治理面在 Web 与 Linux 上；在终端运行 qz open。")
