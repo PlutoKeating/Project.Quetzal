@@ -482,7 +482,7 @@ jobs:
             exit 1
           fi
           status_json=$("$target/current/qz.exe" status --json)
-          if ! grep -q '"online": false' <<<"$status_json"; then
+          if ! grep -q '"online":false' <<<"$status_json"; then
             echo "::error::uninstall hook left the daemon running or status unreadable: $status_json"
             exit 1
           fi

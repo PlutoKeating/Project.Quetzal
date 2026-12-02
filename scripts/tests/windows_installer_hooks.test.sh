@@ -82,7 +82,7 @@ if grep -qE '^[[:space:]]*schtasks /Query' "$WORKFLOW"; then
 fi
 grep -q -- '--veloapp-uninstall' "$WORKFLOW" || fail "CI does not exercise the uninstall hook"
 grep -q 'velopack-hook.log' "$WORKFLOW" || fail "CI does not assert the hook log"
-grep -q '"online": false' "$WORKFLOW" || fail "CI does not assert the daemon actually stopped"
+grep -q '"online":false' "$WORKFLOW" || fail "CI does not assert the daemon actually stopped"
 if grep -q '"online": true' "$WORKFLOW"; then
   fail "CI still checks the nonexistent online=true field"
 fi
