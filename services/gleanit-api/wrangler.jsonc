@@ -1,14 +1,13 @@
-// GleanIt 元数据 Worker：账号删除回调、派生账号 ID、设备登记/名册与发布代理。
-// 静态官网/文档/下载由 Pages 项目 gleanit-web 提供；同域 /api/*、/dl/* 由本 Worker 的 Route 接管。
-// 自定义域与 Route 在切换时由维护者在 Cloudflare 控制台绑定，不写在这里。
-// 不绑定 R2、DO 或用户 payload：D1 只存账号、设备公钥/ID、签名名册与租约元数据。
+// Workers Builds 从 services/gleanit-api 打包；静态官网由 Git Pages 项目 gleanit-site 提供。
+// 不声明生产 Route。发布镜像获准后只绑定 /api/releases、/api/releases/latest、/dl/*。
+// D1 用于账号与设备登记/撤销/删除；签名名册与租约尚未实现，无 R2、DO 或用户 payload。
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "gleanit-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  // 关闭 workers.dev 与预览 URL：只允许同域 Worker Route 接管 /api/* 与 /dl/*。
+  // 不通过 workers.dev 或预览 URL 公开其他端点。
   "workers_dev": false,
   "preview_urls": false,
   "d1_databases": [

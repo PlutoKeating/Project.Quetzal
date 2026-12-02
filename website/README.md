@@ -57,18 +57,20 @@ npm run check      # typecheck + test + build
 
 ## 部署
 
-### 仅构建独立 Pages 官网
+### Git Pages 官网 `gleanit-site`
+
+`gleanit.plutokeating.beer` 由 `gleanit-site` 提供静态页面。Cloudflare Pages 连接 GitHub `PlutoKeating/Project.Quetzal` 的 `feature/product-family` 分支；根目录 `website`，构建命令 `npm run build:pages`，输出目录 `pages-build/client`（相对于根目录）。推送其生产分支会触发发布；本地验收只运行：
 
 ```bash
 npm ci
 npm run build:pages
 ```
 
-从 `website/` 执行。只交付 `pages-build/client/` 给 Pages 项目 `gleanit-web`，不要上传父目录。构建检查上传目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。构建不申请绑定、不上传，也不改变旧站的 `build/client/`。
+从干净 checkout 的 `website/` 执行。构建检查输出目录的文件类型与路径；发现 `_worker.js`、`.env` 或 `.map` 等非站点文件会报错。产物测试读取安装脚本、响应头、跳转规则与中英文下载页；缺少产物就失败。构建不申请绑定、不上传，也不改变旧站的 `build/client/`。
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是旧 Worker，不用于这项验收。
 
-Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，沿用返回的 `/dl/` 资产链接、Worker 的版本封顶与完整性检查。发布源不可用时页面显示重试，不回退到未封顶的 GitHub 列表。安装命令和 canonical 继续使用 `quetzal.plutokeating.beer`；无需设备 API、Worker Route、D1 或 DNS 切换。`npm run deploy:pages` 是单独的远程发布动作，仅在获得授权后使用。
+Pages 下载页跨域读取 `https://quetzal.plutokeating.beer/api/releases`，沿用返回的 `/dl/` 资产链接、Worker 的版本封顶与完整性检查。发布源不可用时页面显示重试，不回退到未封顶的 GitHub 列表。安装命令和 canonical 继续使用 `quetzal.plutokeating.beer`；无需设备 API、Worker Route、D1 或 DNS 切换。新发布镜像的独立构建和 Route 验收见 [gleanit-api](../services/gleanit-api/README.md#workers-builds-与发布镜像验收)。
 
 ### 旧 Worker 构建
 

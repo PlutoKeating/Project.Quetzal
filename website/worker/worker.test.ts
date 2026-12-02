@@ -9,6 +9,10 @@ import { handle, type CacheLike, type Env } from "./index";
 const REPO = "PlutoKeating/Project.Quetzal";
 const ORIGIN = "https://quetzal.example";
 
+it("官网入口复用共享发布模块", () => {
+  expect(readFileSync(new URL("./index.ts", import.meta.url), "utf8")).toContain('from "./release"');
+});
+
 const hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 /** 行为接近 Workers Cache API 的内存实现：记录 put 次数与内容。 */

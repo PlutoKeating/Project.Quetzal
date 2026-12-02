@@ -171,7 +171,7 @@ const sitemap = [
 writeFileSync(join(client, "sitemap.xml"), sitemap);
 writeFileSync(join(client, "robots.txt"), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 
-// Pages 直接上传 build/client：/install、_headers、_redirects 必须随产物一起发布。
+// 两个站点都需要安装脚本、响应头和重定向规则。
 for (const name of ["install", "_headers", "_redirects"]) {
   if (!existsSync(join(client, name))) throw new Error(`postbuild: missing ${name} in the Pages output`);
 }

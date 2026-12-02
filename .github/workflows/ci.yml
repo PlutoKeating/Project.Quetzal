@@ -193,6 +193,7 @@ jobs:
           cache-dependency-path: |
             surfaces/web/package-lock.json
             website/package-lock.json
+            services/gleanit-api/package-lock.json
 
       - name: Install Playwright browser cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -214,10 +215,17 @@ jobs:
         run: |
           surfaces/web/node_modules/.bin/tsc -p packages/harness-enhancers/opencode-plugin/tsconfig.json
 
-      - name: Website — install, typecheck, unit tests, prerender build
+      - name: GleanIt Worker — test and dry-run without website dependencies or artifacts
+        working-directory: services/gleanit-api
+        run: |
+          npm ci
+          npm run build:worker
+
+      - name: Website — install, Git Pages artifacts, typecheck, unit tests, prerender build
         working-directory: website
         run: |
           npm ci
+          npm run build:pages
           npm run check
 
       - name: Documentation links

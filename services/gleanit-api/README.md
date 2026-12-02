@@ -1,7 +1,6 @@
 # services/gleanit-api
 
-GleanIt 的云端元数据 Worker。静态官网、文档与下载由 Cloudflare Pages 项目 `gleanit-web` 提供；
-同域 `/api/*` 与 `/dl/*` 由本 Worker 的 Route 接管。二者使用自定义域 `gleanit.plutokeating.beer`。
+GleanIt 的云端元数据与发布镜像 Worker。`gleanit.plutokeating.beer` 的静态官网、文档和下载页已由 Git Pages 项目 `gleanit-site` 提供。下载页和安装器仍使用 `quetzal.plutokeating.beer` 的发布镜像；本配置不接管任何生产 Route。
 
 ## 边界与已完成切片
 
@@ -62,7 +61,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 |---|---|
 | Worker | `gleanit-api` |
 | D1 | `gleanit`，id `681b6ae5-7874-4091-a39b-141efc817202`，binding `DB` |
-| Pages 项目 | `gleanit-web` |
+| 静态 Pages 项目 | `gleanit-site`（[Git 构建设置](../../website/README.md#git-pages-官网-gleanit-site)） |
 | 自定义域 | `gleanit.plutokeating.beer` |
 | CausallyID issuer | `https://id.causally.xyz` |
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
@@ -105,7 +104,7 @@ npx wrangler d1 migrations apply gleanit --remote
 ```
 
 `0001_revoked_device_keys.sql` 是 additive：新增撤销账本，补录历史 revoked 设备，清掉已删除账号的
-设备与指纹，并把合法 hex 公钥统一成小写。部署新 Worker 前必须先应用迁移；旧 schema 下删除/撤销会
+设备与指纹，并把合法 hex 公钥统一成小写。开放设备/账号路由前必须先应用迁移；旧 schema 下删除/撤销会
 返回 503，不会假成功。部署顺序是先应用 0001/0002、再切 `gleanit-api`；迁移后不要让旧 Worker 继续处理
 撤销/删除，旧代码不写撤销账本，切换窗口内可能产生无账本的删除。
 
@@ -129,14 +128,21 @@ npx wrangler d1 migrations apply gleanit --remote
   另一账号同钥不受影响、其他设备元数据不删除；从空库执行全套迁移也通过。
 - `test/workerd-deletion.test.ts` 还验证真实 workerd D1 上的 0002 修正（最早 100、活跃别名失效、
   另一账号同钥不动），以及批次失败时两个账号的指纹都保留、重试只清目标账号的指纹与设备。
-- 发布代理的 SHA-256 校验与撤销密钥保留规则未降低；本切片没有修改 `website/`。
+- `test/release-delegation.test.ts` 从 API 入口验证发布列表、摘要不符时拒绝下载、Host allowlist 与缓存行为。
 
-## 部署与切换
+## Workers Builds 与发布镜像验收
 
-1. 先构建 `website/` 并部署 Pages：`cd website && npm run build && npm run deploy:pages`。
-2. 在 Cloudflare 控制台给 `gleanit-web` 绑定 `gleanit.plutokeating.beer`，验证静态页、`/install`、`_headers`、`_redirects`。
-3. 部署 `gleanit-api`，确认 Route 只接管 `/api/*` 与 `/dl/*`；静态路径仍落到 Pages。
-4. 验证账号删除事件返回 202、设备登记与 `/api/me`、`/api/releases/latest` 与 `/dl/*`。
-5. 切换完成前保留旧 Worker `quetzalcoatl`（它当前同时托管静态资源与发布代理）；旧域 `quetzal.plutokeating.beer` 只对网站路径做 301，API 与发布路径单独处理。移除旧 Worker 是整个切换的最后一步。
+维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.Quetzal`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `quetzalcoatl`，也不要更改 Pages 的 Git 设置。
 
-本仓库本次只准备配置与迁移，不部署、不创建 Pages 项目、不改 DNS。
+| 构建设置 | 值 |
+|---|---|
+| Root directory | `services/gleanit-api` |
+| Node | 24（含 `node:sqlite`） |
+| Build command | `npm ci && npm run build:worker`（使用本目录 `package-lock.json`，执行测试、类型检查与 Wrangler dry-run） |
+| Deploy command | `npm run deploy`（只在获准发布时启用；本目录 `wrangler.jsonc` 的目标为 `gleanit-api`） |
+
+保留整个仓库 checkout。根目录是命令工作目录；打包通过相对路径读取 `website/worker/{release,sha256}.ts` 和 `website/shared/releases.ts`，无需安装官网依赖、生成 `website/worker/generated/` 或准备任何静态构建目录。若设置构建监视路径，除服务目录外须包含共享发布源码。CI 先独立构建 Worker，再构建 Pages；两者均不部署。
+
+**仅发布镜像的后续 Route**：维护者另行批准后，才在 `gleanit.plutokeating.beer` 逐项绑定 `/api/releases`、`/api/releases/latest`、`/dl/*`；不要绑定 `/api/*`。验证版本封顶、同源资产链接、两个 Linux 架构的完整 GET 与 GitHub tag 的 SHA-256，再按[发版说明](../../docs/RELEASE.md#5-验证签名任何人不依赖-github-账号)核验签名清单与整包。确认 `/`、`/docs`、`/download`、`/install` 仍由 Pages 提供。仅挂 Route 不会改变现有下载页使用的发布源或 canonical。
+
+**账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、撤销与删除；签名设备名册、租约和发现仍未实现。不要因镜像可下载而开放这些端点。

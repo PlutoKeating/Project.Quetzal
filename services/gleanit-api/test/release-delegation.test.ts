@@ -145,10 +145,8 @@ describe("发布代理委派", () => {
     expect(res.status).toBe(403);
   });
 
-  it("website 的 Worker 与 gleanit-api 共用同一份 release 模块（不复制代码）", () => {
-    const worker = readFileSync(new URL("../../../website/worker/index.ts", import.meta.url), "utf8");
+  it("API 入口复用官网的发布模块", () => {
     const api = readFileSync(new URL("../src/releases.ts", import.meta.url), "utf8");
-    expect(worker).toContain('from "./release"');
     expect(api).toContain("website/worker/release");
   });
 });

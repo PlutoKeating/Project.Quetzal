@@ -16,7 +16,7 @@
     "build": "react-router build && node scripts/postbuild.mjs",
     "build:pages": "VITE_GLEANIT_PAGES=1 react-router build && VITE_GLEANIT_PAGES=1 node scripts/postbuild.mjs",
     "preview": "wrangler dev",
-    "deploy:pages": "npm run build:pages && wrangler pages deploy pages-build/client --project-name gleanit-web",
+    "postbuild:pages": "node --test scripts/pages-build.test.mjs",
     "pretypecheck": "npm run gen:install",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run gen:install",
