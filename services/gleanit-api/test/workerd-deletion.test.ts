@@ -188,6 +188,10 @@ describe("workerd + D1 账号删除", () => {
     expect((await call("lease", { ...first, signature: "00".repeat(64) })).status).toBe(403);
     const twins = await Promise.all([call("lease", first), call("lease", first)]);
     expect(twins.map((r) => r.status).sort()).toEqual([200, 409]);
+    const receipt = await twins.find((r) => r.ok)?.json() as {witness_at: number; expires_at: number};
+    expect(receipt.expires_at).toBe(first.expires_at);
+    expect(receipt.witness_at).toBeLessThan(receipt.expires_at);
+    expect(receipt.expires_at - receipt.witness_at).toBeLessThanOrEqual(30000);
     expect((await call("lease", claim(2, revoke.parent, 1))).status).toBe(409);
     expect((await call("lease", claim(1, revoke.parent, 1, first.expires_at - 1000))).status).toBe(409);
     expect((await call("lease", claim(1, revoke.parent, 1, Date.now() - 1))).status).toBe(409);

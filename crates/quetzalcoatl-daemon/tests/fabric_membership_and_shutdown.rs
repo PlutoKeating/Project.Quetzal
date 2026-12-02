@@ -444,6 +444,7 @@ fn disabled_config(qz_home: &Path) -> DaemonConfig {
 
 fn fabric_config(qz_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> DaemonConfig {
     let mut cfg = DaemonConfig::new(qz_home.to_path_buf());
+    cfg.witness_mode = quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: hub.https_url.clone(),
         hub_ca_file: Some(ca_pem.to_path_buf()),
@@ -613,6 +614,7 @@ fn unreachable_hub_keeps_daemon_status_responsive_while_tick_is_in_flight() -> T
     )?;
 
     let mut cfg = DaemonConfig::new(qz_home.clone());
+    cfg.witness_mode = quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: blackhole_url.clone(),
         hub_ca_file: None,
@@ -1363,6 +1365,7 @@ fn channel_send_under_partition_local_queues_outbox_and_refuses_public_send() ->
     )?;
 
     let mut cfg = DaemonConfig::new(qz_home.clone());
+    cfg.witness_mode = quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub;
     cfg.fabric = Some(DaemonFabricConfig {
         hub_url: blackhole_url.clone(),
         hub_ca_file: None,
@@ -1462,6 +1465,7 @@ fn qz_env(
             "QUETZALCOATL_DAEMON_BIN",
             env!("CARGO_BIN_EXE_quetzalcoatld"),
         )
+        .env("QUETZALCOATL_LEASE_WITNESS", "legacy-hub")
         .env("QUETZALCOATL_FABRIC_HUB_URL", &hub.https_url)
         .env("QUETZALCOATL_FABRIC_HUB_CA_FILE", ca_pem)
         .env("QUETZALCOATL_FABRIC_QAD_PORT", hub.qad_port.to_string())
@@ -1573,6 +1577,7 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
                 "QUETZALCOATL_DAEMON_BIN",
                 env!("CARGO_BIN_EXE_quetzalcoatld"),
             )
+            .env("QUETZALCOATL_LEASE_WITNESS", "legacy-hub")
             .env("QUETZALCOATL_FABRIC_HUB_URL", &hub_url)
             .env("QUETZALCOATL_FABRIC_HUB_CA_FILE", &join_ca)
             .env("QUETZALCOATL_FABRIC_QAD_PORT", qad.to_string())

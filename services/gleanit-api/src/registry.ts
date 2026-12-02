@@ -175,6 +175,6 @@ export class DeviceRegistry {
       return error("lease held", 409);
     const next = { device_id, witness_epoch: expected_witness + 1, expires_at };
     await store.put(leaseKey, next);
-    return json({ ...next, tip, freshness: "witness_local_only" });
+    return json({ ...next, tip, witness_at: now, freshness: "witness_local_only" });
   }
 }

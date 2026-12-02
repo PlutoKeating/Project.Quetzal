@@ -65,6 +65,13 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 租约体为 `{device_id,tip,expected_witness,expires_at,signature}`。活跃设备签署 UTF-8 `gleanit/lease/v1:<sub_hash>:<agent>:<device_id>:<tip>:<expected_witness>:<expires_at>`（相同编码规则，毫秒 Unix 时间）。每次成功连同续租都推进围栏值；旧值重放、过时头、未核验者、过期或超出 30 秒的请求均不授权。旧租约有效期未结束前不把它让给其他设备。成功响应是当前 DO 的 `witness_local_only`，不证明全球最新，也不授予数据面访问权。
 
+### Daemon 元数据客户端（待集中验收）
+
+1. 在设备上独立确认 `sub_hash`、Agent UUID、根公钥和最近可信检查点。在显式设置 `QUETZALCOATL_HOME` 后，使用 `quetzalcoatl-registry-pin --confirm-out-of-band SUB_SHA256 AGENT_UUID ROOT_HEX HEIGHT TIP_HEX` 将公开材料首次插入本地 `fabric/registry-trust.sqlite3`。全新 Agent 的起点是 `0` 和 64 个 `0`；已有设备使用已保存或带外确认的检查点。不要用服务器刚给出的根或快照来重建丢失的信任材料。此命令不联网、不读私钥、不覆盖旧行。保护本地数据库及备份：它防网络回放，无法检测整台主机连同数据库一起回滚。
+2. 向 `fabric/registry.token` 提供本产品具备 `gleanit.devices.read`、`gleanit.devices.write` 的访问令牌（Unix 0600），设置 `QUETZALCOATL_REGISTRY_SUB_HASH` 与 `QUETZALCOATL_LEASE_WITNESS=registry`，启动 daemon。令牌只读入本机客户端，向固定的 GleanIt HTTPS origin 发送，无重定向；令牌更新后重启。启动时另核对本机主权根，未配置锚、无令牌、设备不匹配或不可用均无见证租约。
+3. 每次取得/续租都拉取有界分页（每页最多 64 条、此版每个快照最多 4096 条），按保留的检查点重放双签名链，核对本设备 Ed25519 与 X-Wing 公钥摘要。事务比较并更新本地最高检查点后才签署请求；看到本机被撤销时也保留该检查点。无有效回执不显示持有者；过期按墙钟及本机单调时钟检查，不提前释放或经 Hub 移交。`qz nodes --json` 与 `qz status --json` 中 `registry_witness_local_only` 只说明持有见证租约，不说明传输已启用。无确认时为 `registry_unverified`。
+4. 未选择模式或值未知时不启动网络见证。仅 `QUETZALCOATL_LEASE_WITNESS=legacy-hub` 允许使用原 Hub 配置与会话；隔离旧环境，不与 registry 同时启用。Registry 客户端使用独立心跳，仅发送 GET 名册与 POST 设备签名证明，绝不调用旧数据同步心跳。此接线不以元数据回执打开 Packfile、Outbox 重放或 DirectIp 数据路径。
+
 ## 绑定与资源
 
 | 名称 | 值 |
@@ -84,8 +91,8 @@ Worker Secret，用于提高发布代理的 GitHub API 限额，不写进仓库�
 
 以下计划要求**尚未实现**，由后续切片处理：
 
-- 真机根锚录入/保存与恢复演练，daemon 对接检查点持久化、设备间同步、吊销广播与数据路径门控。
-- 将 daemon 的现有 Hub 租约读写者切换到本见证，及消费者实际执行围栏；双写不可启用。
+- 真机根锚录入与恢复演练、设备间同步、吊销广播与数据路径门控。
+- 新元数据客户端与 DirectIp/Outbox 消费者联合执行围栏，以及生产单写者切换演练；双写不可启用。
 - P2P 发现/信令：候选端点、NAT 类型、心跳、打洞协同。
 - X-Wing 公钥与完整 `DevicePublicRecord`；当前只登记 Ed25519 公钥。
 - 设备公钥轮换/重配对：普通更新不能换钥；需要显式的撤销 + 新登记流程，本切片未提供。
