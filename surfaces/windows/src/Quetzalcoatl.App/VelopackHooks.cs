@@ -17,114 +17,156 @@ internal static class VelopackHooks
         "--veloapp-obsolete",
     ];
 
-    private const int HookTimeoutMs = 25_000;
+    private const int InstallHookTimeoutMs = 25_000;
+    private const int UpdateHookTimeoutMs = 10_000;
     private const int OutputDrainMs = 2_000;
 
     public static bool TryRun(string[] args, out int exitCode)
     {
         exitCode = 0;
-        var isHook = false;
+        string? hook = null;
         foreach (var arg in args)
         {
             if (Array.IndexOf(HookFlags, arg) >= 0)
             {
-                isHook = true;
+                hook = arg;
                 break;
             }
         }
-        if (!isHook)
+        if (hook is null)
         {
             return false;
         }
+        var timeoutMs = hook is "--veloapp-updated" or "--veloapp-obsolete"
+            ? UpdateHookTimeoutMs
+            : InstallHookTimeoutMs;
 
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var logDir = Path.Combine(localAppData, "GleanIt", "logs");
-        Directory.CreateDirectory(logDir);
-        var logPath = Path.Combine(logDir, "velopack-hook.log");
-        using var log = new StreamWriter(logPath, append: true) { AutoFlush = true };
-        log.WriteLine($"[{DateTimeOffset.UtcNow:O}] velopack hook {string.Join(' ', args)}");
-
-        var qz = Path.Combine(AppContext.BaseDirectory, "qz.exe");
-        if (!File.Exists(qz))
-        {
-            log.WriteLine($"missing qz.exe: {qz}");
-            exitCode = 1;
-            return true;
-        }
-
-        var startInfo = new ProcessStartInfo(qz)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var arg in args)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
-
+        var log = TryOpenLog();
         try
         {
-            using var process = Process.Start(startInfo);
-            if (process is null)
+            Log(log, $"[{DateTimeOffset.UtcNow:O}] velopack hook {string.Join(' ', args)}");
+
+            var qz = Path.Combine(AppContext.BaseDirectory, "qz.exe");
+            if (!File.Exists(qz))
             {
-                log.WriteLine("Process.Start returned null");
+                Log(log, $"missing qz.exe: {qz}");
                 exitCode = 1;
                 return true;
             }
 
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            var exited = process.WaitForExit(HookTimeoutMs);
-            if (!exited)
+            var startInfo = new ProcessStartInfo(qz)
             {
-                log.WriteLine($"qz.exe exceeded {HookTimeoutMs}ms; killing process tree");
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException)
-                {
-                    log.WriteLine($"could not kill qz.exe cleanly: {e.Message}");
-                }
-                process.WaitForExit(OutputDrainMs);
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var arg in args)
+            {
+                startInfo.ArgumentList.Add(arg);
             }
 
             try
             {
-                Task.WaitAll([stdout, stderr], TimeSpan.FromMilliseconds(OutputDrainMs));
-            }
-            catch (AggregateException e)
-            {
-                log.WriteLine($"output drain failed: {e.Message}");
-            }
-            if (stdout.IsCompletedSuccessfully)
-            {
-                log.Write(stdout.Result);
-            }
-            else
-            {
-                log.WriteLine("<stdout not drained>");
-            }
-            if (stderr.IsCompletedSuccessfully)
-            {
-                log.Write(stderr.Result);
-            }
-            else
-            {
-                log.WriteLine("<stderr not drained>");
-            }
+                using var process = Process.Start(startInfo);
+                if (process is null)
+                {
+                    Log(log, "Process.Start returned null");
+                    exitCode = 1;
+                    return true;
+                }
 
-            exitCode = exited ? process.ExitCode : 1;
-            log.WriteLine($"qz.exe exit {exitCode}");
-            return true;
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                var exited = process.WaitForExit(timeoutMs);
+                if (!exited)
+                {
+                    Log(log, $"qz.exe exceeded {timeoutMs}ms; killing process tree");
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException)
+                    {
+                        Log(log, $"could not kill qz.exe cleanly: {e.Message}");
+                    }
+                    process.WaitForExit(OutputDrainMs);
+                }
+
+                try
+                {
+                    Task.WaitAll([stdout, stderr], TimeSpan.FromMilliseconds(OutputDrainMs));
+                }
+                catch (AggregateException e)
+                {
+                    Log(log, $"output drain failed: {e.Message}");
+                }
+                if (stdout.IsCompletedSuccessfully)
+                {
+                    Log(log, stdout.Result);
+                }
+                else
+                {
+                    Log(log, "<stdout not drained>");
+                }
+                if (stderr.IsCompletedSuccessfully)
+                {
+                    Log(log, stderr.Result);
+                }
+                else
+                {
+                    Log(log, "<stderr not drained>");
+                }
+
+                exitCode = exited ? process.ExitCode : 1;
+                Log(log, $"qz.exe exit {exitCode}");
+                return true;
+            }
+            catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+            {
+                Log(log, $"could not start qz.exe: {e.Message}");
+                exitCode = 1;
+                return true;
+            }
         }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+        finally
         {
-            log.WriteLine($"could not start qz.exe: {e.Message}");
-            exitCode = 1;
-            return true;
+            try
+            {
+                log?.Dispose();
+            }
+            catch (Exception)
+            {
+                // 日志只是诊断辅助；关闭失败不能改变钩子的退出码。
+            }
+        }
+    }
+
+    /// <summary>日志是诊断辅助：LOCALAPPDATA 不可用或不可写时必须继续转发 qz。</summary>
+    private static StreamWriter? TryOpenLog()
+    {
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var logDir = Path.Combine(localAppData, "GleanIt", "logs");
+            Directory.CreateDirectory(logDir);
+            return new StreamWriter(Path.Combine(logDir, "velopack-hook.log"), append: true) { AutoFlush = true };
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static void Log(StreamWriter? log, string message)
+    {
+        try
+        {
+            log?.WriteLine(message);
+        }
+        catch (Exception)
+        {
+            // 写日志失败不能让安装/卸载钩子失败。
         }
     }
 }

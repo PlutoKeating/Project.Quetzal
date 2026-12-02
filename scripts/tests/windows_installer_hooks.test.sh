@@ -35,8 +35,9 @@ PROGRAM_CODE=$(strip_comments "$PROGRAM")
 HOOKS_CODE=$(strip_comments "$HOOKS")
 APP_CODE=$(strip_comments "$APP")
 QZ_CODE=$(strip_comments "$QZ")
+CSPROJ_CODE=$(perl -0pe 's{<!--.*?-->}{}gs' "$CSPROJ")
 
-grep -q 'DISABLE_XAML_GENERATED_MAIN' "$CSPROJ" || fail "csproj does not disable the generated WinUI Main"
+grep -q 'DISABLE_XAML_GENERATED_MAIN' <<<"$CSPROJ_CODE" || fail "csproj does not disable the generated WinUI Main"
 grep -q 'VelopackHooks.TryRun' <<<"$PROGRAM_CODE" || fail "Program.Main does not try the Velopack hook"
 grep -q 'Application.Start' <<<"$PROGRAM_CODE" || fail "Program.Main does not start WinUI"
 grep -q 'new App()' <<<"$PROGRAM_CODE" || fail "Program.Main does not create App"
@@ -60,7 +61,9 @@ fi
 grep -q 'qz.exe' <<<"$HOOKS_CODE" || fail "the shell does not forward to a sibling qz.exe"
 grep -q 'LocalApplicationData' <<<"$HOOKS_CODE" || fail "hook log is not under LOCALAPPDATA"
 grep -q 'velopack-hook.log' <<<"$HOOKS_CODE" || fail "hook log filename is missing"
-grep -q '25_000' <<<"$HOOKS_CODE" || fail "hook wait is not bounded to 25s"
+grep -q 'TryOpenLog' <<<"$HOOKS_CODE" || fail "hook log is not best-effort"
+grep -q '25_000' <<<"$HOOKS_CODE" || fail "install/uninstall wait is not bounded to 25s"
+grep -q '10_000' <<<"$HOOKS_CODE" || fail "updated/obsolete wait is not bounded to 10s"
 grep -q 'process.Kill' <<<"$HOOKS_CODE" || fail "hook does not kill qz.exe on timeout"
 grep -q 'process.WaitForExit' <<<"$HOOKS_CODE" || fail "hook does not wait for qz.exe"
 
@@ -71,9 +74,18 @@ grep -q -- '--packAuthors GleanIt' "$WORKFLOW" || fail "Velopack packAuthors is 
 
 grep -q 'QUETZALCOATL_HOME' "$WORKFLOW" || fail "CI does not isolate the install home"
 grep -q 'install/receipt.json' "$WORKFLOW" || fail "CI does not assert the qz install receipt"
-grep -q 'schtasks /Query /TN "Quetzalcoatl Daemon"' "$WORKFLOW" || fail "CI does not assert the daemon logon task"
+grep -F 'rm -f "$hook_log"' "$WORKFLOW" >/dev/null || fail "CI does not clear the stale hook log"
+[ "$(grep -c 'MSYS_NO_PATHCONV=1 schtasks /Query /TN "Quetzalcoatl Daemon"' "$WORKFLOW")" -eq 2 ] \
+  || fail "schtasks must use MSYS_NO_PATHCONV=1 in both install and uninstall checks"
+if grep -qE '^[[:space:]]*schtasks /Query' "$WORKFLOW"; then
+  fail "bare schtasks /Query still relies on MSYS path rewriting"
+fi
 grep -q -- '--veloapp-uninstall' "$WORKFLOW" || fail "CI does not exercise the uninstall hook"
 grep -q 'velopack-hook.log' "$WORKFLOW" || fail "CI does not assert the hook log"
+grep -q '"online": false' "$WORKFLOW" || fail "CI does not assert the daemon actually stopped"
+if grep -q '"online": true' "$WORKFLOW"; then
+  fail "CI still checks the nonexistent online=true field"
+fi
 
 [ "$(grep -cE '^[[:space:]]*rc=\$\?' "$WORKFLOW")" -eq 2 ] || fail "silent Setup exit codes are not captured"
 [ "$(grep -c 'exit "\$rc"' "$WORKFLOW")" -eq 2 ] || fail "silent Setup failures do not fail CI"
