@@ -91,7 +91,15 @@ pub struct MergeResult {
     pub added_leaves: Vec<GraphNode>,
     pub deduplicated_leaves: Vec<GraphNode>,
     pub added_edges: usize,
+    pub added_edge_keys: Vec<String>,
     pub queued_reembed_ids: Vec<NodeId>,
+}
+
+/// SayIt v2.1 快照顶层 `meta` 中与消费方判定向量同源有关的字段。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SayItSnapshotMeta {
+    pub emb_model_id: String,
+    pub emb_dim: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +108,13 @@ pub struct SayItSessionRecord {
     pub slice_id: String,
     pub session_id: String,
     pub snapshot_sha256: String,
+    #[serde(default)]
+    pub change_rev: u64,
+    #[serde(default)]
+    pub compiled_at_ms: Option<u64>,
     pub exclusive_node_ids: Vec<NodeId>,
+    #[serde(default)]
+    pub exclusive_edge_keys: Vec<String>,
     pub ingested_at_ms: u64,
 }
 
@@ -110,8 +124,133 @@ pub struct SayItIngestContext {
     pub slice_id: String,
     pub session_id: String,
     pub snapshot_sha256: String,
+    pub change_rev: u64,
+    pub compiled_at_ms: Option<u64>,
     pub now_ms: u64,
     pub merge_options: MergeOptions,
+}
+
+const SAYIT_HANDOFF_VERSION: &str = "2.1";
+const SAYIT_SOURCE_META_KEY: &str = "qz_sayit_source";
+const SAYIT_KNOWN_ROLES: [&str; 13] = [
+    "project",
+    "record",
+    "section",
+    "topic",
+    "thought",
+    "fact",
+    "dilemma",
+    "question",
+    "todo",
+    "deadline",
+    "event",
+    "requirement",
+    "atom",
+];
+
+fn sayit_snapshot_error(detail: String) -> quetzalcoatl_types::QuetzalcoatlError {
+    quetzalcoatl_types::QuetzalcoatlError::SerializationError {
+        detail: format!("EWAVE_SAYIT_SNAPSHOT: {detail}"),
+    }
+}
+
+/// 校验 SayIt v2.1 结构快照的准入条件；任何一项不符都拒绝，且不触碰目标图。
+pub fn validate_sayit_snapshot(
+    snapshot: &EwaveSnapshot,
+    expected_session_id: &str,
+) -> Result<SayItSnapshotMeta> {
+    if snapshot.format != "ewave" {
+        return Err(sayit_snapshot_error(format!(
+            "不支持的快照格式 format={}",
+            snapshot.format
+        )));
+    }
+    if snapshot.version != 1 && snapshot.version != 2 {
+        return Err(sayit_snapshot_error(format!(
+            "不支持的快照版本 version={}",
+            snapshot.version
+        )));
+    }
+    let meta = snapshot
+        .meta
+        .as_ref()
+        .ok_or_else(|| sayit_snapshot_error(String::from("缺少顶层 meta")))?;
+
+    let handoff_version = meta
+        .get("handoff_version")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| sayit_snapshot_error(String::from("meta.handoff_version 必须为字符串")))?;
+    if handoff_version != SAYIT_HANDOFF_VERSION {
+        return Err(sayit_snapshot_error(format!(
+            "仅接受 handoff_version={SAYIT_HANDOFF_VERSION}，实际 {handoff_version}"
+        )));
+    }
+
+    let emb_model_id = meta
+        .get("emb_model_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| sayit_snapshot_error(String::from("meta.emb_model_id 必须为非空字符串")))?;
+    let emb_dim_u64 = meta
+        .get("emb_dim")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| sayit_snapshot_error(String::from("meta.emb_dim 必须为正整数")))?;
+    if emb_dim_u64 == 0 {
+        return Err(sayit_snapshot_error(String::from(
+            "meta.emb_dim 必须大于 0",
+        )));
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let emb_dim = emb_dim_u64 as usize;
+
+    let mut record_count = 0usize;
+    let mut seen_ids = BTreeSet::new();
+    for node in &snapshot.nodes {
+        if !seen_ids.insert(node.id.as_str()) {
+            return Err(sayit_snapshot_error(format!("重复节点 ID {}", node.id)));
+        }
+        if node.kind == NodeKind::Root {
+            continue;
+        }
+        let data = node
+            .data
+            .as_object()
+            .ok_or_else(|| sayit_snapshot_error(format!("节点 {} 缺少 data 对象", node.id)))?;
+        let role = data
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| sayit_snapshot_error(format!("节点 {} 缺少 data.role", node.id)))?;
+        if !SAYIT_KNOWN_ROLES.contains(&role) {
+            return Err(sayit_snapshot_error(format!(
+                "节点 {} 的 role={role} 不在已知范围",
+                node.id
+            )));
+        }
+        if role == "record" {
+            record_count += 1;
+        }
+        let session = data
+            .get("sessionId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| sayit_snapshot_error(format!("节点 {} 缺少 data.sessionId", node.id)))?;
+        if session != expected_session_id {
+            return Err(sayit_snapshot_error(format!(
+                "节点 {} 属于会话 {session}，期望 {expected_session_id}",
+                node.id
+            )));
+        }
+    }
+
+    if record_count != 1 {
+        return Err(sayit_snapshot_error(format!(
+            "快照必须恰好包含一个 record 节点，实际 {record_count}"
+        )));
+    }
+
+    Ok(SayItSnapshotMeta {
+        emb_model_id: String::from(emb_model_id),
+        emb_dim,
+    })
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -134,6 +273,24 @@ fn extract_node_role(node: &GraphNode) -> Option<&str> {
         .and_then(|obj| obj.get("role"))
         .and_then(serde_json::Value::as_str)
         .or_else(|| node.meta.get("role").and_then(serde_json::Value::as_str))
+}
+
+fn extract_node_session(node: &GraphNode) -> Option<&str> {
+    node.data
+        .as_object()
+        .and_then(|obj| obj.get("sessionId"))
+        .and_then(serde_json::Value::as_str)
+}
+
+/// 记录与篇章按会话划分来源；项目分支允许跨会话共享，不做会话隔离。
+fn branches_share_source_scope(src: &GraphNode, tgt: &GraphNode) -> bool {
+    if !matches!(extract_node_role(src), Some("record" | "section")) {
+        return true;
+    }
+    match (extract_node_session(src), extract_node_session(tgt)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
 }
 
 fn branches_role_compatible(src: &GraphNode, tgt: &GraphNode, tgt_root_id: &str) -> bool {
@@ -269,7 +426,7 @@ impl SerpentineGraph {
         let target_nodes: Vec<&GraphNode> = self
             .all(options.filter.as_ref())
             .into_iter()
-            .filter(|n| n.kind != NodeKind::Root)
+            .filter(|n| n.kind != NodeKind::Root && n.is_valid())
             .collect();
 
         let mut base_sem: BTreeMap<(String, String), f64> = BTreeMap::new();
@@ -503,6 +660,7 @@ impl SerpentineGraph {
         let mut deduplicated_leaves = Vec::new();
         let mut queued_reembed_ids = Vec::new();
         let mut added_edges = 0usize;
+        let mut added_edge_keys: Vec<String> = Vec::new();
 
         let pair_by_source: BTreeMap<NodeId, &AlignmentPair> = alignment
             .pairs
@@ -540,7 +698,9 @@ impl SerpentineGraph {
                 for cid in &mp.children {
                     if let Some(cand) = self.nodes.get(cid)
                         && cand.kind == NodeKind::Branch
+                        && cand.is_valid()
                         && branches_role_compatible(src_branch, cand, &self.root_id)
+                        && branches_share_source_scope(src_branch, cand)
                         && normalize_nfkc_lower_trim(cand.label.as_deref().unwrap_or(""))
                             == src_norm_label
                     {
@@ -555,7 +715,9 @@ impl SerpentineGraph {
                 && aligned.score >= options.branch_threshold
                 && let Some(cand) = self.nodes.get(&aligned.target_id)
                 && cand.kind == NodeKind::Branch
+                && cand.is_valid()
                 && branches_role_compatible(src_branch, cand, &self.root_id)
+                && branches_share_source_scope(src_branch, cand)
                 && self.lock_mode(&cand.id) != Some(LockMode::ReadOnly)
             {
                 matched_target_id = Some(cand.id.clone());
@@ -615,6 +777,7 @@ impl SerpentineGraph {
                     self.pending_reembed.push(cid.clone());
                     queued_reembed_ids.push(cid.clone());
                 }
+                added_edge_keys.push(format!("hierarchy:{mapped_parent_id}>{cid}"));
                 node_map.insert(src_branch.id.clone(), cid);
                 added_branches.push(created);
                 added_edges += 1;
@@ -722,6 +885,7 @@ impl SerpentineGraph {
                         ..ObserveOptions::default()
                     },
                 )?;
+                added_edge_keys.push(format!("hierarchy:{}>{}", obs.parent.id, obs.node.id));
                 node_map.insert(src_leaf.id.clone(), obs.node.id.clone());
                 added_leaves.push(obs.node);
                 added_edges += 1;
@@ -772,6 +936,7 @@ impl SerpentineGraph {
                 self.pending_reembed.push(cid.clone());
                 queued_reembed_ids.push(cid.clone());
             }
+            added_edge_keys.push(format!("hierarchy:{mapped_parent_id}>{cid}"));
             node_map.insert(src_leaf.id.clone(), cid);
             added_leaves.push(created);
             added_edges += 1;
@@ -810,6 +975,7 @@ impl SerpentineGraph {
                 edge.relation.clone(),
                 edge.meta.clone(),
             )?;
+            added_edge_keys.push(format!("hierarchy:{pid}>{cid}"));
             added_edges += 1;
         }
 
@@ -829,6 +995,7 @@ impl SerpentineGraph {
             let key = format!("link:{fid}>{tid}");
             if !self.edges.contains_key(&key) {
                 added_edges += 1;
+                added_edge_keys.push(key.clone());
             }
             let now = self.tick_now();
             self.edges.insert(
@@ -863,85 +1030,174 @@ impl SerpentineGraph {
             added_leaves,
             deduplicated_leaves,
             added_edges,
+            added_edge_keys,
             queued_reembed_ids,
         })
     }
 
+    /// 移除上一版来源独占边：逻辑边与次级多父边删除；主归属层级边作为墓碑拓扑保留。
+    fn remove_sayit_exclusive_edges(&mut self, keys: &[String]) -> Result<()> {
+        let mut changed = false;
+        for key in keys {
+            let Some(edge) = self.edges.get(key).cloned() else {
+                continue;
+            };
+            if self.lock_mode(&edge.from).is_some() || self.lock_mode(&edge.to).is_some() {
+                continue;
+            }
+            match edge.kind {
+                EdgeKind::Link => {
+                    self.edges.remove(key);
+                    if let Some(from) = self.nodes.get_mut(&edge.from) {
+                        from.remove_out_link(&edge.to);
+                    }
+                    if let Some(to) = self.nodes.get_mut(&edge.to) {
+                        to.remove_in_link(&edge.from);
+                    }
+                    changed = true;
+                }
+                EdgeKind::Hierarchy => {
+                    let is_primary = self
+                        .nodes
+                        .get(&edge.to)
+                        .and_then(|node| node.primary_parent.as_deref())
+                        == Some(edge.from.as_str());
+                    if is_primary {
+                        continue;
+                    }
+                    if self.detach_internal(&edge.to, &edge.from, true, false)? {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.rebuild()?;
+        }
+        Ok(())
+    }
+
+    /// 双时态失效上一版来源独占节点；仍被共享或锁定的分支保持有效。
+    fn invalidate_sayit_exclusive_nodes(
+        &mut self,
+        existing: &SayItSessionRecord,
+        at_ms: u64,
+    ) -> Result<Vec<NodeId>> {
+        let mut invalidated = Vec::new();
+
+        for old_id in &existing.exclusive_node_ids {
+            if let Some(node) = self.nodes.get(old_id)
+                && node.kind == NodeKind::Leaf
+                && node.is_valid()
+                && self.lock_mode(old_id).is_none()
+            {
+                self.invalidate(old_id, at_ms)?;
+                invalidated.push(old_id.clone());
+            }
+        }
+
+        let mut branch_candidates: Vec<(NodeId, usize)> = existing
+            .exclusive_node_ids
+            .iter()
+            .filter_map(|id| {
+                let node = self.nodes.get(id)?;
+                if node.kind == NodeKind::Branch && node.is_valid() {
+                    Some((id.clone(), self.path(id).map_or(0, |p| p.len())))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        branch_candidates.sort_by(|(a, da), (b, db)| db.cmp(da).then_with(|| cmp_utf16(a, b)));
+
+        for (bid, _) in branch_candidates {
+            let has_active_child = self.nodes.get(&bid).is_some_and(|branch| {
+                branch
+                    .children
+                    .iter()
+                    .any(|cid| self.nodes.get(cid).is_some_and(GraphNode::is_valid))
+            });
+            if !has_active_child && self.lock_mode(&bid).is_none() {
+                self.invalidate(&bid, at_ms)?;
+                invalidated.push(bid);
+            }
+        }
+
+        Ok(invalidated)
+    }
+
+    fn tag_sayit_source(&mut self, merge_res: &MergeResult, source: &serde_json::Value) {
+        for id in merge_res
+            .added_branches
+            .iter()
+            .map(|node| &node.id)
+            .chain(merge_res.added_leaves.iter().map(|node| &node.id))
+        {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.meta
+                    .insert(String::from(SAYIT_SOURCE_META_KEY), source.clone());
+            }
+        }
+        for key in &merge_res.added_edge_keys {
+            if let Some(edge) = self.edges.get_mut(key) {
+                edge.meta
+                    .insert(String::from(SAYIT_SOURCE_META_KEY), source.clone());
+            }
+        }
+    }
+
     /// 吸纳 `SayIt`（`sayit-handoff.md` v2.1）子树快照（防坑规范 #11 ①②③④）：
+    /// - 先校验快照准入，拒绝时不改图；
     /// - 同一 `(sayit_user_hash, slice_id, session_id, snapshot_sha256)` 严格幂等无操作；
-    /// - 同 `sessionId` 因用户改归属重编译产生新 `snapshot_sha256` 时，先双时态 `invalidate()` 旧版独占节点再合并新版。
+    /// - 同 `sessionId` 因用户改归属重编译产生新 `snapshot_sha256` 时，先移除旧版独占边、双时态失效旧版独占节点，再合并新版；
+    /// - 合入在副本上进行，前后 `verify_strict()`，任何失败都不提交。
     pub fn ingest_sayit_subtree(
         &mut self,
         snapshot: EwaveSnapshot,
         ctx: SayItIngestContext,
     ) -> Result<SayItIngestResult> {
+        let _meta = validate_sayit_snapshot(&snapshot, &ctx.session_id)?;
+        self.verify_strict()?;
+
         let record_key = (
             ctx.sayit_user_hash.clone(),
             ctx.slice_id.clone(),
             ctx.session_id.clone(),
         );
-        let mut invalidated_node_ids = Vec::new();
-        let is_refile;
-
-        if let Some(existing) = self.sayit_records.get(&record_key).cloned() {
-            if existing.snapshot_sha256 == ctx.snapshot_sha256 && existing.slice_id == ctx.slice_id
-            {
-                return Ok(SayItIngestResult {
-                    status: SayItIngestStatus::DuplicateNoOp,
-                    invalidated_node_ids: Vec::new(),
-                    merge_result: None,
-                });
-            }
-            is_refile = true;
-            let exclusive_set: BTreeSet<NodeId> =
-                existing.exclusive_node_ids.iter().cloned().collect();
-
-            // 1) 先使旧版独占叶节点双时态失效
-            for old_id in &existing.exclusive_node_ids {
-                if let Some(node) = self.nodes.get(old_id)
-                    && node.kind == NodeKind::Leaf
-                    && node.is_valid()
-                    && self.lock_mode(old_id).is_none()
-                {
-                    let _ = self.invalidate(old_id, ctx.now_ms)?;
-                    invalidated_node_ids.push(old_id.clone());
-                }
-            }
-            // 2) 再自底向上使无其他活跃子节点的旧独占分支失效（绝不误伤已被共享的项目分支）
-            let mut branch_candidates: Vec<(NodeId, usize)> = existing
-                .exclusive_node_ids
-                .iter()
-                .filter_map(|id| {
-                    let n = self.nodes.get(id)?;
-                    if n.kind == NodeKind::Branch && n.is_valid() {
-                        let depth = self.path(id).map_or(0, |p| p.len());
-                        Some((id.clone(), depth))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            branch_candidates.sort_by(|(a, da), (b, db)| db.cmp(da).then_with(|| cmp_utf16(a, b)));
-
-            for (bid, _) in branch_candidates {
-                let has_external_active_child = self.nodes.get(&bid).is_some_and(|b| {
-                    b.children.iter().any(|cid| {
-                        self.nodes
-                            .get(cid)
-                            .is_some_and(|c| c.is_valid() && !exclusive_set.contains(cid))
-                    })
-                });
-                if !has_external_active_child && self.lock_mode(&bid).is_none() {
-                    let _ = self.invalidate(&bid, ctx.now_ms)?;
-                    invalidated_node_ids.push(bid);
-                }
-            }
-        } else {
-            is_refile = false;
+        if let Some(existing) = self.sayit_records.get(&record_key)
+            && existing.snapshot_sha256 == ctx.snapshot_sha256
+        {
+            return Ok(SayItIngestResult {
+                status: SayItIngestStatus::DuplicateNoOp,
+                invalidated_node_ids: Vec::new(),
+                merge_result: None,
+            });
         }
 
         let incoming = Self::from_snapshot(snapshot)?;
-        let merge_res = self.merge(&incoming, ctx.merge_options)?;
+        let source_meta = serde_json::json!({
+            "user_hash": ctx.sayit_user_hash.as_str(),
+            "slice_id": ctx.slice_id.as_str(),
+            "session_id": ctx.session_id.as_str(),
+            "snapshot_sha256": ctx.snapshot_sha256.as_str(),
+            "change_rev": ctx.change_rev,
+        });
+
+        let mut staged = self.clone();
+        let (is_refile, invalidated_node_ids) =
+            if let Some(existing) = staged.sayit_records.get(&record_key).cloned() {
+                staged.remove_sayit_exclusive_edges(&existing.exclusive_edge_keys)?;
+                let invalidated = staged.invalidate_sayit_exclusive_nodes(&existing, ctx.now_ms)?;
+                (true, invalidated)
+            } else {
+                (false, Vec::new())
+            };
+
+        // 来源投影必须按来源独占条目叶子，禁止与图中他来源的同文叶子去重合并。
+        let mut merge_options = ctx.merge_options.clone();
+        merge_options.deduplicate = false;
+        let merge_res = staged.merge(&incoming, merge_options)?;
+        staged.tag_sayit_source(&merge_res, &source_meta);
 
         let mut new_exclusive_ids: Vec<NodeId> = Vec::new();
         for leaf in &merge_res.added_leaves {
@@ -950,18 +1206,25 @@ impl SerpentineGraph {
         for branch in &merge_res.added_branches {
             new_exclusive_ids.push(branch.id.clone());
         }
+        let new_exclusive_edge_keys = merge_res.added_edge_keys.clone();
 
-        self.sayit_records.insert(
+        staged.sayit_records.insert(
             record_key,
             SayItSessionRecord {
                 sayit_user_hash: ctx.sayit_user_hash,
                 slice_id: ctx.slice_id,
                 session_id: ctx.session_id,
                 snapshot_sha256: ctx.snapshot_sha256,
+                change_rev: ctx.change_rev,
+                compiled_at_ms: ctx.compiled_at_ms,
                 exclusive_node_ids: new_exclusive_ids,
+                exclusive_edge_keys: new_exclusive_edge_keys,
                 ingested_at_ms: ctx.now_ms,
             },
         );
+
+        staged.verify_strict()?;
+        *self = staged;
 
         let status = if is_refile {
             SayItIngestStatus::RefiledUpdated

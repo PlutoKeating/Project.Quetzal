@@ -609,11 +609,20 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
         embedding: Some(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ..BranchOptions::default()
     })?;
+    let f_rec = foreign_sub.add_branch(BranchOptions {
+        id: Some(String::from("s_rec")),
+        label: Some(String::from("架构演进记录")),
+        text: Some(String::from("一次架构演进讨论")),
+        parent: Some(f_proj.id.clone()),
+        data: Some(serde_json::json!({ "role": "record", "sessionId": "ses_01" })),
+        embedding: Some(vec![0.95, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ..BranchOptions::default()
+    })?;
     let f_sec_same_name = foreign_sub.add_branch(BranchOptions {
         id: Some(String::from("s_sec")),
         label: Some(String::from("架构演进")),
         text: Some(String::from("第一节：架构演进细节")),
-        parent: Some(f_proj.id.clone()),
+        parent: Some(f_rec.id.clone()),
         data: Some(serde_json::json!({ "role": "section", "sessionId": "ses_01" })),
         embedding: Some(vec![0.9, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ..BranchOptions::default()
@@ -636,6 +645,7 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
         serde_json::json!("sayit-foreign-8d-v1"),
     );
     snap_meta.insert(String::from("emb_dim"), serde_json::json!(8));
+    snap_meta.insert(String::from("handoff_version"), serde_json::json!("2.1"));
     foreign_snap.meta = Some(snap_meta.clone());
 
     // 防坑 #11 ① 在线模式：异源 8 维快照合入 64 维主图时不报 EWAVE_DIMENSION，自动用主图 64 维嵌入器重算
@@ -648,6 +658,8 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
             slice_id: String::from("2026-W47"),
             session_id: String::from("ses_01"),
             snapshot_sha256: String::from("sha256_v1_initial"),
+            change_rev: 100,
+            compiled_at_ms: Some(1_795_500_000_000),
             now_ms: 1_795_500_000_000,
             merge_options: MergeOptions::default(),
         },
@@ -691,6 +703,8 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
             slice_id: String::from("2026-W47"),
             session_id: String::from("ses_01"),
             snapshot_sha256: String::from("sha256_v1_initial"),
+            change_rev: 100,
+            compiled_at_ms: Some(1_795_500_000_000),
             now_ms: 1_795_500_001_000,
             merge_options: MergeOptions::default(),
         },
@@ -719,12 +733,21 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
         embedding: Some(vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ..BranchOptions::default()
     })?;
+    let r_rec = refiled_sub.add_branch(BranchOptions {
+        id: Some(String::from("s_rec_health")),
+        label: Some(String::from("作息记录")),
+        text: Some(String::from("一晚的作息")),
+        parent: Some(r_proj.id.clone()),
+        data: Some(serde_json::json!({ "role": "record", "sessionId": "ses_01" })),
+        embedding: Some(vec![0.0, 0.95, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ..BranchOptions::default()
+    })?;
     refiled_sub.add(
         serde_json::json!({ "role": "todo", "sessionId": "ses_01" }),
         ObserveOptions {
             id: Some(String::from("s_leaf_refiled")),
             text: Some(String::from("每晚十一点前入睡恢复精力")),
-            parent: Some(r_proj.id.clone()),
+            parent: Some(r_rec.id.clone()),
             embedding: Some(vec![0.0, 0.9, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0]),
             ..ObserveOptions::default()
         },
@@ -739,6 +762,8 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
             slice_id: String::from("2026-W47"),
             session_id: String::from("ses_01"),
             snapshot_sha256: String::from("sha256_v2_refiled"),
+            change_rev: 101,
+            compiled_at_ms: Some(1_795_500_050_000),
             now_ms: 1_795_500_050_000,
             merge_options: MergeOptions::default(),
         },
@@ -782,6 +807,18 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
         .get("s_proj_health")
         .ok_or("缺少 s_proj_health 映射")?
         .clone();
+    let health_rec_id = merge_v2
+        .node_map
+        .get("s_rec_health")
+        .ok_or("缺少 s_rec_health 映射")?
+        .clone();
+    assert_eq!(
+        spine_graph
+            .get(&health_rec_id)
+            .and_then(|n| n.primary_parent.as_deref()),
+        Some(health_proj_id.as_str()),
+        "记录分支必须挂在重编译后的新项目下"
+    );
     let refiled_leaf_id = merge_v2
         .node_map
         .get("s_leaf_refiled")
@@ -806,7 +843,7 @@ fn sayit_pitfall_11_foreign_emb_reembed_offline_fallback_role_granularity_and_re
         spine_graph
             .get(&refiled_leaf_id)
             .map(|n| n.primary_parent.as_deref()),
-        Some(Some(health_proj_id.as_str()))
+        Some(Some(health_rec_id.as_str()))
     );
     assert_eq!(spine_graph.verify(), Vec::<String>::new());
 
@@ -934,12 +971,21 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
         embedding: Some(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ..BranchOptions::default()
     })?;
+    let p1_rec = sub_v1.add_branch(BranchOptions {
+        id: Some(String::from("p_alpha_rec")),
+        label: Some(String::from("Alpha记录")),
+        text: Some(String::from("Alpha记录说明")),
+        parent: Some(p1.id),
+        data: Some(serde_json::json!({ "role": "record", "sessionId": "ses_rt" })),
+        embedding: Some(vec![0.95, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ..BranchOptions::default()
+    })?;
     sub_v1.add(
         serde_json::json!({ "role": "fact", "sessionId": "ses_rt" }),
         ObserveOptions {
             id: Some(String::from("leaf_rt_v1")),
             text: Some(String::from("持久化前首次归档条目")),
-            parent: Some(p1.id),
+            parent: Some(p1_rec.id),
             embedding: Some(vec![0.9, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             ..ObserveOptions::default()
         },
@@ -951,6 +997,7 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
         serde_json::json!("foreign-8d"),
     );
     fmeta.insert(String::from("emb_dim"), serde_json::json!(8));
+    fmeta.insert(String::from("handoff_version"), serde_json::json!("2.1"));
     snap_v1.meta = Some(fmeta.clone());
 
     let ing_v1 = main_graph.ingest_sayit_subtree(
@@ -960,6 +1007,8 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
             slice_id: String::from("2026-W48"),
             session_id: String::from("ses_rt"),
             snapshot_sha256: String::from("sha_rt_v1"),
+            change_rev: 200,
+            compiled_at_ms: Some(1_795_600_000_000),
             now_ms: 1_795_600_000_000,
             merge_options: MergeOptions::default(),
         },
@@ -995,6 +1044,8 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
             slice_id: String::from("2026-W48"),
             session_id: String::from("ses_rt"),
             snapshot_sha256: String::from("sha_rt_v1"),
+            change_rev: 200,
+            compiled_at_ms: Some(1_795_600_000_000),
             now_ms: 1_795_600_010_000,
             merge_options: MergeOptions::default(),
         },
@@ -1015,12 +1066,21 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
         embedding: Some(vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         ..BranchOptions::default()
     })?;
+    let p2_rec = sub_v2.add_branch(BranchOptions {
+        id: Some(String::from("p_beta_rec")),
+        label: Some(String::from("Beta记录")),
+        text: Some(String::from("Beta记录说明")),
+        parent: Some(p2.id),
+        data: Some(serde_json::json!({ "role": "record", "sessionId": "ses_rt" })),
+        embedding: Some(vec![0.0, 0.95, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ..BranchOptions::default()
+    })?;
     sub_v2.add(
         serde_json::json!({ "role": "fact", "sessionId": "ses_rt" }),
         ObserveOptions {
             id: Some(String::from("leaf_rt_v2")),
             text: Some(String::from("持久化恢复后改归属的新条目")),
-            parent: Some(p2.id),
+            parent: Some(p2_rec.id),
             embedding: Some(vec![0.0, 0.9, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0]),
             ..ObserveOptions::default()
         },
@@ -1035,6 +1095,8 @@ fn regression_important_2_sayit_ledger_and_pending_reembed_survive_json_v2_round
             slice_id: String::from("2026-W48"),
             session_id: String::from("ses_rt"),
             snapshot_sha256: String::from("sha_rt_v2"),
+            change_rev: 201,
+            compiled_at_ms: Some(1_795_600_020_000),
             now_ms: 1_795_600_020_000,
             merge_options: MergeOptions::default(),
         },

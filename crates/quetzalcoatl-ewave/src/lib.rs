@@ -13,7 +13,8 @@ pub mod recall;
 
 pub use align::{
     AlignOptions, AlignmentPair, AlignmentResult, MergeOptions, MergeResult, SayItIngestContext,
-    SayItIngestResult, SayItIngestStatus, SayItSessionRecord,
+    SayItIngestResult, SayItIngestStatus, SayItSessionRecord, SayItSnapshotMeta,
+    validate_sayit_snapshot,
 };
 pub use arbiter::{
     ArbiterBatchReport, ArbiterMode, ConscienceArbiter, Proposal, ProposalEvaluation,
