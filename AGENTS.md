@@ -4,7 +4,7 @@
 
 ## 这个仓库是什么
 
-Quetzalcoatl（`qz`）：把 Agent 的人格、价值、关系与记忆存成一份带权威等级并签名的数据，跟着你的设备走，接进你已经在用的宿主。
+GleanIt（内部运行时与版本代号 Quetzalcoatl，CLI `qz`）：把 Agent 的人格、价值、关系与记忆存成一份带权威等级并签名的数据，跟着你的设备走，接进你已经在用的宿主。
 
 ## 命令
 
@@ -44,7 +44,7 @@ Quetzalcoatl（`qz`）：把 Agent 的人格、价值、关系与记忆存成一
 
 - 验证机是 Linux（CI 用 `ubuntu-26.04`）：GTK4 >= 4.14、libadwaita >= 1.9、`xvfb` 缺一不可；`cargo test --workspace` 覆盖 `surfaces/linux`，要套 `xvfb-run`。
 - 提交前四道门禁全过：`cargo deny`（`deny.toml` 阻断 GPL/AGPL 进 `Apache-2.0` 工作区）、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test --workspace`。
-- 品牌：只有 CLI 二进制简写 `qz`，其余二进制、服务、环境变量与 crate 一律全拼 `quetzalcoatl-*`。
+- 品牌：公开产品名 `GleanIt`；`Quetzalcoatl` 是内部运行时与版本代号。只有 CLI 二进制简写 `qz`，其余二进制、服务、环境变量与 crate 一律全拼 `quetzalcoatl-*`。
 - 不做自己的对话客户端（000 号铁律）：自有界面只看和签，`quetzalcoatld` 自身不调模型。
 - 运行态数据只写 `QUETZALCOATL_HOME`；仓库零密钥、零真实个人记忆样本。
 - 提交信息用中文写真实意图，禁 `Co-Authored-By` 等 AI 署名；收尾 `git status -s` 不留未跟踪文件。
@@ -56,7 +56,7 @@ Quetzalcoatl（`qz`）：把 Agent 的人格、价值、关系与记忆存成一
 
 ---
 
-# AGENTS.md — Quetzalcoatl (`qz`) V2 工程与协作宪章
+# AGENTS.md — GleanIt（内部运行时 Quetzalcoatl，`qz`）V2 工程与协作宪章
 
 本文件约束所有参与 `Quetzalcoatl`（原 V1 归档于 `v1-legacy` 分支与 `v1-final` 标签）开发、重构、测试、文档与交付工作的 AI Agent 与工程师。任何代码变更落地前，必须严格遵守本宪章的全部条款。
 
@@ -85,7 +85,8 @@ Quetzalcoatl（`qz`）：把 Agent 的人格、价值、关系与记忆存成一
 
 ## 2. 品牌、命名与家目录硬约束
 
-- **产品品牌全称**：**`Quetzalcoatl`**（羽蛇神）。严禁在 V2 新代码中继续沿用旧名 `Quetzal`（`qz import-v1` 历史单向迁移模块除外）。
+- **公开品牌**：**`GleanIt`**。`Quetzalcoatl`（羽蛇神）是内部运行时与版本代号，不再作为对外产品名；历史文档、协议标识与既有部署名保持原样。
+- **兼容白名单**：`qz`、`quetzalcoatl-*` crate 与二进制、`quetzalcoatld`、`quetzalcoatl-hub`、`quetzalcoatl-sandbox-exec`、`QUETZALCOATL_HOME`、家目录 `~/.quetzalcoatl` 与历史协议标识按兼容规则保留，不在品牌迁移中机械改名。严禁在 V2 新代码中继续沿用旧名 `Quetzal`（`qz import-v1` 历史单向迁移模块除外）。
 - **唯一简写规则**：**仅终端 CLI 可执行文件简写为 `qz`**。其余所有二进制、服务、环境变量、配置目录与代码包名一律采用全拼：
   - 本机后台守护进程：`quetzalcoatld`
   - 零算力零知识引导服：`quetzalcoatl-hub`

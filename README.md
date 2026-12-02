@@ -1,11 +1,14 @@
-# Quetzalcoatl（羽蛇神）
+# GleanIt
 
 **你的 Agent 的海：一份只属于你、跟着你的设备走的人格与记忆。**
 
-Quetzalcoatl 不是聊天应用，也不是又一个 agent 框架。它把一个 Agent 的人格、价值、关系与记忆
+GleanIt 不是聊天应用，也不是又一个 agent 框架。它把一个 Agent 的人格、价值、关系与记忆
 存成一份带权威等级并签名的数据；在你已经在用的宿主（Claude Code、Codex、OpenCode 等）每次调用
 模型之前把它送进去，调用之后把输出当作信号、经独立审查才写回。对话和推理循环永远是宿主的。
 数据以单写者签名的 HLC 事件脊柱保存，端到端加密后才能离开设备，不托管给任何中心服务。
+
+公开产品名是 GleanIt；Quetzalcoatl（羽蛇神）保留为内部运行时与版本代号，仓库、crate、`qz`、
+服务与环境变量沿用既有的 `quetzalcoatl-*` 标识。
 
 逐场景的需求与现状以 [docs/USER_SCENARIOS.md](docs/USER_SCENARIOS.md) 为准；当前执行计划是
 `.opencode/plans/2026-11-28-quetzalcoatl-host-native-plan.md`。

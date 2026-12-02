@@ -1,7 +1,10 @@
-# Quetzalcoatl V2 架构
+# GleanIt V2 架构
 
 本文只描述当前仓库里真实存在的 crate、文件与协议，并说明它们之间的不变量。第一性原理蓝图见
 [docs/V2_GOAL.html](V2_GOAL.html)；逐行协议见 [docs/PROTOCOL.md](PROTOCOL.md)。
+
+GleanIt 是公开产品名；Quetzalcoatl 是内部运行时与版本代号，文中 crate、二进制、环境变量与协议标识
+沿用 `quetzalcoatl-*`，不随品牌迁移改名。
 
 > **2.0.0 GA（2026-11-30）**：项目已住进宿主。本文描述当前真实存在的 crate、端点与数据流；
 > 旧对话端、语音门、三档密度、UniFFI/WASM 客户端与未接入能力包已从源码和发布面移除。
