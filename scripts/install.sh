@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GleanIt one-line installer for Linux.
 #
-#   curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- [options]
+#   bash scripts/install.sh [options]  (new release API must be live before publishing /install)
 #
 # The release signature is the root of trust: SHA256SUMS is signed with Ed25519
 # (SHA256SUMS.sig, base64) and the public key is embedded below, so a compromised
@@ -9,17 +9,18 @@
 # downloads or executes unsigned code.
 #
 # Options (also accepted as environment variables):
-#   --version X.Y.Z        QUETZALCOATL_VERSION      version to install (default: latest signed release)
+#   --version X.Y.Z        QUETZALCOATL_VERSION      exact pin, also authorizes downgrade
+#   --channel stable|preview                         default: stable with same-arch preview backfill
 #   --prefix DIR           QUETZALCOATL_PREFIX       install prefix (default: ~/.local); binaries go to DIR/bin
 #   --no-desktop           QUETZALCOATL_NO_DESKTOP=1 do not write the desktop entry
-#   --cn | --no-cn         QUETZALCOATL_CN=1|0       prefer this site's mirror over GitHub (default: GitHub first)
+#   --cn | --no-cn | --mirror                        legacy flags; always the official origin
 #   --uninstall [--purge]  remove the service, the binaries and the state dir;
 #                          --purge also removes QUETZALCOATL_HOME (spine, memory, settings)
 #   --print-platform       print "<os> <arch>" and exit (used by CI matrix checks)
 #   --help
 #
 # Environment knobs used by tests and packagers:
-#   QZ_RELEASE_BASE        whitespace-separated release bases to try, e.g. "http://127.0.0.1:8000/v1.0.0"
+#   QZ_RELEASE_BASE        local signing/CI fixture only: one http://127.0.0.1:PORT[/dir], requires a pin
 #   QZ_TEST_RELEASE_PUBKEY raw-32-byte Ed25519 public key (base64url) replacing the embedded one
 #   QZ_VERIFIER            auto (default) | openssl | perl
 #   QZ_SKIP_SERVICE=1      write the unit but do not call systemctl
@@ -32,8 +33,8 @@
 set -u
 set -o pipefail
 
-REPO="PlutoKeating/Project.Quetzal"
-SITE="${QZ_SITE:-https://quetzal.plutokeating.beer}"
+SITE="https://gleanit.plutokeating.beer"
+RELEASE_API="$SITE/api/distribution/v1"
 BRAND="quetzalcoatl"
 # Ed25519, raw 32 bytes, base64url. Same key as the release workflow secret
 # RELEASE_SIGNING_KEY. Rotating the key means updating this file and the docs
@@ -43,7 +44,9 @@ RELEASE_PUBKEY="QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8"
 OS=""
 ARCH=""
 ASSET=""
-VERSION=""
+VERSION=${QUETZALCOATL_VERSION:-}
+CHANNEL=stable
+PINNED=0
 TAG=""
 PREFIX=""
 QZ_HOME=""
@@ -52,7 +55,6 @@ LOG=""
 MODE="install"
 PURGE=0
 NO_DESKTOP=0
-CN=0
 PRINT_PLATFORM=0
 ROLLED_BACK=0
 PURGE_TARGET=""
@@ -82,6 +84,7 @@ advise_missing() { # what apt-pkg dnf-pkg pacman-pkg apk-pkg brew-pkg
 }
 
 require_tools() {
+  have flock || die 'flock (util-linux) is required to serialize installs into this prefix'
   if ! have curl && ! have wget; then
     advise_missing "curl or wget" curl curl curl curl curl
     die "cannot download the release without curl or wget"
@@ -107,11 +110,12 @@ trap cleanup EXIT
 
 usage() {
   cat <<'USAGE'
-Usage: curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- [options]
-  --version X.Y.Z        install this version (default: latest signed release)
+Usage: bash install.sh [options]
+  --version [v]X.Y.Z     exact pin (includes prereleases); permits an explicit downgrade
+  --channel CHANNEL      stable (default) or preview; never substitutes for a pin
   --prefix DIR           install prefix, binaries land in DIR/bin (default: ~/.local)
   --no-desktop           do not write a desktop entry
-  --cn | --no-cn         prefer this site's mirror over GitHub (default: GitHub first)
+  --cn | --no-cn | --mirror   compatibility flags; same official source
   --uninstall [--purge]  remove service and binaries; --purge also removes QUETZALCOATL_HOME
   --print-platform       print "<os> <arch>" and exit
   --help                 this text
@@ -122,26 +126,33 @@ USAGE
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
-      --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=$2; shift 2 ;;
+      --version) [ $# -ge 2 ] && [ -n "$2" ] || die "--version needs a value"; VERSION=$2; shift 2 ;;
+      --version=) die "--version needs a value" ;;
       --version=*) VERSION=${1#*=}; shift ;;
+      --channel) [ $# -ge 2 ] || die "--channel needs a value"; CHANNEL=$2; shift 2 ;;
+      --channel=*) CHANNEL=${1#*=}; shift ;;
       --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift 2 ;;
       --prefix=*) PREFIX=${1#*=}; shift ;;
       --uninstall) MODE=uninstall; shift ;;
       --purge) PURGE=1; shift ;;
       --no-desktop) NO_DESKTOP=1; shift ;;
-      --cn) CN=1; shift ;;
-      --no-cn) CN=0; shift ;;
+      --cn|--no-cn) shift ;;
+      --mirror|--mirror=*)
+        # Older clients may name the current or former official host. Never use it as a URL.
+        local mirror=''
+        if [[ $1 = --mirror=* ]]; then mirror=${1#*=}
+        elif [ $# -ge 2 ] && [[ $2 != -* ]]; then mirror=$2; shift; fi
+        case "${mirror%/}" in ''|"$SITE"|https://quetzal.plutokeating.beer) : ;; *) die 'custom --mirror URL is not supported' ;; esac
+        shift ;;
       --print-platform) PRINT_PLATFORM=1; shift ;;
       --help|-h) usage; exit 0 ;;
       *) die "unknown option: $1 (see --help)" ;;
     esac
   done
-  [ -n "${QUETZALCOATL_VERSION:-}" ] && VERSION=$QUETZALCOATL_VERSION
+  case "$CHANNEL" in stable|preview) : ;; *) die "unknown channel: $CHANNEL" ;; esac
   [ -n "${QUETZALCOATL_PREFIX:-}" ] && PREFIX=$QUETZALCOATL_PREFIX
   [ -n "${QZ_PREFIX:-}" ] && PREFIX=$QZ_PREFIX
   [ "${QUETZALCOATL_NO_DESKTOP:-0}" = 1 ] && NO_DESKTOP=1
-  [ "${QUETZALCOATL_CN:-}" = 1 ] && CN=1
-  [ "${QUETZALCOATL_CN:-}" = 0 ] && CN=0
 }
 
 # ---------------------------------------------------------------- platform
@@ -156,7 +167,7 @@ detect_platform() {
   case "$arch" in
     x86_64|amd64|x64) ARCH=x64 ;;
     arm64|aarch64) ARCH=arm64 ;;
-    *) die "no official builds for CPU architecture: $arch (build from source: https://github.com/$REPO)" ;;
+    *) die "no official builds for CPU architecture: $arch" ;;
   esac
 }
 
@@ -174,46 +185,47 @@ resolve_paths() {
 }
 
 # ---------------------------------------------------------------- network
-fetch_text() { # url [timeout]
-  local url=$1 t=${2:-10}
-  if have curl; then curl -fsSL -m "$t" "$url" 2>>"${LOG:-/dev/null}"
-  elif have wget; then wget -q -T "$t" -O - "$url" 2>>"${LOG:-/dev/null}"
-  else return 1; fi
-}
 fetch_file() { # url dest [timeout]
-  local url=$1 dest=$2 t=${3:-300}
-  if have curl; then curl -fsSL -m "$t" -o "$dest" "$url" 2>>"${LOG:-/dev/null}"
-  elif have wget; then wget -q -T "$t" -O "$dest" "$url" 2>>"${LOG:-/dev/null}"
+  local url=$1 dest=$2 t=${3:-300} status line
+  if have curl; then
+    status=$(curl -q -fsS -m "$t" -w '%{http_code}' -o "$dest" "$url" 2>>"$LOG") && [ "$status" = 200 ]
+  elif have wget; then
+    # wget exits zero on 206. Inspect the final response's actual status line (not
+    # arbitrary header fields or a diagnostic log), then copy its body byte-for-byte.
+    # A retry could append a 206 body under the saved headers of an interrupted 200.
+    wget --no-config --tries=1 --max-redirect=0 --save-headers -q -T "$t" -O "$TMP/http-response" "$url" 2>>"$LOG" || return 1
+    {
+      IFS= read -r line && [[ ${line%$'\r'} =~ ^HTTP/[0-9.]+[[:blank:]]+200([[:blank:]]|$) ]] || return 1
+      while IFS= read -r line; do
+        if [[ -z ${line%$'\r'} ]]; then cat >"$dest"; return; fi
+      done
+      return 1
+    } <"$TMP/http-response"
   else return 1; fi
 }
 # The release archive is tens of megabytes. A fixed wall-clock cap fails slow but
 # healthy links (tens of KB/s is common behind some networks), so give up only when
 # the transfer stalls, and resume what already arrived on the next attempt.
 fetch_large() { # url dest
-  local url=$1 dest=$2 try rc
+  local url=$1 dest=$2 try rc status
   for try in 1 2 3 4 5 6; do
     if have curl; then
-      curl -fsSL -C - --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
-        -o "$dest" "$url" 2>>"${LOG:-/dev/null}" && return 0
+      status=$(curl -q -fsS -C - --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
+        -w '%{http_code}' -o "$dest" "$url" 2>>"$LOG")
       rc=$?
+      if [ "$rc" = 0 ]; then [[ "$status" = 200 || "$status" = 206 ]]; return; fi
       # 33: the source ignores byte ranges; 36: the partial file cannot be resumed.
       if [ "$rc" = 33 ] || [ "$rc" = 36 ]; then rm -f "$dest"; fi
       # 22: an HTTP error (404 and the like) will not get better by retrying.
       [ "$rc" = 22 ] && return 1
     elif have wget; then
-      wget -q -c -T 60 -O "$dest" "$url" 2>>"${LOG:-/dev/null}" && return 0
+      wget --no-config --max-redirect=0 -q -c -T 60 -O "$dest" "$url" 2>>"$LOG" && return 0
     else
       return 1
     fi
     note "download interrupted, resuming (attempt $((try + 1)))"
   done
   return 1
-}
-fetch_ok() { # url [timeout]
-  local url=$1 t=${2:-6}
-  if have curl; then curl -fsSL -m "$t" -o /dev/null "$url" 2>/dev/null
-  elif have wget; then wget -q -T "$t" -O /dev/null "$url" 2>/dev/null
-  else return 1; fi
 }
 
 sha256_of() { # file -> lowercase hex on stdout, non-zero when no tool is available
@@ -223,38 +235,69 @@ sha256_of() { # file -> lowercase hex on stdout, non-zero when no tool is availa
   else return 1; fi
 }
 
-resolve_version() {
-  [ -n "$VERSION" ] && return 0
-  local body tag site_tag="" github_tag=""
-  # 官网边缘缓存可能长期落后。两个来源都读，选版本更高的；绝不因官网命中旧缓存而降级。
-  for url in "$SITE/api/releases/latest" "https://api.github.com/repos/$REPO/releases/latest"; do
-    body=$(fetch_text "$url" 20) || continue
-    tag=$(printf '%s' "$body" | tr ',' '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    case "$url" in
-      "$SITE"*) site_tag=$tag ;;
-      *) github_tag=$tag ;;
-    esac
-  done
-  [ -n "$site_tag" ] && [ -n "$github_tag" ] && {
-    local newer
-    newer=$(printf '%s\n%s\n' "${site_tag#v}" "${github_tag#v}" | sort -V | tail -n 1)
-    if [ "$newer" = "${github_tag#v}" ]; then VERSION=${github_tag#v}; else VERSION=${site_tag#v}; fi
-    return 0
-  }
-  if [ -n "$github_tag" ]; then VERSION=${github_tag#v}; return 0; fi
-  if [ -n "$site_tag" ]; then VERSION=${site_tag#v}; return 0; fi
-  die "could not determine the latest version; pass --version X.Y.Z"
+valid_version() {
+  local LC_ALL=C n='(0|[1-9][0-9]*)' id='(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)'
+  [[ $1 =~ ^$n\.$n\.$n(-$id(\.$id)*)?$ ]]
 }
 
-release_bases() {
-  if [ -n "${QZ_RELEASE_BASE:-}" ]; then printf '%s\n' ${QZ_RELEASE_BASE}; return 0; fi
-  local github="https://github.com/$REPO/releases/download/$TAG"
-  local site="$SITE/dl/$TAG"
-  # 默认先 GitHub（海外通常更快）；--cn 把本站/自定义镜像放到第一位（大陆网络更稳）。
-  if [ "$CN" = 1 ]; then
-    printf '%s\n%s\n' "${QZ_CN_MIRROR:-$site}" "$github"
-  else
-    printf '%s\n%s\n' "$github" "$site"
+channel_head() { # checked wire record, not an executable URL (see docs/RELEASE.md)
+  local channel=$1 file="$TMP/head" tag
+  fetch_file "$RELEASE_API/channels/$channel/$OS-$ARCH" "$file" 20 || die "could not read $channel index for $OS-$ARCH"
+  read -r _ _ _ tag <"$file" || die "incomplete $channel index"
+  printf 'v1 %s %s-%s %s\n' "$channel" "$OS" "$ARCH" "$tag" | cmp -s - "$file" || die "invalid $channel index"
+  if [ "$tag" = none ]; then VERSION=''; return; fi
+  [[ $tag = v* ]] && valid_version "${tag#v}" || die "invalid indexed version"
+  VERSION=${tag#v}
+}
+
+resolve_version() {
+  if [ -n "${QZ_RELEASE_BASE:-}" ]; then
+    [[ $QZ_RELEASE_BASE =~ ^http://127\.0\.0\.1:[0-9]+(/[A-Za-z0-9._-]+)*$ && -n $VERSION ]] || die 'QZ_RELEASE_BASE requires a single pinned loopback fixture'
+  elif [ -n "${QZ_TEST_RELEASE_PUBKEY:-}" ]; then
+    die 'a test key requires a pinned loopback fixture'
+  fi
+  if [ -n "$VERSION" ]; then
+    VERSION=${VERSION#v}; valid_version "$VERSION" || die 'invalid version pin'; PINNED=1; return
+  fi
+  channel_head "$CHANNEL"
+  if [ -z "$VERSION" ] && [ "$CHANNEL" = stable ]; then
+    channel_head preview
+    [ -z "$VERSION" ] || warn "no stable package for $OS-$ARCH; selecting preview v$VERSION"
+  fi
+  [ -n "$VERSION" ] || die "no package for $CHANNEL on $OS-$ARCH"
+}
+
+# SemVer precedence: numeric components compare by length then bytes, release > prerelease.
+version_is_older() {
+  local LC_ALL=C a=$1 b=$2 i x y
+  local -a left right
+  IFS=. read -ra left <<< "${a%%-*}"; IFS=. read -ra right <<< "${b%%-*}"
+  for i in 0 1 2; do
+    x=${left[i]}; y=${right[i]}; [ "$x" = "$y" ] && continue
+    if [ ${#x} != ${#y} ]; then [ ${#x} -lt ${#y} ]; else [[ $x < $y ]]; fi; return
+  done
+  [[ $a = *-* ]] || return 1; [[ $b = *-* ]] || return 0
+  IFS=. read -ra left <<< "${a#*-}"; IFS=. read -ra right <<< "${b#*-}"
+  for ((i=0; i<${#left[@]} && i<${#right[@]}; i++)); do
+    x=${left[i]}; y=${right[i]}; [ "$x" = "$y" ] && continue
+    if [[ $x =~ ^[0-9]+$ ]]; then
+      [[ $y =~ ^[0-9]+$ ]] || return 0
+      if [ ${#x} != ${#y} ]; then [ ${#x} -lt ${#y} ]; return; fi
+    elif [[ $y =~ ^[0-9]+$ ]]; then return 1; fi
+    [[ $x < $y ]]; return
+  done
+  [ ${#left[@]} -lt ${#right[@]} ]
+}
+
+guard_downgrade() {
+  local current banner
+  if [ "$PINNED" = 0 ] && [ -e "$PREFIX/bin/qz" ]; then
+    current=$(cat "$STATE_DIR/installed-version" 2>/dev/null) && valid_version "$current" || die 'installed version unknown; use --version to replace explicitly'
+    # Receipts in older installations are shared across --prefix values. Check the target
+    # itself before trusting the receipt; never let an older prefix authorize a downgrade.
+    banner=$(timeout 5 unshare --user --map-current-user --net -- "$PREFIX/bin/qz" --version 2>>"$LOG") &&
+      version_banner_matches "$current" "$banner" || die 'cannot confirm installed version for this prefix; use --version to replace explicitly'
+    if version_is_older "$VERSION" "$current"; then die "keeping installed v$current; use --version $VERSION to downgrade explicitly"; fi
   fi
 }
 
@@ -447,42 +490,22 @@ verify_signature() { # sums sig
 
 sums_hash() { # sums asset tag -> hex, fails when the commit line or the asset is missing
   awk -v asset="$2" -v tag="$3" '
-    $1 == "commit" { if (length($2) == 40 && $2 ~ /^[0-9a-f]+$/ && $3 == tag) found = 1; next }
-    $2 == asset && length($1) == 64 && $1 ~ /^[0-9a-f]+$/ { print $1; hit = 1 }
-    END { if (!found || !hit) exit 1 }' "$1"
+    $1 == "commit" { commits++; if (NF == 3 && length($2) == 40 && $2 ~ /^[0-9a-f]+$/ && $3 == tag) found = 1; next }
+    $2 == asset { hits++; if (NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-f]+$/) hash=$1 }
+    END { if (commits != 1 || !found || hits != 1 || !hash) exit 1; print hash }' "$1"
 }
 
 # ---------------------------------------------------------------- download + verify
 fetch_release() {
-  local base expected got
-  for base in $(release_bases); do
-    note "source: $base"
-    rm -f "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" "$TMP/$ASSET"
-    if ! fetch_file "$base/SHA256SUMS" "$TMP/SHA256SUMS" 60 || ! fetch_file "$base/SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" 60; then
-      warn "could not download the signed manifest from $base"
-      continue
-    fi
-    if ! verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"; then
-      warn "SHA256SUMS signature verification failed for $base"
-      continue
-    fi
-    if ! expected=$(sums_hash "$TMP/SHA256SUMS" "$ASSET" "$TAG"); then
-      warn "$base/SHA256SUMS has no signed entry for $ASSET at $TAG"
-      continue
-    fi
-    if ! fetch_large "$base/$ASSET" "$TMP/$ASSET"; then
-      warn "could not download $ASSET from $base"
-      continue
-    fi
-    got=$(sha256_of "$TMP/$ASSET") || die "no sha256 tool (sha256sum / shasum / openssl)"
-    if [ "$got" != "$expected" ]; then
-      warn "$ASSET sha256 mismatch (got $got, signed $expected)"
-      continue
-    fi
-    say "  signature and sha256 verified: $ASSET"
-    return 0
-  done
-  return 1
+  local base=${QZ_RELEASE_BASE:-$RELEASE_API/releases/$TAG} expected got
+  note "source: $base"
+  fetch_file "$base/SHA256SUMS" "$TMP/SHA256SUMS" 60 && fetch_file "$base/SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" 60 || die "could not download the signed manifest for $TAG"
+  verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" || die "SHA256SUMS signature verification failed for $TAG"
+  expected=$(sums_hash "$TMP/SHA256SUMS" "$ASSET" "$TAG") || die "no unique signed entry for $ASSET at $TAG"
+  fetch_large "$base/$ASSET" "$TMP/$ASSET" || die "could not download $ASSET"
+  got=$(sha256_of "$TMP/$ASSET") || die "could not compute sha256"
+  [ "$got" = "$expected" ] || die "$ASSET sha256 mismatch"
+  say "  signature and sha256 verified: $ASSET"
 }
 
 # ---------------------------------------------------------------- install
@@ -625,6 +648,12 @@ write_desktop_entry() {
   say "  desktop entry: $app"
 }
 
+version_banner_matches() {
+  local esc
+  esc=$(printf '%s' "$1" | sed 's/[.]/\\./g')
+  grep -Eq "(^|[^0-9A-Za-z.+-])v?${esc}([^0-9A-Za-z.+-]|$)" <<< "$2"
+}
+
 health_check() {
   local out rc pid watcher
   [ -x "$PREFIX/bin/qz" ] || return 1
@@ -640,39 +669,26 @@ health_check() {
   [ $rc -eq 0 ] || return 1
   # 精确版本令牌：允许 `qz 2.0.0` / `qz (GleanIt CLI) 2.0.0` / `v2.0.0`，
   # 但 `2.0.0-alpha.1` 不得冒充 `2.0.0`（发布 tag 与二进制必须完全一致）。
-  local esc
-  esc=$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')
-  grep -Eq "(^|[^0-9A-Za-z.+-])v?${esc}([^0-9A-Za-z.+-]|$)" "$out" || return 1
-  return 0
+  version_banner_matches "$VERSION" "$(cat "$out")"
 }
 
-# Attach to the hosts already on this machine (Claude Code). Installing IS attaching: there is
-# no "installed but not in use yet" state. A missing or signed-out host is not an install
-# failure - the user gets one line telling them what to run later.
+# Host CLIs may consult registries even for a local install. Never run that optional
+# step with Internet access, including when unprivileged namespaces are disabled.
 ATTACHED=0
 connect_hosts() {
   if [ "${QZ_SKIP_CONNECT:-0}" = 1 ]; then
     note "QZ_SKIP_CONNECT=1: not attaching to hosts"
     return 0
   fi
-  if QUETZALCOATL_HOME="$QZ_HOME" "$PREFIX/bin/qz" connect >>"$LOG" 2>&1; then
+  if have unshare && QUETZALCOATL_HOME="$QZ_HOME" unshare --user --map-current-user --net -- "$PREFIX/bin/qz" connect >>"$LOG" 2>&1; then
     ATTACHED=1
   fi
   return 0
 }
 
 do_install() {
-  VERSION=${VERSION#v}
-  case "$VERSION" in
-    *[!0-9A-Za-z.-]*|"") die "invalid version: $VERSION" ;;
-  esac
-  case "$VERSION" in
-    [0-9]*) : ;;
-    *) die "invalid version: $VERSION" ;;
-  esac
   TAG="v$VERSION"
   ASSET="$BRAND-$VERSION-$OS-$ARCH.tar.gz"
-  require_tools
 
   say ""
   say "GleanIt installer"
@@ -682,22 +698,25 @@ do_install() {
   say "  home     $QZ_HOME"
   say ""
 
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/quetzalcoatl.XXXXXX") || die "could not create a temp dir"
-  LOG="$TMP/install.log"
-
   say "Downloading the signed release"
-  fetch_release || die "no trusted source could provide $ASSET"
+  fetch_release
   say ""
 
   mkdir -p "$TMP/stage" || die "could not create $TMP/stage"
   tar -xzf "$TMP/$ASSET" -C "$TMP/stage" >>"$LOG" 2>&1 || die "could not extract $ASSET"
   [ -f "$TMP/stage/bin/qz" ] || die "unexpected archive layout: bin/qz missing"
 
+  # The optimistic pre-download check can be stale. Lock the prefix directory's
+  # inode (also shared by path aliases); never unlink a lock another process awaits.
+  mkdir -p "$PREFIX" || die "could not create $PREFIX"
+  exec 9<"$PREFIX" || die "could not open $PREFIX for locking"
+  flock -x 9 || die "could not lock $PREFIX"
+  guard_downgrade 9<&-
   local fresh=1
   if [ -d "$PREFIX/bin" ] && [ -n "$(ls -A "$PREFIX/bin" 2>/dev/null)" ]; then fresh=0; fi
   backup_current
   install_binaries "$TMP/stage"
-  if ! health_check; then
+  if ! health_check 9<&-; then
     if [ -d "$STATE_DIR/backup/bin" ]; then
       warn "the new version did not pass its health check; rolling back"
       restore_backup || die "health check failed and the rollback failed too; your previous binaries were not replaced safely"
@@ -713,7 +732,8 @@ do_install() {
 
   mkdir -p "$STATE_DIR" || die "could not create $STATE_DIR"
   mkdir -p "$QZ_HOME" 2>/dev/null && chmod 700 "$QZ_HOME" 2>/dev/null || true
-  printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version"
+  printf '%s\n' "$VERSION" >"$STATE_DIR/installed-version" || die 'could not record installed version'
+  exec 9<&-
   write_service_linux
   write_desktop_entry
   connect_hosts
@@ -725,10 +745,10 @@ do_install() {
     *) say "Add $PREFIX/bin to PATH." ;;
   esac
   if [ "$ATTACHED" = 1 ]; then
-    say "Attached to the hosts on this machine (Claude Code, Codex, OpenCode, DeepSeek Harness). Open one as you always do: he is there."
+    say "Ran offline host attachment. Check each host with: qz doctor"
     say "  detach any time: qz connect --undo"
   else
-    say "No host attached yet. Install and sign in to Claude Code, Codex, OpenCode or DeepSeek Harness, then run: qz connect"
+    say "No host attached yet. To attach separately (host tools may use the network), run: qz connect"
   fi
   say "Start the daemon if it is not running: qz up      Check every step: qz doctor"
   say "Docs: $SITE/docs/start/install"
@@ -814,7 +834,11 @@ main() {
     do_uninstall
     return 0
   fi
+  require_tools
+  TMP=$(mktemp -d "${TMPDIR:-/tmp}/quetzalcoatl.XXXXXX") || die "could not create a temp dir"
+  LOG="$TMP/install.log"
   resolve_version
+  guard_downgrade
   do_install
 }
 

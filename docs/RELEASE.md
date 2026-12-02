@@ -65,8 +65,7 @@ git push origin v2.0.0                       # 需维护者显式授权
 ```
 
 - `push` tag `v*`：构建 + 签名 + 创建 GitHub Release + 上传资产。版本含 `-`（如
-  `v2.0.0-alpha.1`）时自动以 `--prerelease` 创建，并且 `/api/releases/latest` 仍可解析到它
-  （见第 7 节的官网选择规则）。
+  `v2.0.0-alpha.1`）时自动以 `--prerelease` 创建。单独创建 GitHub Release 不会改变正式域 R2 槽位。
 - `workflow_dispatch`（输入 `version`，例如 `2.0.0`）：同一套构建与签名，**不创建 Release**，
   资产以 `release-bundle` workflow artifact 形式保留 30 天，用于演练。
 - 演练同样需要 `RELEASE_SIGNING_KEY`；没有 Secret 时 `sign` job 会以明确错误失败，
@@ -100,8 +99,7 @@ git push origin v2.0.0                       # 需维护者显式授权
 - **Web 资产是治理面**：`quetzalcoatl-<version>-web.tar.gz` 是守护进程同源托管的治理面静态资源（`qz open` 打开）。
 - **不发布 npm**：`release.yml` 只把 dsh 适配包打成 `quetzalcoatl-<version>-dsh-bundle.tgz`
   挂在 Release；npm 发布需要凭据，未包含在流水线里。
-  官网 Worker 的 npm 版本封顶在「包不存在」时视为**无上限**（`capReleases` 收到空版本即原样
-  返回），不会因为 npm 缺失而隐藏 GitHub 上已签名的版本。
+  正式域读取发行不查询 npm，也不使用 npm 版本封顶。
 
 ### Linux 桌面包的安装方式
 
@@ -116,18 +114,60 @@ quetzalcoatl-desktop --self-test --demo-rows   # 无头自检；正常启动直�
 
 ### 官网 `/api/releases/latest` 的选择规则
 
-Worker 与下载页共用 `website/shared/releases.ts`：只有同时满足
-① 至少一个资产名以 `quetzalcoatl-` 开头（本产品品牌，排除同仓库 V1 的 `v1.11.0`）
-② 带 `SHA256SUMS` + `SHA256SUMS.sig` 的发布才会出现。`pickLatest` 优先最新正式版；
-没有任何正式版时回退到最新预发布版并在 JSON/页面标注 `prerelease: true`。
-因此 `v2.0.0-alpha.1` 在首个稳定版之前也可被 `scripts/install.sh` 的默认 latest 安装。
+`gleanit-api` 从私有 `RELEASES` 桶的 `channels.json` 取 stable，槽为空才取 preview，两槽都空返回 404；损坏的槽返回 503。`/api/releases` 给下载页列出已授权的完整版本与同域 `/dl/` 地址。Linux 安装器单独使用下面的架构级查询，不解析 latest。索引、对象路径和校验字段见 [R2 合同](../services/gleanit-api/README.md#绑定与资源)。
+
+### Linux 安装脚本的候选只读合同
+
+**状态：reader 与 installer 已合入本地候选，联合验收待执行；不要部署。** 下列端点及实际 Pages `/install` 须在同一候选上验收，之后另行申请切换。
+唯一正式前缀为 `https://gleanit.plutokeating.beer/api/distribution/v1`。Worker 必须从自己的已发布快照和对象读取；不得请求时回源 GitHub/npm，不返回跳转、HTML、临时外链或客户端可指定的下载 URL。
+
+| GET 路径（前缀之后） | 成功响应 |
+|---|---|
+| `/channels/{stable或preview}/linux-{x64或arm64}` | 200 `text/plain`；严格一行 ASCII：`v1 <channel> linux-<arch> <tag或none>` 加一个 LF，各字段一个空格。例如 `v1 stable linux-arm64 none`。字段须与路径一致。 |
+| `/releases/<tag>/SHA256SUMS` 及同目录 `SHA256SUMS.sig` | 200；同一不可变 tag 的原始签名清单及其 Ed25519 base64 签名。 |
+| `/releases/<tag>/quetzalcoatl-<去v版本>-linux-<arch>.tar.gz` | 200；允许对同一文件续传（206）。返回签名清单中同名文件的原始字节。 |
+
+curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。即使 206 的正文恰好是完整的 `none` 记录，也必须停止；只有包下载接受 206 续传。
+
+频道由维护者按发行顺序在索引中指定。首迁分配 stable=`v2.1.5`、preview=`v2.1.6`。`tag` 是 `v` 加三段 SemVer，可带预发布标识，不含 `+` 构建元数据；后缀不决定频道。`none` 仅表示完整发布快照确认该频道当前无本架构包；存储故障、签名/对象不完整或无法读取索引一律返回错误。更新顺序：先发布验签完成的不可变对象，再切换索引。错误（含 404）不能翻译为 `none`。
+
+默认查询 stable，仅在匹配的 `none` 时查询同架构 preview，并在安装前向 stderr 报实际 tag 与原因。`--channel preview` 不尝试 stable。`--version [v]X.Y.Z[-预发布]` 跳过索引，严格按 tag 取三个文件；命令行优先于 `QUETZALCOATL_VERSION`。自动选版不会覆盖已登记的较高版本；要降级须显式钉住目标版本。旧收据跨 prefix 共用，所以升级前会隔离运行目标 `qz --version` 核对收据。缺少 `timeout`、无法创建网络命名空间或收据不符时也须显式钉住。
+
+`--cn`、`--no-cn` 和 `--mirror` 保留为不改源的兼容开关。`--mirror` 可不带值，也可带新旧官网 HTTPS origin（`gleanit.plutokeating.beer` 或 `quetzal.plutokeating.beer`，可用等号）；自定义 URL 在发请求前拒绝。`QZ_SITE`、`QZ_CN_MIRROR`、`QUETZALCOATL_CN` 不能改源。打包 CI 的 `QZ_RELEASE_BASE` 仅允许显式版本和单个 `http://127.0.0.1:端口[/目录]`；清单 tag、内置公钥和摘要校验不变。测试公钥还须双重显式开关，只能用于回环夹具。
+
+并发安装可以分别下载和验签。写入同一 prefix 前，安装器用 Linux `flock`（util-linux）独占锁定该目录，在锁内重新核对已装版本。备份、替换、健康检查、失败回滚及成功写入版本收据都在锁内完成；取锁失败不替换程序。
+
+安装后自动接入会调用第三方宿主 CLI（dsh 可尝试按包名取插件）。仅在隔离外网的 Linux 用户/网络命名空间内执行这个可选步骤；隔离不可用或宿主缺插件时可稍后单独运行 `qz connect`，后者可能访问网络。已启动守护进程的正常运行流量不属于发行下载协议。
+
+后端可复用 `scripts/tests/install_resolution.fixture.sh` 中的响应与请求序列；从仓库根运行 `bash scripts/tests/install_verify_sig.test.sh`。更严格的 Linux 验收运行 `bash scripts/tests/install_network.test.sh`：只启用 loopback，并记录和检查整棵进程树的 IP 目的地（需 unshare、ip、strace）。成功须验签并执行本地安全包的版本检查；索引/传输/验签/摘要错误不得改装、换源或换频道。
+
+### 发行联合验收
+
+待 writer 合入同一候选后执行。记录最终 commit、writer commit、两版签名清单的 commit 行和摘要、索引 generation/sequence、实测架构与退出码；不要用以前分支的结果代替。
+
+1. **离线夹具与构建入口**：Linux、Node 24/npm、Bash、curl 和 GNU wget、Python 3、tar、OpenSSL（Ed25519）、Perl、sha256sum、util-linux（flock/unshare）、iproute2、strace；需要允许用户及网络命名空间，能运行本地 workerd。先准备锁定依赖，从最终提交的仓库根执行（均不部署）：
+
+   ```bash
+   set -eu
+   (cd website && npm ci && npm run build:pages)
+   cmp scripts/install.sh website/pages-build/client/install
+   export GLEANIT_INSTALLER="$PWD/website/pages-build/client/install"
+   (cd services/gleanit-api && npm ci && npm run build:worker)
+   bash scripts/tests/install_network.test.sh
+   ```
+
+   `build:pages` 含产物检查；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `qz`，不能证明真实发行包可装。
+
+2. **实包联通**：准备首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需公钥，无需生产签名私钥。用最终 writer 导入独立本地 R2 或获准的隔离测试桶，按原件 SHA-256 上传，校验全部对象后发布两槽索引。不要指向生产桶。将隔离测试机的正式主机名解析到测试 TLS 入口，证书须受该机信任；`/install`、下载页接 Pages 产物，发行路径接绑定该桶的 reader。不改公网 DNS、Pages Git 设置或生产 Route。
+
+3. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`QZ_RELEASE_BASE` 或伪造架构；用隔离 HOME、`QZ_SKIP_SERVICE=1 QZ_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `qz --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
 
 ## 5. 验证签名（任何人、不依赖 GitHub 账号）
 
 ```bash
-TAG=v2.0.0
-ASSET=quetzalcoatl-2.0.0-linux-x64.tar.gz
-BASE="https://github.com/PlutoKeating/Project.Quetzal/releases/download/$TAG"
+TAG=v2.1.5   # 示例：须仍在已授权槽中，且签名清单包含该架构
+ASSET="quetzalcoatl-${TAG#v}-linux-x64.tar.gz"
+BASE="https://gleanit.plutokeating.beer/api/distribution/v1/releases/$TAG"
 
 curl -fsSLO "$BASE/SHA256SUMS"
 curl -fsSLO "$BASE/SHA256SUMS.sig"
@@ -269,7 +309,7 @@ Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
 1. **安装器自动回滚**：`scripts/install.sh` 在新版本 `qz --version` 健康检查失败时，会用
    `$QUETZALCOATL_HOME/backup/` 恢复上一个版本的 `bin/` 并退出非零；`--uninstall --purge`
    会删除二进制、服务与状态目录。
-2. **撤回错误 Release**：
+2. **撤回旧 GitHub 镜像的 Release**（不改变 R2 授权）：
    - 先 `gh release edit <tag> --draft`（或删除 Release 资产），避免镜像继续分发；
    - 重新构建并发布修正版本（`v2.0.1`），不要静默覆盖同版本号的资产——`SHA256SUMS` 的
      `commit` 行会让旧清单与新源码对不上；
@@ -278,5 +318,4 @@ Go / Web 等不依赖 GTK 的 job 仍固定在 ubuntu-24.04。
      里写明重传原因与旧的 `SHA256SUMS` 指纹。
 3. **密钥疑似泄露**：立即停止发版，按第 1 节同步轮换公钥与 Secret，发布安全公告；旧版本
    仍可用旧公钥验证，但不再接受新签名。
-4. **镜像缓存**：官网 Worker 以 GitHub Release 的 digest 为准；撤回 Release 后镜像会在下一次
-   同步失败并停止提供该版本，不需要手工清缓存。
+4. **正式域撤回**：由 writer 发布下一代 `channels.json`，清空或替换对应槽。reader 每次按当前索引授权，已不在任一槽的版本（包括直接钉版、Range 和条件请求）返回 404；已经下载的字节无法追回。不要覆盖已签版本的原件。

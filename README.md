@@ -46,8 +46,10 @@ Git 服务器的工具（V1 的 Git 灵魂仓库已彻底移除，见
 
 ## 2. 用起来
 
+以下官网安装命令适用于 R2 发行路由与 Pages 一起切换之后；本地集成分支不改变线上服务。
+
 ```bash
-curl -fsSL https://quetzal.plutokeating.beer/install | bash   # 装完自动接上本机的宿主
+curl -fsSL https://gleanit.plutokeating.beer/install | bash
 qz doctor        # 逐个宿主核对：送核心、送往事、收信号、压缩后不丢
 qz open          # 治理面：他、我、我们、往事、底线、宿主、设备、记录
 qz login         # 登录官方 Hub（第一次登录即注册），多设备从这里开始
@@ -136,13 +138,13 @@ flowchart TB
 官方安装脚本（校验 `SHA256SUMS` 与 Ed25519 `SHA256SUMS.sig` 后才落盘）。安装结束后守护进程与原生托盘都已登记并启动，不需要再执行 `qz up`：
 
 ```bash
-curl -fsSL https://quetzal.plutokeating.beer/install | bash
+curl -fsSL https://gleanit.plutokeating.beer/install | bash
 ```
 
 可选参数（完整列表见 `scripts/install.sh` 头部注释）：
 
 ```bash
-curl -fsSL https://quetzal.plutokeating.beer/install | bash -s -- --prefix "$HOME/.local"
+curl -fsSL https://gleanit.plutokeating.beer/install | bash -s -- --prefix "$HOME/.local"
 ```
 
 官方一行安装支持 Linux x64 / arm64。Windows x64 提供完整运行时、Velopack 安装器与便携 zip；安装器暂未启用 Authenticode，SmartScreen 可能提示。macOS 仍只有源码与最小治理外壳。
@@ -155,8 +157,10 @@ cargo build -p quetzalcoatl-daemon --release   # quetzalcoatld 与 qz
 CGO_ENABLED=0 go build ./cmd/quetzalcoatl-hub  # 在 hub/ 目录
 ```
 
-安装脚本的验签、回滚、镜像回退、幂等升级与卸载行为由
-`scripts/tests/install_verify_sig.test.sh` 覆盖；发布清单签名工具是 `scripts/gen-sums.sh`。
+仓库中的候选安装脚本使用新发行端点；**端点上线并通过验收前不要替换线上 `/install`**。
+候选脚本默认选 stable，仅在索引明确记录本架构无包时选 preview；`--channel preview` 直选预览，
+`--version vX.Y.Z` 钉住版本，也允许显式降级。参数、接入限制和后端合同见 [发行说明](docs/RELEASE.md#linux-安装脚本的候选只读合同)。
+验签、渠道选择、回滚、升级与卸载由 `scripts/tests/install_verify_sig.test.sh` 覆盖；签名工具是 `scripts/gen-sums.sh`。
 
 ### 2.0.0 的边界
 

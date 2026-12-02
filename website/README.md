@@ -70,7 +70,7 @@ npm run build:pages
 
 本地检查 Pages 响应头与跨域下载时，从仓库外的空目录运行 `npx wrangler@4.170.0 pages dev /绝对路径/website/pages-build/client`。`npm run preview` 预览的是旧 Worker，不用于这项验收。
 
-本候选的下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/releases`，默认 stable，可选 preview；目标架构明确缺包时先显示补位原因和实际版本。失败显示重试，不访问其他发行源。上线前须合入官方安装器并完成 [gleanit-api R2 验收](../services/gleanit-api/README.md#workers-builds-与发布镜像验收)；本地构建不表示已切换线上服务。
+本候选的下载页、安装命令与 canonical 均使用 `gleanit.plutokeating.beer`。页面只读该域的 `/api/releases`，默认 stable，可选 preview；目标架构明确缺包时先显示补位原因和实际版本。失败显示重试，不访问其他发行源。正式域的 `/install` 由 Pages 提供：`postbuild.mjs` 从 `../scripts/install.sh` 直接复制到 `pages-build/client/install`，无需提交生成文件。旧 Worker 的烘焙副本不参与正式域请求。上线前须完成[发行联合验收](../docs/RELEASE.md#发行联合验收)；本地构建不表示已切换线上服务。
 
 ### 旧 Worker 构建
 

@@ -144,7 +144,7 @@ npx wrangler d1 migrations apply gleanit --remote
 | Build command | `npm ci && npm run build:worker`（使用本目录 `package-lock.json`，执行测试、类型检查与 Wrangler dry-run） |
 | Deploy command | `npm run deploy`（只在获准发布时启用；本目录 `wrangler.jsonc` 的目标为 `gleanit-api`） |
 
-保留整个仓库 checkout：测试读取 `scripts/install.sh` 核对信任根。读候选脚本做完整安装验收时，设置 `GLEANIT_INSTALLER` 为该文件的绝对路径。构建无需官网依赖或静态产物。
+保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。Worker 单独构建不依赖官网；[发行联合验收](../../docs/RELEASE.md#发行联合验收)将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
 
 **仅发行路由**：生产切换须另获授权。先完成整版上传与验签，绑定独立发行桶，清理旧缓存，才在 `gleanit.plutokeating.beer` 绑定 `/api/distribution/v1/*`、`/api/releases`、`/api/releases/latest`、`/dl/*` 并验收。不要绑定 `/api/*`。官网与安装器候选应一起切换；不要发布基线中的旧脚本。
 

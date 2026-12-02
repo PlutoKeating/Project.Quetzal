@@ -15,6 +15,7 @@
     "prebuild": "npm run gen:install",
     "build": "react-router build && node scripts/postbuild.mjs",
     "build:pages": "VITE_GLEANIT_PAGES=1 react-router build && VITE_GLEANIT_PAGES=1 node scripts/postbuild.mjs",
+    "prepreview": "npm run gen:install",
     "preview": "wrangler dev",
     "postbuild:pages": "node --test scripts/pages-build.test.mjs",
     "pretypecheck": "npm run gen:install",

@@ -2,7 +2,7 @@
 # Quetzalcoatl 安装器测试：本地假发布源 + 一次性 Ed25519 密钥对。
 #
 # 覆盖：架构/平台识别、签名通过后安装、篡改清单（签名失效）中止、篡改产物（哈希失效）中止、
-#       坏签名中止、升级健康检查失败自动回滚、镜像回退、幂等升级、卸载与 --purge、纯 Perl 验签回退。
+#       坏签名中止、升级健康检查失败自动回滚、单源渠道解析、幂等升级、卸载与 --purge、纯 Perl 验签回退。
 #
 # 不联网、不 sudo、不触碰真实家目录或服务管理器：HOME、prefix、QUETZALCOATL_HOME 全部指向临时目录，
 # QZ_SKIP_SERVICE=1 只写 unit/plist，不调用 systemctl/launchctl。
@@ -81,15 +81,21 @@ export QZ_ALLOW_TEST_PUBKEY=1
 # mk_release <version> <healthy 0|1> [target-dir] [reported-version]
 mk_release() {
   local version=$1 healthy=$2 dir=${3:-"$SRV/v$1"} name base stage reported=${4:-$1}
-  base="quetzalcoatl-$version-linux-x64"
+  base="quetzalcoatl-$version-linux-${5:-x64}"
   stage="$WORK/stage-$version"
   rm -rf "$stage"
   mkdir -p "$stage/bin" "$dir"
   if [ "$healthy" = 1 ]; then
     cat >"$stage/bin/qz" <<STUB
 #!/bin/sh
-if [ "\${1:-}" = "--version" ]; then printf 'qz $reported\n'; exit 0; fi
+if [ "\${1:-}" = "--version" ]; then
+  if [ -n "\${PROBE_PREFIX_LOCK:-}" ]; then
+    if flock -n "\$QZ_PREFIX" true; then echo unlocked; else echo held; fi >"\$PROBE_PREFIX_LOCK"
+  fi
+  printf 'qz $reported\n'; exit 0
+fi
 printf '%s\n' "\$*" >>"\$0.calls"
+if [ "\${1:-}" = connect ] && [ -n "\${FIXTURE_NETNS:-}" ]; then readlink /proc/self/ns/net >"\$FIXTURE_NETNS"; fi
 if [ "\${1:-}" = "connect" ] && [ -n "\${STUB_CONNECT_FAILS:-}" ]; then exit 7; fi
 exit 0
 STUB
@@ -146,7 +152,54 @@ start_server() {
   local port try
   for try in 1 2 3 4 5; do
     port=$((20000 + ($$ + try * 977) % 20000))
-    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$SRV" >"$WORK/server.log" 2>&1 &
+    python3 -u - "$port" "$SRV" >"$WORK/server.log" 2>&1 <<'PY' &
+from functools import partial
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+import sys
+
+class ReleaseFixture(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        cut = Path(self.directory) / 'cut-index'
+        if cut.exists() and self.path == '/api/distribution/v1/channels/stable/linux-arm64':
+            data = Path(self.translate_path(self.path)).read_bytes()
+            requested = self.headers.get('Range')
+            with cut.open('a') as log:
+                print(requested or 'full', file=log)
+            if requested is None:
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:len(data)//2])
+                self.close_connection = True
+            elif requested == f'bytes={len(data)//2}-':
+                start = len(data)//2
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes {start}-{len(data)-1}/{len(data)}')
+                self.send_header('Content-Length', str(len(data)-start))
+                self.end_headers()
+                self.wfile.write(data[start:])
+            else:
+                self.send_error(416)
+            return
+        part = Path(self.directory) / 'partial-path'
+        if part.exists() and self.path == part.read_text().strip():
+            data = Path(self.translate_path(self.path)).read_bytes()
+            self.send_response(206)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Content-Range', f'bytes 0-{len(data)-1}/{len(data)+1}')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if (Path(self.directory) / 'redirect-head').exists() and '/channels/' in self.path:
+            self.send_response(302)
+            self.send_header('Location', 'https://github.com/should-never-be-contacted')
+            self.end_headers()
+            return
+        super().do_GET()
+
+HTTPServer(('127.0.0.1', int(sys.argv[1])), partial(ReleaseFixture, directory=sys.argv[2])).serve_forever()
+PY
     SERVER_PID=$!
     local i=0
     while [ $i -lt 50 ]; do
@@ -243,12 +296,12 @@ check "a prerelease qz cannot satisfy a stable version request" expect_nonzero b
   "HOME='$C1B' QZ_PREFIX='$C1B/prefix' QUETZALCOATL_HOME='$C1B/qzhome' QZ_RELEASE_BASE='$BASE/v1.2.0' QZ_TEST_RELEASE_PUBKEY='$PUB' QZ_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.2.0 --no-desktop"
 check "nothing installed after the version mismatch" expect_absent "$C1B/prefix/bin/qz"
 
-# ---------------------------------------------------------------- 4. mirror fallback
+# ---------------------------------------------------------------- 4. source confinement
 C2="$WORK/c2"
 mkdir -p "$C2"
-check "first mirror down, second source succeeds" bash -c \
+check "multiple release bases are rejected, even when the second works" expect_nonzero bash -c \
   "HOME='$C2' QZ_PREFIX='$C2/prefix' QUETZALCOATL_HOME='$C2/qzhome' QZ_RELEASE_BASE='http://127.0.0.1:1/v1.0.0 $BASE/v1.0.0' QZ_TEST_RELEASE_PUBKEY='$PUB' QZ_SKIP_SERVICE=1 bash '$INSTALLER' --version 1.0.0 --no-desktop"
-check "fallback install produced qz" test -x "$C2/prefix/bin/qz"
+check "rejected source list installed nothing" expect_absent "$C2/prefix/bin/qz"
 
 # ---------------------------------------------------------------- 5. tampered manifest (signature)
 C3="$WORK/c3"
@@ -332,10 +385,11 @@ check "v-prefixed request installed 1.0.0" bash -c "'$C10/prefix/bin/qz' --versi
 C12="$WORK/c12"
 mkdir -p "$C12"
 check "first install for the busy-binary upgrade" run_installer "$C12" busy1 "$BASE/v1.0.0" --version 1.0.0 --no-desktop
-# 让已装好的 quetzalcoatld 正在运行（换成 sleep 的副本），再装一次：不能因为 Text file busy 失败。
-cp "$(command -v sleep)" "$C12/prefix/bin/quetzalcoatld"
-"$C12/prefix/bin/quetzalcoatld" 30 &
+# Keep a real executable open; some Linux systems implement sleep as a multicall binary.
+cp "$BASH" "$C12/prefix/bin/quetzalcoatld"
+"$C12/prefix/bin/quetzalcoatld" -c 'sleep 30; :' &
 BUSY_PID=$!
+check "the old daemon binary is running before replacement" kill -0 "$BUSY_PID"
 check "upgrading over a running daemon binary succeeds" run_installer "$C12" busy2 "$BASE/v1.0.0" --version 1.0.0 --no-desktop
 check "the running binary was replaced, not left in place" bash -c "head -c 2 '$C12/prefix/bin/quetzalcoatld' | grep -q '#!'"
 kill "$BUSY_PID" 2>/dev/null || true
@@ -432,6 +486,8 @@ purge_keeps "HOME with a trailing slash" "$C12/home/" "$C12/home"
 purge_keeps "HOME with /. appended" "$C12/home/." "$C12/home"
 purge_keeps "a symlink that resolves to HOME" "$C12/home-link" "$C12/home"
 purge_keeps "an ancestor of HOME" "$C12/home" "$C12/home/sub"
+
+source "$HERE/install_resolution.fixture.sh"
 
 printf '\n%d checks, %d failed\n' "$N" "$FAILED"
 [ "$FAILED" -eq 0 ] || exit 1
