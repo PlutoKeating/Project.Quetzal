@@ -12,12 +12,13 @@ function labelFill(step: Step, weak: boolean | undefined): string {
 }
 
 const hasNotes = (row: Row) => row.steps.some((s) => s.note);
-/** 五步以上的密集行把注脚错开一行，否则相邻注脚会在 1280 宽度上互相压字。 */
+/** 四步以上的密集行把注脚错开一行，避免相邻节点的注脚互相压字。 */
 const staggerNotes = (row: Row) => hasNotes(row) && row.steps.length >= 4;
 
 /** 宽版：每行一条横向轨迹。弱化的一行是灰色虚线，主行是白色实线加冰蓝辉光。 */
 function Wide({ id, spec }: { id: string; spec: Spec }) {
-  // 五步的密集轨迹需要更宽的画布，否则英文明细在相邻节点之间就会压字。
+  // 密集行同时加宽到 900：相邻节点的英文明细需要更多横向空间；
+  // 三步行仍用 760，不为密集例外改变常规图的比例。
   const w = spec.rows.some(staggerNotes) ? 900 : 760;
   const end = w - 16;
   const heights = spec.rows.map((row) => (staggerNotes(row) ? 176 : hasNotes(row) ? 158 : 140));

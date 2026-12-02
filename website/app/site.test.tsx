@@ -30,7 +30,7 @@ import SelfHostHub from "./routes/docs/self-host-hub/route";
 import { messages as hubMessages } from "./routes/docs/self-host-hub/i18n";
 import Trust from "./routes/docs/trust/route";
 import { messages as trustMessages } from "./routes/docs/trust/i18n";
-import Download, { assetActionLabel, meta as downloadMeta } from "./routes/download/route";
+import Download, { AssetDownload, assetActionLabel, meta as downloadMeta, releaseStatus } from "./routes/download/route";
 import { messages as downloadMessages } from "./routes/download/i18n";
 import Home, { meta as homeMeta } from "./routes/home/route";
 import NotFound, { meta as notFoundMeta } from "./routes/not-found";
@@ -343,14 +343,33 @@ describe("copy matches the product", () => {
     for (const phrase of ["ranked by authority", "signed", "independent review", "Four places within reach"]) expect(en).toContain(phrase);
   });
 
-  it("calls a Windows Setup.exe an installer and a tarball an archive", () => {
+  it("labels the download by the selected asset type, not the platform", () => {
+    const setup = { name: "quetzalcoatl-1.2.3-windows-x64-Setup.exe", browser_download_url: "https://example.test/setup" };
+    const zip = { name: "quetzalcoatl-1.2.3-windows-x64.zip", browser_download_url: "https://example.test/zip" };
+    const tar = { name: "quetzalcoatl-1.2.3-linux-x64.tar.gz", browser_download_url: "https://example.test/tar" };
     for (const lang of LANGS) {
       const m = downloadMessages[lang];
-      expect(assetActionLabel("windows-x64", m), lang).toBe(m.windows.installer);
-      expect(assetActionLabel("windows-arm64", m), lang).toBe(m.windows.installer);
-      expect(assetActionLabel("linux-x64", m), lang).toBe(m.release.archive);
-      expect(assetActionLabel("linux-arm64", m), lang).toBe(m.release.archive);
+      expect(assetActionLabel(setup, m), lang).toBe(m.windows.installer);
+      expect(assetActionLabel(zip, m), lang).toBe(m.release.archive);
+      expect(assetActionLabel(tar, m), lang).toBe(m.release.archive);
+      const setupHtml = renderToStaticMarkup(<AssetDownload asset={setup} m={m} />);
+      expect(setupHtml, lang).toContain('href="https://example.test/setup"');
+      expect(setupHtml, lang).toContain(m.windows.installer);
+      const zipHtml = renderToStaticMarkup(<AssetDownload asset={zip} m={m} />);
+      expect(zipHtml, lang).toContain('href="https://example.test/zip"');
+      expect(zipHtml, lang).toContain(m.release.archive);
     }
+  });
+
+  it("shows loading, not unsupported, while release information is in flight", () => {
+    const m = downloadMessages.zh;
+    expect(releaseStatus({ status: "loading" }, undefined, undefined, m)).toBe(m.release.loading);
+    expect(releaseStatus({ status: "error" }, undefined, undefined, m)).toBe(m.release.failed);
+    expect(releaseStatus({ status: "ready", releases: [] }, undefined, undefined, m)).toBe(m.release.none);
+    const release = { tag_name: "v1.2.3", assets: [] };
+    expect(releaseStatus({ status: "ready", releases: [release] }, release, undefined, m)).toBe(m.release.missing);
+    const asset = { name: "quetzalcoatl-1.2.3-linux-x64.tar.gz", size: 1024 };
+    expect(releaseStatus({ status: "ready", releases: [release] }, release, asset, m)).toContain("1.0 KiB");
   });
 
   it("puts the install command in one command bar on the home and download pages", () => {

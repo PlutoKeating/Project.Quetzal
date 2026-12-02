@@ -34,9 +34,20 @@ const ARCH_LABEL: Partial<Record<PlatformId, string>> = {
   "windows-arm64": "Windows arm64",
 };
 
-/** 名单里的按钮跟随文件类型：Setup.exe 是安装包，tar.gz 才是压缩包。 */
-export function assetActionLabel(platform: PlatformId, m: DownloadMessages): string {
-  return platform.startsWith("windows") ? m.windows.installer : m.release.archive;
+/** 按钮跟随选中的文件类型：Setup.exe 是安装包，zip/tar.gz 才是压缩包。 */
+export function assetActionLabel(asset: ReleaseAsset | undefined, m: DownloadMessages): string {
+  return /\.exe$/i.test(String(asset?.name ?? "")) ? m.windows.installer : m.release.archive;
+}
+
+/** 一个下载按钮，标签由实际资产名决定；没有地址时什么都不画。 */
+export function AssetDownload({ asset, m }: { asset: ReleaseAsset; m: DownloadMessages }) {
+  const href = String(asset.browser_download_url ?? "");
+  if (!href) return null;
+  return (
+    <a href={href} className="qz-btn-outline" rel="noreferrer noopener">
+      {assetActionLabel(asset, m)}
+    </a>
+  );
 }
 
 /** Windows 的下载入口是 Velopack Setup.exe，而不是 zip。 */
@@ -61,7 +72,22 @@ function formatBytes(size: unknown): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit] ?? "B"}`;
 }
 
-type State = { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
+export type LoadState = { status: "loading" } | { status: "error" } | { status: "ready"; releases: Release[] };
+
+/** 先区分请求状态，再区分版本与资产；加载中绝不显示“这个架构没有安装包”。 */
+export function releaseStatus(
+  state: LoadState,
+  latest: Release | undefined,
+  asset: ReleaseAsset | undefined,
+  m: DownloadMessages,
+): string {
+  if (state.status === "loading") return m.release.loading;
+  if (state.status === "error") return m.release.failed;
+  if (!latest) return m.release.none;
+  if (!asset) return m.release.missing;
+  const size = formatBytes(asset.size);
+  return size ? `${m.release.size} ${size}` : m.release.signed;
+}
 
 /** 先走同源 Worker 的镜像（带版本封顶），失败再直连 GitHub API。 */
 async function loadReleases(): Promise<Release[]> {
@@ -83,7 +109,7 @@ async function loadReleases(): Promise<Release[]> {
 export default function Download() {
   const lang = useLang();
   const m = messages[lang];
-  const [state, setState] = useState<State>({ status: "loading" });
+  const [state, setState] = useState<LoadState>({ status: "loading" });
   const [os, setOs] = useState<Os>("linux");
   const link = (path: string) => localized(lang, path);
 
@@ -148,11 +174,9 @@ export default function Download() {
                   {(() => {
                     const setup = windowsSetup(latest);
                     return setup ? (
-                      <a href={String(setup.browser_download_url ?? "")} className="qz-btn-outline" rel="noreferrer noopener">
-                        {m.windows.installer}
-                      </a>
+                      <AssetDownload asset={setup} m={m} />
                     ) : (
-                      <span className="qz-meta">{m.release.missing}</span>
+                      <span className="qz-meta">{releaseStatus(state, latest, undefined, m)}</span>
                     );
                   })()}
                 </div>
@@ -189,28 +213,13 @@ export default function Download() {
                     : findPlatformAsset(latest, platform)
                   : undefined;
                 const url = asset ? String(asset.browser_download_url ?? "") : "";
-                const size = asset ? formatBytes(asset.size) : "";
                 return (
                   <div key={platform} className="qz-cell">
                     <h3 dir="ltr">{ARCH_LABEL[platform] ?? platform}</h3>
-                    <p>
-                      {state.status === "loading"
-                        ? m.release.loading
-                        : state.status === "error"
-                          ? m.release.failed
-                          : !latest
-                            ? m.release.none
-                            : asset
-                              ? size
-                                ? `${m.release.size} ${size}`
-                                : m.release.signed
-                              : m.release.missing}
-                    </p>
-                    {url ? (
+                    <p>{releaseStatus(state, latest, asset, m)}</p>
+                    {asset && url ? (
                       <div className="site-cell-action">
-                        <a href={url} className="qz-btn-outline" rel="noreferrer noopener">
-                          {assetActionLabel(platform, m)}
-                        </a>
+                        <AssetDownload asset={asset} m={m} />
                       </div>
                     ) : null}
                   </div>

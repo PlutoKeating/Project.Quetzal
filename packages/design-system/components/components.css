@@ -437,6 +437,8 @@ a.qz-segment {
 }
 
 .qz-command-bar code {
+  flex: 1;
+  min-width: 0;
   font-family: var(--qz-font-mono);
   font-size: var(--qz-text-control);
   color: var(--qz-ink-soft);
@@ -1476,7 +1478,16 @@ html[dir="rtl"] .qz-rail.is-grid > .qz-cell {
 
   .qz-command-bar {
     width: 100%;
+    gap: 0.6rem;
+    padding: 0.5rem 0.5rem 0.5rem 0.9rem;
     justify-content: space-between;
+  }
+
+  /* 窄屏不靠隐藏滚动条猜内容：命令安全换行，复制按钮仍拿完整原文。 */
+  .qz-command-bar code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow-x: visible;
   }
 
   .qz-section {
