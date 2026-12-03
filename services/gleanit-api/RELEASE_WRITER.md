@@ -84,3 +84,14 @@ python3 scripts/release_writer.py gc v2.1.6          # 不需 CI artifact/发布
 3. 在 GitHub → Settings → Environments 新建 `gleanit-official-release`：Required reviewers 只选维护者；Deployment branches and tags 设为 Selected branches and tags，并仅允许 `v*` tag；关闭管理员绕过。该 environment 只设置 `GLEANIT_PUBLISH_TOKEN`，值与 Worker 的 `RELEASE_PUBLISH_TOKEN` 相同。撤回与 GC 能力不进入 GitHub Actions。
 4. 先执行 `npm ci && npm run build:worker`；经维护者授权后才运行 `npm run deploy` 部署 `gleanit-api`。部署后从正式域确认 writer 未带令牌返回 401、空索引的 `/api/releases/latest` 返回 404、频道端点返回签名合同规定的 `none`，不用生产令牌做探测。
 5. 未来新 tag 的 `publish-github` 可独立完成 GitHub 留档；`publish-r2` 必须等待 environment 人工批准，并按 tag 顺序一次放行一个。只重试原 run 的失败目标 job。撤回、GC 分别在运维终端注入对应能力后执行，互不复用。
+
+## 2026-12-03 生产控制面启用证据
+
+- 源码与远端：从 `main` 的 `1765287ed8c1484d0e5af273335545fbe4c327c8` 原子快进 `origin/main`、`origin/release/gleanit-worker-prod` 与 Pages 生产分支 `origin/feature/product-family`；没有创建或推送 tag。
+- 上线前门禁：`gleanit-api` 69 个测试、TypeScript typecheck、Wrangler production dry-run 通过；官网 `build:pages` 生成 33 页并通过 5 个产物测试；发行适配器 8 个测试与 6 项文档门禁通过。
+- GitHub environment：创建 `gleanit-official-release`，required reviewer 仅 `PlutoKeating`（用户 ID `62868186`），自审允许、管理员绕过关闭，部署策略仅一条 tag 规则 `v*`。Environment secret 只有 `GLEANIT_PUBLISH_TOKEN`。
+- 能力轮换：重新生成三个互不相同的 32 字节 base64url 能力；Cloudflare Worker secret 分别为 `RELEASE_PUBLISH_TOKEN`、`RELEASE_WITHDRAW_TOKEN`、`RELEASE_GC_TOKEN`，GitHub environment 的 publish 能力与 Worker 同轮写入。过程未读取旧值，临时文件以 `0600` 创建并在写入后销毁；撤回与 GC 能力未进入 GitHub。
+- Worker：生产版本 `f83b4659-d02e-4d46-a22f-d9d215bb8627`，tag `1765287e`，部署消息钉住完整提交。回滚点为能力轮换完成、代码仍为上一版的 `4ce1963a-125e-4caf-a87f-768f9188543f`。中间版本 `e9eed4ae-0756-4a6a-aec0-801a96526322` 的部署消息误记了完整提交，随即由正确版本替换；两次部署均未调用发行写接口或改 R2。
+- Pages：生产部署 `c3556588-6212-4ca0-a170-3460ee3c1eae` 来自 `feature/product-family@1765287e`；前一生产回滚点为 `6d9fb6f3-faf4-46b0-b876-b646098ecb6e`（`4da4bfe`）。正式域 `/install` 与当前 `scripts/install.sh` 逐字节一致，SHA-256 为 `a5d7223b8be3c9f73f837d89e482cf4106744e9256a617d0dfc891d118dee02f`。
+- 正式域回读：匿名 `POST /api/distribution/v1/writer/begin/v9.9.9` 返回 401；`/api/releases` 保持 generation 3，stable=`v2.1.5`（sequence 1、15 件），preview=`v2.1.6`（sequence 2、15 件）；两架构频道均保持对应 tag。未使用 publish 能力发批次，未执行 withdraw/GC，未调用 R2 put/delete，现有索引与对象不变。
+- 证据边界：本次没有创建未来 tag，因此没有 `publish-github` 与 `publish-r2` 在新 tag run 中各自成功的运行证据；workflow 合同与本地真实原件演练不能替代这项线上证据。
