@@ -171,10 +171,15 @@ impl ObjectPlane {
                         if metadata.len() > HEADER_BYTES {
                             return Err(refused());
                         }
-                        let mut chunks = std::iter::once((true, metadata.as_slice()))
-                            .chain(ciphertext.chunks(CHUNK_BYTES).map(|c| (false, c)))
-                            .peekable();
-                        while let Some((header, chunk)) = chunks.next() {
+                        let mut header = true;
+                        let mut offset = 0usize;
+                        loop {
+                            let (chunk, next_offset, end) = if header {
+                                (metadata.as_slice(), 0, false)
+                            } else {
+                                let next = offset.saturating_add(CHUNK_BYTES).min(ciphertext.len());
+                                (&ciphertext[offset..next], next, next == ciphertext.len())
+                            };
                             total = total
                                 .checked_add(chunk.len() as u64 + 32)
                                 .ok_or_else(refused)?;
@@ -219,8 +224,16 @@ impl ObjectPlane {
                                 bytes: len,
                                 epoch,
                                 header,
-                                end: chunks.peek().is_none(),
+                                end,
                             });
+                            if end {
+                                break;
+                            }
+                            if header {
+                                header = false;
+                            } else {
+                                offset = next_offset;
+                            }
                         }
                     }
                     out
