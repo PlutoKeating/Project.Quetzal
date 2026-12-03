@@ -87,10 +87,17 @@ export const SECTION_ORDER: DocSection[] = ["start", "guide", "advanced"];
 /** 已删除页面的去向：旧地址 → 新地址（postbuild 读同一份 moved.json 写进 _redirects，两种语言各一条）。 */
 export const MOVED: [string, string][] = moved.map(([from = "", to = ""]): [string, string] => [from, to]);
 
+export const FOOTER_PAGES = [
+  { path: "/about", label: "About Us" },
+  { path: "/terms", label: "Terms & Conditions" },
+  { path: "/privacy", label: "Privacy Policy" },
+] as const;
+
 /** 除文档外的页面：路径 → app/routes/ 下的模块。 */
 export const TOP_PAGES: { path: string; file: string }[] = [
   { path: "/", file: "routes/home/route.tsx" },
   { path: "/download", file: "routes/download/route.tsx" },
+  ...FOOTER_PAGES.map(({ path }) => ({ path, file: "routes/info/route.tsx" })),
 ];
 
 export const PAGE_PATHS: string[] = [...TOP_PAGES.map((p) => p.path), ...DOC_NAV.map((d) => d.path)];

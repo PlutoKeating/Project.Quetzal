@@ -186,7 +186,7 @@ if (standalone) {
   const allowed = /^(?:_headers|_redirects|favicon\.svg|install|robots\.txt|sitemap\.xml|__spa-fallback\.html|(?:en\/)?404\.html|(?:[a-z0-9-]+\/)*index\.html|assets\/LICENSE-(?:jetbrains-mono|sora)\.txt|assets\/(?:entry\.client|[\w-]+)-[\w-]+\.(?:css|js|woff2))$/;
   for (const entry of readdirSync(client, { recursive: true, withFileTypes: true })) {
     const path = relative(client, join(entry.parentPath, entry.name));
-    if (entry.isDirectory() && /^(?:assets|en|docs|download|404)(?:\/[a-z0-9-]+)*$/.test(path)) continue;
+    if (entry.isDirectory() && /^(?:assets|en|docs|download|about|terms|privacy|404)(?:\/[a-z0-9-]+)*$/.test(path)) continue;
     if (!entry.isFile() || !allowed.test(path)) throw new Error(`Unexpected Pages artifact: ${path}`);
   }
   console.log(`Pages static upload directory: ${client}`);

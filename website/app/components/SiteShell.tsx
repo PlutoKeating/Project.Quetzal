@@ -1,8 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router";
-import { GITHUB_URL, HTML_LANG, LANGS, alternatePath, chrome, langFromPath, localized } from "~/i18n/core";
-import { isKnownPath, isReadingPath } from "~/lib/pages";
-import { Chevron } from "./icons";
+import { HTML_LANG, alternatePath, chrome, langFromPath, localized } from "~/i18n/core";
+import { FOOTER_PAGES, isKnownPath, isReadingPath } from "~/lib/pages";
 
 /** 固定在视口里的两层：光学地平线与胶片颗粒。必须是 <body> 最前面的两个子元素。 */
 export function OpticalLayers({ reading }: { reading: boolean }) {
@@ -14,72 +13,45 @@ export function OpticalLayers({ reading }: { reading: boolean }) {
   );
 }
 
-function LanguageMenu() {
-  const { pathname } = useLocation();
-  const lang = langFromPath(pathname);
-  const t = chrome[lang];
-  const menu = useRef<HTMLDetailsElement>(null);
-  // 当前地址不是站内页面（比如 404）时，换语言就回到那种语言的首页。
-  const known = isKnownPath(pathname);
-
-  // 原生 <details> 自己能开合；这里只补「点外面关闭」与「跳转后关闭」。
-  useEffect(() => {
-    const close = (event: MouseEvent) => {
-      const el = menu.current;
-      if (el?.open && event.target instanceof Node && !el.contains(event.target)) el.open = false;
-    };
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
-  }, []);
-  useEffect(() => {
-    if (menu.current) menu.current.open = false;
-  }, [pathname]);
-
+function ThemeSwitch({ label }: { label: string }) {
   return (
-    <details className="qz-menu" ref={menu}>
-      <summary className="qz-menu-trigger" aria-label={t.nav.language}>
-        <span>{t.langShort}</span>
-        <Chevron />
-      </summary>
-      <div className="qz-menu-popover" role="menu">
-        {LANGS.map((code) => (
-          <Link
-            key={code}
-            to={known ? alternatePath(pathname, code) : localized(code, "/")}
-            role="menuitem"
-            hrefLang={HTML_LANG[code]}
-            className={code === lang ? "qz-menu-item is-current" : "qz-menu-item"}
-            aria-current={code === lang ? "page" : undefined}
-          >
-            <span lang={HTML_LANG[code]}>{t.langName[code]}</span>
-            <span className="qz-menu-item-meta">{code}</span>
-          </Link>
-        ))}
-      </div>
-    </details>
+    <label className="site-theme">
+      <input type="checkbox" role="switch" aria-label={label} data-gleanit-morning="" ref={(el) => {
+        if (el) el.checked = document.documentElement.dataset.theme === "morning";
+      }} />
+      <svg className="site-theme-sun" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+        <circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+      </svg>
+      <svg className="site-theme-moon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+        <path d="M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z" />
+      </svg>
+    </label>
   );
 }
 
 function SiteNav() {
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const lang = langFromPath(pathname);
   const t = chrome[lang];
-  const docs = localized(lang, "/docs");
+  const other = lang === "zh" ? "en" : "zh";
+  const alternate = isKnownPath(pathname) ? alternatePath(pathname, other) + search + hash : localized(other, "/");
   const download = localized(lang, "/download");
   return (
-    <header className="qz-nav">
-      <div className="qz-nav-inner">
+    <header className="qz-nav site-header">
+      <div className="site-frame site-header-row">
         <Link to={localized(lang, "/")} className="qz-brand" aria-label="GleanIt" dir="ltr">
+          <svg className="site-brand-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.6">
+            <circle cx="16" cy="15" r="8" /><path d="M18.5 19.5L24 25" strokeLinecap="round" />
+          </svg>
           <span className="qz-wordmark">GleanIt</span>
         </Link>
-        <nav className="qz-nav-links" aria-label={t.nav.label}>
-          <Link to={docs} aria-current={pathname === docs || pathname.startsWith(`${docs}/`) ? "page" : undefined}>
-            {t.nav.docs}
-          </Link>
+        <nav className="qz-nav-links site-header-links" aria-label={t.nav.label}>
+          <Link to={localized(lang, "/#highlights")}>{lang === "zh" ? "亮点" : "Highlights"}</Link>
           <Link to={download} aria-current={pathname === download ? "page" : undefined}>
             {t.nav.download}
           </Link>
-          <LanguageMenu />
+          <Link to={alternate} hrefLang={HTML_LANG[other]} lang={HTML_LANG[other]}>{chrome[other].langShort}</Link>
+          <ThemeSwitch label={lang === "zh" ? "晨光主题" : "Morning theme"} />
         </nav>
       </div>
     </header>
@@ -91,23 +63,10 @@ function SiteFooter() {
   const lang = langFromPath(pathname);
   const t = chrome[lang];
   return (
-    <footer className="qz-footer">
-      <div className="qz-container qz-footer-inner">
-        <span>{t.footer.license}</span>
-        <label className="qz-theme-choice">
-          <input type="checkbox" data-gleanit-morning="" ref={(el) => {
-            if (el) el.checked = document.documentElement.dataset.theme === "morning";
-          }} />
-          {lang === "zh" ? "晨光主题" : "Morning theme"}
-        </label>
-        <nav className="qz-footer-links" aria-label={t.footer.label}>
-          <Link to={localized(lang, "/docs")}>{t.nav.docs}</Link>
-          <Link to={localized(lang, "/download")}>{t.nav.download}</Link>
-          <a href={GITHUB_URL} rel="noreferrer noopener">
-            {t.footer.source}
-          </a>
-        </nav>
-      </div>
+    <footer className="site-footer">
+      <nav className="site-frame site-footer-links" aria-label={t.footer.label} lang="en">
+        {FOOTER_PAGES.map(({ path, label }) => <Link key={path} to={localized(lang, path)}>{label}</Link>)}
+      </nav>
     </footer>
   );
 }

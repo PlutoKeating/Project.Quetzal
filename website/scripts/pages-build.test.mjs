@@ -6,6 +6,20 @@ const output = new URL('../pages-build/client/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, output), 'utf8');
 const canonical = 'https://gleanit.plutokeating.beer';
 
+test('footer destinations and highlights exist in the static output in both languages', () => {
+  for (const prefix of ['', 'en/']) {
+    const home = read(`${prefix}index.html`);
+    assert.ok(home.includes('<section id="highlights"'));
+    for (const slug of ['about', 'terms', 'privacy']) {
+      const path = `${prefix}${slug}`;
+      const html = read(`${path}/index.html`);
+      assert.ok(html.includes(`<link rel="canonical" href="${canonical}/${path}">`));
+      assert.ok(read('sitemap.xml').includes(`<loc>${canonical}/${path}</loc>`));
+      assert.ok(home.split('<footer')[1].includes(`href="/${path}"`));
+    }
+  }
+});
+
 test('website scripts do not publish directly to Pages or Workers', () => {
   const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   for (const command of Object.values(scripts)) assert.doesNotMatch(command, /\bwrangler\s+(?:pages\s+)?deploy\b/);

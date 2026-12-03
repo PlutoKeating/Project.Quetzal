@@ -78,7 +78,7 @@ export default function Home() {
       </section>
 
       {/* 它怎么工作：一张回路图，三站与下面的三格逐列对齐。 */}
-      <section className="qz-section" data-qz-lit>
+      <section id="highlights" className="qz-section" data-qz-lit>
         <div className="qz-container">
           <div className="qz-section-head">
             <h2 className="qz-title">{m.loop.title}</h2>

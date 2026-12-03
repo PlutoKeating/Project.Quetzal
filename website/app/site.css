@@ -7,7 +7,7 @@
 
 /* 锚点跳转时，标题不被吸顶的导航盖住 */
 html {
-  scroll-padding-top: calc(var(--qz-read-nav-height) + var(--qz-space-6));
+  scroll-padding-top: calc(var(--qz-nav-height) + var(--qz-space-6));
 }
 
 /* ── 跳到正文 ───────────────────────────────────────────────────────── */
@@ -33,14 +33,49 @@ html {
   flex-direction: column;
 }
 
-/* ── 阅读模式：导航换成阅读刻度（值都在设计系统里，这里只是换用） ───── */
+/* 文档保留阅读模式的导航背景；全站使用同一导航高度。 */
 
 .site-reading {
-  --qz-nav-height: var(--qz-read-nav-height);
   --qz-glass-nav: var(--qz-glass-nav-reading);
   --qz-blur-nav: var(--qz-blur-nav-reading);
-  /* 三栏通栏铺开，导航也跟着通栏，品牌名与侧栏左缘对齐 */
-  --qz-container-nav: 100%;
+}
+
+.site-header { height: auto; }
+.site-frame {
+  width: 100%;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding-inline: clamp(20px, 4vw, 3.5rem);
+}
+.site-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 79px;
+}
+.site-header-links { gap: clamp(8px, 2vw, 28px); }
+.site-header-row .site-brand-icon { width: 24px; height: 24px; }
+.site-theme {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.site-theme input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.site-theme:focus-within { outline: 1px solid var(--qz-focus); }
+.site-theme-moon, [data-theme="morning"] .site-theme-sun { display: none; }
+[data-theme="morning"] .site-theme-moon { display: block; }
+.site-footer { border-top: 1px solid var(--qz-hairline); padding-block: 32px; }
+.site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; font-size: 1rem; }
+.site-footer-links a:hover { text-decoration: underline; }
+@media (max-width: 450px) {
+  .site-header-links { gap: 6px; font-size: 0.875rem; }
+}
+@media (max-width: 355px) {
+  .site-header-links { flex-basis: 100%; justify-content: space-between; }
+  html { scroll-padding-top: calc(88px + var(--qz-space-6)); }
 }
 
 /* ── 文档三栏：侧栏 / 正文 / 目录 ───────────────────────────────────── */

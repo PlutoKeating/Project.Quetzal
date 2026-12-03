@@ -13,7 +13,7 @@ const PAGES: [string, string][] = [
 export default [
   index("routes/home/route.tsx"),
   route("en", "routes/home/route.tsx", { id: "home-en" }),
-  ...PAGES.map(([path, file]) => route(path, file)),
+  ...PAGES.map(([path, file]) => route(path, file, file === "routes/info/route.tsx" ? { id: `zh-${path}` } : {})),
   ...PAGES.map(([path, file]) => route(`en/${path}`, file, { id: `en-${path}` })),
   route("*", "routes/not-found.tsx", { id: "catch-all" }),
 ] satisfies RouteConfig;

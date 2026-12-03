@@ -35,6 +35,7 @@ import Download, { AssetDownload, assetActionLabel, meta as downloadMeta, releas
 import { messages as downloadMessages } from "./routes/download/i18n";
 import Home, { meta as homeMeta } from "./routes/home/route";
 import NotFound, { meta as notFoundMeta } from "./routes/not-found";
+import Info, { meta as infoMeta } from "./routes/info/route";
 
 const DOC_PAGES: Record<string, { Page: ComponentType; messages: Messages }> = {
   "/docs": { Page: DocsIndex, messages: indexMessages },
@@ -48,9 +49,9 @@ const DOC_PAGES: Record<string, { Page: ComponentType; messages: Messages }> = {
   "/docs/advanced/self-host-hub": { Page: SelfHostHub, messages: hubMessages },
 };
 
-const TOP: Record<string, ComponentType> = { "/": Home, "/download": Download };
+const TOP: Record<string, ComponentType> = { "/": Home, "/download": Download, "/about": Info, "/privacy": Info, "/terms": Info };
 
-type Rendered = { path: string; bare: string; lang: Lang; html: string; text: string; kind: "landing" | "doc" | "missing" };
+type Rendered = { path: string; bare: string; lang: Lang; html: string; text: string; kind: "landing" | "info" | "doc" | "missing" };
 
 function render(path: string, Page: ComponentType): string {
   return renderToStaticMarkup(
@@ -80,7 +81,7 @@ for (const lang of LANGS) {
   for (const [bare, Page] of Object.entries(TOP)) {
     const path = localized(lang, bare);
     const html = render(path, Page);
-    pages.push({ path, bare, lang, html, text: textOf(html), kind: "landing" });
+    pages.push({ path, bare, lang, html, text: textOf(html), kind: Page === Info ? "info" : "landing" });
   }
   for (const [bare, { Page }] of Object.entries(DOC_PAGES)) {
     const path = localized(lang, bare);
@@ -164,8 +165,14 @@ describe("site map", () => {
 describe("page shell", () => {
   it("exposes a labelled Morning preference on every localized page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/<label class="qz-theme-choice"><input[^>]*data-gleanit-morning=""[^>]*\/>/);
-      expect(page.html, page.path).toContain(page.lang === "en" ? "Morning theme</label>" : "晨光主题</label>");
+      const header = page.html.split("</header>")[0] ?? "";
+      expect(header).toContain(`role="switch" aria-label="${page.lang === "en" ? "Morning theme" : "晨光主题"}" data-gleanit-morning`);
+      expect(count(header, '<svg class="site-theme-')).toBe(2);
+      expect(header).toContain(`href="${localized(page.lang, "/#highlights")}"`);
+      const footer = page.html.split("<footer")[1] ?? "";
+      expect([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]])).toEqual([
+        [localized(page.lang, "/about"), "About Us"], [localized(page.lang, "/terms"), "Terms &amp; Conditions"], [localized(page.lang, "/privacy"), "Privacy Policy"],
+      ]);
     }
   });
   it("puts the optical horizon and the grain first, and wraps the content in .qz-page", () => {
@@ -176,10 +183,13 @@ describe("page shell", () => {
     }
   });
 
-  it("sends the language switch on an unknown address to that language's home page", () => {
-    for (const page of pages.filter((p) => p.kind === "missing")) {
-      const menu = page.html.slice(page.html.indexOf('role="menu"'), page.html.indexOf("</details>"));
-      expect([...menu.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), page.path).toEqual(["/", "/en"]);
+  it("links directly to the translated page, or the other home on unknown addresses", () => {
+    for (const page of pages) {
+      const header = page.html.split("</header>")[0] ?? "";
+      const other = page.lang === "en" ? "zh" : "en";
+      expect(header).not.toContain("<details");
+      expect(count(header, /<a /g)).toBe(5); // skip, brand, highlights, download, language
+      expect(header.match(/<a [^>]*hrefLang=[^>]*>/i)?.[0]).toContain(`href="${localized(other, page.kind === "missing" ? "/" : page.bare)}"`);
     }
   });
 
@@ -208,7 +218,7 @@ describe("page shell", () => {
 
   it("marks the brand with the spectrum wordmark in the nav bar, at most twice per page", () => {
     for (const page of pages) {
-      expect(page.html, page.path).toMatch(/class="qz-brand"[^>]*><span class="qz-wordmark">GleanIt<\/span>/);
+      expect(page.html, page.path).toMatch(/class="qz-brand"[^>]*><svg class="site-brand-icon"[^>]*width="24" height="24".*?<\/svg><span class="qz-wordmark">GleanIt<\/span>/);
       expect(count(page.html, "qz-wordmark"), page.path).toBeLessThanOrEqual(2);
     }
   });
@@ -227,6 +237,7 @@ describe("page shell", () => {
       downloadMeta({ location: { pathname: "/en/download" } }),
       docsMeta({ location: { pathname: "/docs" } }),
       docsMeta({ location: { pathname: "/en/docs" } }),
+      ...pages.filter(p => p.kind === "info").map(p => infoMeta({ location: { pathname: p.path } })),
       notFoundMeta({ location: { pathname: "/404" } }),
       notFoundMeta({ location: { pathname: "/en/404" } }),
     ];
@@ -254,7 +265,7 @@ describe("design system hard rules", () => {
   it("has one white primary button where a page has a primary action, and never two", () => {
     for (const page of pages) {
       // 落地页与 404 各有一个主操作；文档是阅读面，复制用框内的小按钮，没有白色主按钮。
-      expect(count(page.html, "qz-btn-white"), page.path).toBe(page.kind === "doc" ? 0 : 1);
+      expect(count(page.html, "qz-btn-white"), page.path).toBe(page.kind === "doc" || page.kind === "info" ? 0 : 1);
     }
   });
 
