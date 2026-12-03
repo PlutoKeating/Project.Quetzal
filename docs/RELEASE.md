@@ -166,9 +166,15 @@ curl 和 wget 都要求索引、清单、签名的最终 HTTP 状态为 200。�
 
    `build:pages` 含产物检查；`build:worker` 含 workerd/R2 安装夹具及打包 dry-run。网络门禁包住整个安装器套件；退出 77 表示环境阻塞，不能算通过。夹具使用临时测试钥及安全桩 `qz`，不能证明真实发行包可装。
 
-2. **实包联通**：准备首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需公钥，无需生产签名私钥。用最终 writer 导入独立本地 R2 或获准的隔离测试桶，按原件 SHA-256 上传，校验全部对象后发布两槽索引。不要指向生产桶。将隔离测试机的正式主机名解析到测试 TLS 入口，证书须受该机信任；`/install`、下载页接 Pages 产物，发行路径接绑定该桶的 reader。不改公网 DNS、Pages Git 设置或生产 Route。
+2. **实包联通**：从公开 GitHub Release 取得首迁 `v2.1.5`、`v2.1.6` 的原始 `SHA256SUMS`、`.sig` 及清单内**全部**原件，不能只取 Linux 包。此项只需内置公钥，无需生产签名私钥或 GitHub token。下面的入口会核对两个普通 tag、原始成功 workflow run、未过期的 `release-bundle` artifact ID、15 件 GitHub 摘要、Ed25519 清单与 commit 行，并在目标目录生成两份 writer plan；目标目录在仓库外且可断点复用已核对的原件：
 
-   按[写入合同](../services/gleanit-api/RELEASE_WRITER.md)准备空的本地绑定、回环 origin 与临时发布令牌，再运行 `bash scripts/tests/official_release_final.sh archives "$A_PLAN" "$A_DIST" "$B_PLAN" "$B_DIST"`。此入口经真实 runner 导入并逐件核对 30 个对象，拒绝指向生产。
+   ```bash
+   bash scripts/tests/official_release_final.sh public "$WORK/public-releases"
+   ```
+
+   随后用最终 writer 导入独立本地 R2 或获准的隔离测试桶，按原件 SHA-256 上传，校验全部对象后发布两槽索引。不要指向生产桶。将隔离测试机的正式主机名解析到测试 TLS 入口，证书须受该机信任；`/install`、下载页接 Pages 产物，发行路径接绑定该桶的 reader。不改公网 DNS、Pages Git 设置或生产 Route。
+
+   按[写入合同](../services/gleanit-api/RELEASE_WRITER.md)准备空的本地绑定、回环 origin 与临时发布令牌，再运行 `bash scripts/tests/official_release_final.sh archives "$WORK/public-releases/v2.1.5.json" "$WORK/public-releases/v2.1.5" "$WORK/public-releases/v2.1.6.json" "$WORK/public-releases/v2.1.6"`。此入口经真实 runner 导入并逐件核对 30 个对象，拒绝指向生产。
 
 3. **从用户入口验收**：GET `/install` 须为 200 明文、逐字节等于源码。分别在 x64、arm64 的一次性 Linux 环境中，用该响应安装，禁止对外网出站，不设置测试公钥、`QZ_RELEASE_BASE` 或伪造架构；用隔离 HOME、`QZ_SKIP_SERVICE=1 QZ_SKIP_CONNECT=1`。对照原始清单，在下载页和终端核对默认 stable、显式 preview、当前槽内 tag 钉版，记录实际 `qz --version`。只有清单确认该架构缺包或空槽才允许默认补位，并须报实际版本和原因；无相应实包的架构不得记为安装通过。核对响应字节摘要、Ed25519 签名、Range 续传、每次请求的目标；不允许 GitHub/npm/旧域回源或跳转。撤回一个槽后该 tag 应返回 404；在隔离桶中模拟缺件应返回 503，不补位、不修改已安装版本。实包、原生执行环境、writer 或绑定未就绪时保留未验项；只在全部完成后申请生产切换。
 

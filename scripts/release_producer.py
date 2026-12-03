@@ -12,7 +12,45 @@ import tempfile
 ROLES = ('linux-x64.tar.gz linux-arm64.tar.gz hub-linux-x64 hub-linux-arm64 '
          'linux-desktop-x64.tar.gz web.tar.gz windows-x64-Setup.exe windows-x64.zip '
          'windows-x64-full.nupkg windows-arm64-Setup.exe windows-arm64.zip '
-         'windows-arm64-full.nupkg dsh-bundle.tgz').split()
+          'windows-arm64-full.nupkg dsh-bundle.tgz').split()
+
+
+def workflow_contract(path):
+    """Validate the signed-bundle handoff without depending on a YAML package."""
+    text = Path(path).read_text()
+
+    def job(name):
+        found = re.search(rf'^  {re.escape(name)}:\n', text, re.M)
+        if not found:
+            raise ValueError(f'missing workflow job: {name}')
+        end = re.search(r'^  [A-Za-z0-9_-]+:\n', text[found.end():], re.M)
+        return text[found.start():found.end() + end.start()] if end else text[found.start():]
+
+    publishers = ['publish-github', 'publish-r2']
+    blocks = {name: job(name) for name in publishers}
+    needs = {}
+    artifact = '${{ needs.sign.outputs.artifact_id }}'
+    for name, block in blocks.items():
+        match = re.search(r'^    needs:\s*([^\n]+)$', block, re.M)
+        if not match or match.group(1).strip() != 'sign':
+            raise ValueError(f'{name} must depend only on sign')
+        needs[name] = 'sign'
+        if f'artifact-ids: {artifact}' not in block or 'digest-mismatch: error' not in block:
+            raise ValueError(f'{name} must consume the sealed sign artifact by numeric ID')
+    if 'contents: write' not in blocks['publish-github'] or 'environment:' in blocks['publish-github']:
+        raise ValueError('GitHub archive permissions or independence changed')
+    environment = re.search(r'^    environment:\s*([^\n]+)$', blocks['publish-r2'], re.M)
+    if not environment or environment.group(1).strip() != 'gleanit-official-release':
+        raise ValueError('R2 publisher must use the protected release environment')
+    if 'contents: read' not in blocks['publish-r2'] or 'GLEANIT_PUBLISH_TOKEN' not in blocks['publish-r2']:
+        raise ValueError('R2 publisher capability boundary changed')
+    sign = job('sign')
+    offline_gate = 'python3 -B scripts/tests/public_release_archives_test.py -v' in sign
+    if not offline_gate:
+        raise ValueError('sign job must enforce the offline release workflow contract')
+    return dict(publishers=publishers, needs=needs,
+                artifact_output='needs.sign.outputs.artifact_id',
+                r2_environment=environment.group(1).strip(), offline_gate=offline_gate)
 
 
 def installer_key():
