@@ -118,6 +118,8 @@ export function makeApp(env: Env): Hono<AppEnv> {
     app.get("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.read"), registryRoute);
     app.post("/api/agents/:agent/roster", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.post("/api/agents/:agent/lease", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
+    app.post("/api/agents/:agent/discovery", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
+    app.post("/api/agents/:agent/rendezvous", requireAuth, requireScope("gleanit.devices.write"), registryRoute);
     app.get("/api/devices", requireAuth, requireScope("gleanit.devices.read"), getDevices);
     app.post("/api/devices", requireAuth, requireScope("gleanit.devices.write"), createDevice);
     app.delete("/api/devices/:id", requireAuth, requireScope("gleanit.devices.write"), removeDevice);

@@ -13,9 +13,9 @@ GleanIt 的云端元数据与发行读取 Worker。静态官网、文档与 `/in
 
 ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。此候选新增元数据 DO 的本地实现；未开放生产 Route，未验收完整 P2P。
 
-- 只存 CausallyID `sub` 的 sha256（`sub_hash`）、设备 ID / 平台 / 公钥 / 显示名、删除墓碑、回执与撤销指纹。
+- D1 保存 CausallyID `sub` 的 sha256（`sub_hash`）、账号/设备登记、根锚、删除墓碑、回执与撤销指纹。签名名册、租约及短效连接提示由账号 DO 单写。
 - 不存 conscience、长期记忆、关系、聊天、同步 payload 或加密 Packfile，也不把这些写进日志。
-- 删除事件先用一个 D1 batch 清设备、撤销指纹与公开根锚，写墓碑、`pending` 回执及 `deleted` 状态；再清该账号唯一 DO 的全部 agent 日志、设备索引和租约；收到 204 后才写 `complete` 并返回 202。DO 不可用则保持封写、返回 503 等待事件重试。
+- 删除事件先用一个 D1 batch 清设备、撤销指纹与公开根锚，写墓碑、`pending` 回执及 `deleted` 状态；再清该账号唯一 DO 的全部 agent 日志、设备索引、租约及发现状态；收到 204 后才写 `complete` 并返回 202。DO 不可用则保持封写、返回 503 等待事件重试。
 - 重复事件幂等：保留首次 `deleted_at`；其他账号的设备与账号状态不受影响；重放会再次清掉
   墓碑后新增的设备元数据。
 - 设备登记在单条条件 SQL 里检查墓碑、撤销账本、同 device_id 锁钥、重复活跃公钥与 16 台上限；
@@ -34,6 +34,8 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 | POST | `/api/auth/events` | CausallyID RISC 账号删除事件（secevent+jwt、ES256、typ/iss/aud/subject）。校验失败 400 且零写入；D1 封写、DO 清空、回执 `complete` 后 202；不可用则 503 |
 | GET / POST | `/api/agents/:agent/roster` | `gleanit.devices.read` / `.write`；读有序公开签名日志，或向当前头追加一条双签名记录 |
 | POST | `/api/agents/:agent/lease` | `gleanit.devices.write`；当前 tip 下活跃设备签名申请或续租 |
+| POST | `/api/agents/:agent/discovery` | `gleanit.devices.write`；当前名册成员登记签名候选地址、NAT 类型和 bootstrap relay 可达位，心跳续期 |
+| POST | `/api/agents/:agent/rendezvous` | 同一 scope；需请求设备签名与双方有效登记，仅返回这一对设备的同轮打洞提示 |
 | GET | `/api/me` | 需 CausallyID 访问令牌；返回 `sha256(sub)` 派生 `account_id` 与 `status`，不返回原始 sub |
 | POST | `/api/devices` | scope `gleanit.devices.write`；登记/更新设备（幂等），活跃设备上限 16；请求体 16 KiB 上限；墓碑 410、撤销指纹 409、同 ID 换钥 409 |
 | GET | `/api/devices` | scope `gleanit.devices.read`；只列本账号活跃设备 |
@@ -81,6 +83,17 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 3. 每次取得/续租都拉取有界分页（每页最多 64 条、此版每个快照最多 4096 条），按保留的检查点重放双签名链，核对本设备 Ed25519 与 X-Wing 公钥摘要。事务比较并更新本地最高检查点后才签署请求；看到本机被撤销时也保留该检查点。无有效回执不显示持有者；过期按墙钟及本机单调时钟检查，不提前释放或经 Hub 移交。`qz nodes --json` 与 `qz status --json` 中 `registry_witness_local_only` 只说明持有见证租约，不说明传输已启用。无确认时为 `registry_unverified`。
 4. 未选择模式或值未知时不启动网络见证。仅 `QUETZALCOATL_LEASE_WITNESS=legacy-hub` 允许使用原 Hub 配置与会话；隔离旧环境，不与 registry 同时启用。Registry 客户端使用独立心跳，仅发送 GET 名册与 POST 设备签名证明，绝不调用旧数据同步心跳。此接线不以元数据回执打开 Packfile、Outbox 重放或 DirectIp 数据路径。
 
+### ADR-020 发现控制面（本地候选）
+
+两个 POST 复用名册的 4 KiB 请求上限、sub/agent 根锚、删除墓碑与 DO 串行门。只接受表中协议对象；不接受扩展字段、URL、主机名、正文或客户端指定的 relay 服务。`relay` 只表示本机配置的引导服务可达，不允许通过它发送数据。
+
+签名输入为下列数组的紧凑 JSON（UTF-8，无换行）；签名用名册中的 Ed25519 钥匙，结果为小写 hex。`sub_hash` 取认证令牌，`agent` 取路径，均不由请求体指定。其余数组元素按同名字段构成请求体，另附 `signature`：
+
+- 登记：`["gleanit/presence/v1",sub_hash,agent,device_id,tip,issued_at,nonce,candidates,nat,relay]`。`issued_at` 为 Unix 毫秒，最多超前 2 秒，有效期 60 秒；`nonce` 为随机 UUID v4。候选最多 8 个不重复的 UDP `IPv4:port` / `[IPv6]:port`，端口 1–65535，排除回环、未指定、多播、IPv4 映射与带作用域的 IPv6 地址。`nat` 取 `unknown/open/cone/symmetric`，`relay` 为布尔值。原请求重试返回同一 `{nonce,expires_at}`，不延长有效期；时间倒退或同一时刻不同声明拒绝。
+- 协调：`["gleanit/meet/v1",sub_hash,agent,device_id,peer,tip,slot,nonce]`。`nonce` 必须匹配自己的最新登记，`slot=floor(Unix毫秒/10000)`。同一账号、Agent、当前 tip 下的两个活跃成员均须登记至打洞时刻之后。返回 `slot`、`punch_at=(slot+1)*10000`、该设备对本轮随机 `handshake_nonce` 与按设备 ID 排序的两份 `members` 签名声明。重试/对向查询共用一次轮次；任一方重新登记后本轮失效，等下一轮。过期或名册变化返回 409，撤销或签名不符返回 403。
+- 保存与清除：唯一写者是同一账号的 DeviceRegistry；每个设备仅保留最新声明，每对设备只保留当前轮次与两份签名引用。DO alarm 按过期索引分批清理；请求独立检查有效期，不依赖 alarm 准时。账号删除清空同一 DO 和 alarm。D1 不增表、不保存候选；发现不使用 R2。
+- Rust 接缝：[`DiscoveryClient`](../../crates/quetzalcoatl-fabric/src/registry_witness/discovery.rs) 借用固定 HTTPS 源、禁重定向的 registry 客户端。调用方传入已重放并固定检查点的名册，网络变化或周期 tick 调 `heartbeat`，每个 peer 调 `rendezvous`。地址不变时半个 TTL 续期，丢失回执原样重试；对端候选由本机核验签名。每个 peer 保持 `DirectWait`，打洞或路径证明失败按 1 到 60 秒退避，网络变化重置退避。`PunchHint` 仅供直连尝试；本模块无发送用户数据的接口。daemon 尚未接入此循环，实际选中 DirectIp 的传输证明与 Packfile 门控留待独立集成。
+
 ## 绑定与资源
 
 | 名称 | 值 |
@@ -93,7 +106,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 | 客户端 ID | `gleanit-runtime`, `gleanit-web` |
 | 迁移 | `0000_meta.sql` 至 `0003_registry_anchors.sql`；DO migration `registry-v1` |
 
-`DEVICE_REGISTRY` 是每账号一个 SQLite-backed DO，只存公开签名日志、成员公钥索引与租约元数据；不存用户 payload。
+`DEVICE_REGISTRY` 是每账号一个 SQLite-backed DO，只存公开签名日志、成员公钥索引、租约和短效发现元数据；不存用户 payload。
 
 发行读取仅依赖私有 R2 `RELEASES`。`channels.json` 含 `schemaVersion:1`、`product:"gleanit"`、正整数 `generation` 和两个必填字段 `stable`、`preview`；空槽显式为 `null`。非空槽为 `{version,sequence,manifestSha256}`：version 含 `v`，sequence 为正整数，两槽并存时 stable 序号较小；manifestSha256 为原始 `SHA256SUMS` 的小写十六进制 SHA-256。渠道由槽位决定，与版本后缀无关。
 
@@ -105,7 +118,7 @@ workers.dev 或预览入口。测试会读取实际配置断言这两个值。
 
 - 真机根锚录入与恢复演练、设备间同步、吊销广播与数据路径门控。
 - 新元数据客户端与 DirectIp/Outbox 消费者联合执行围栏，以及生产单写者切换演练；双写不可启用。
-- P2P 发现/信令：候选端点、NAT 类型、心跳、打洞协同。
+- 真机地址变化、双端时钟偏差、严格 NAT 下的重新打洞与 DirectIp 传输联合验证。
 - X-Wing 公钥与完整 `DevicePublicRecord`；当前只登记 Ed25519 公钥。
 - 设备公钥轮换/重配对：普通更新不能换钥；需要显式的撤销 + 新登记流程，本切片未提供。
 - 管理 API、账号数据导出、删除 capability 查询端点。
@@ -173,4 +186,4 @@ npm run dev:devices
 
 **仅发行路由**：生产切换须另获授权。先完成整版上传与验签，绑定独立发行桶，清理旧缓存，才在 `gleanit.plutokeating.beer` 绑定 `/api/distribution/v1/*`、`/api/releases`、`/api/releases/latest`、`/dl/*` 并验收。不要绑定 `/api/*`。官网与安装器候选应一起切换；不要发布基线中的旧脚本。
 
-**账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、根锚、名册、租约、撤销与删除；发现尚未实现。不要因镜像可下载而开放这些端点。
+**账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、根锚、名册、租约、撤销、发现与删除。不要因镜像可下载而开放这些端点。

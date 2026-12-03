@@ -1,4 +1,5 @@
 //! Registry-only client. No Hub, spine store, pack transport or root secret is accepted here.
+pub mod discovery;
 use crate::{LeaseWitnessBackend, LeaseWitnessRecord};
 use quetzalcoatl_crypto::{
     DeviceIdentity, hex_encode,
@@ -268,6 +269,7 @@ impl LeaseWitnessBackend for RegistryWitness {
 
 #[cfg(test)]
 mod tests {
+    mod discovery_client;
     use super::*;
     use quetzalcoatl_crypto::{
         AccountRootKey, MemberOperation, hex_decode_fixed, verify_ed25519_signature,

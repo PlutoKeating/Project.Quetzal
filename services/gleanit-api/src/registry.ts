@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "./app";
 import { subHash } from "./causally";
 import { MAX_ACTIVE_DEVICES } from "./db";
+import { discovery, expireDiscovery } from "./discovery";
 import { readCappedBody } from "./http";
 import type { Env } from "./config";
 import { checkSignature, fields, hex, uint, uuid, verifyEntry, zero } from "./roster";
@@ -62,10 +63,15 @@ export class DeviceRegistry {
     });
   }
 
+  alarm(): Promise<void> {
+    return this.state.blockConcurrencyWhile(() => expireDiscovery(this.state.storage));
+  }
+
   private async handle(req: Request): Promise<Response> {
     const store = this.state.storage;
     const url = new URL(req.url);
     if (url.pathname === "/purge" && req.method === "DELETE") {
+      await store.deleteAlarm();
       await store.deleteAll();
       return new Response(null, { status: 204 });
     }
@@ -110,6 +116,8 @@ export class DeviceRegistry {
     } catch {
       return error("invalid JSON", 400);
     }
+    if (action === "discovery" || action === "rendezvous")
+      return discovery(store, owner, agent, head.tip, action, body);
     if (action === "roster") {
       const e = verifyEntry(body, owner, agent, head.root);
       if (!e) return error("invalid signed entry", 400);
