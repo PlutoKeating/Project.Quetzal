@@ -699,7 +699,47 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     assert!(nodes_text.stdout.contains("router_holder:"));
     assert!(nodes_text.stdout.contains("[self]"));
 
-    // 6. `qz pair start` 打印短码与 X-Wing HPKE 收件人公钥 bundle。
+    // 6. 重启续用：在授权离线新设备前验证持久化会话能立即恢复 witness_epoch。
+    // 授权但尚未上线的设备会让直连历史不完整，此时按围栏语义必须保持 PartitionLocal。
+    daemon.shutdown()?;
+    drop(daemon);
+    let restarted_cfg = DaemonConfig::new_with_witness_mode(
+        qz_home.clone(),
+        quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub,
+    );
+    let restarted_fabric = restarted_cfg
+        .fabric
+        .clone()
+        .ok_or("重启后必须从持久化会话自动启用 fabric")?;
+    assert_eq!(restarted_fabric.hub_url, hub.https_url);
+    let mut daemon = QuetzalcoatlDaemon::start(restarted_cfg)?;
+    let restarted_status = run_qz(&qz_home, &["status", "--json"])?;
+    assert!(
+        restarted_status.success,
+        "重启后 qz status 失败: {}",
+        restarted_status.stderr
+    );
+    let restarted_json: serde_json::Value = serde_json::from_str(&restarted_status.stdout)?;
+    assert_eq!(
+        restarted_json["fabric"]["logged_in"], true,
+        "unexpected restarted status: {}",
+        restarted_status.stdout
+    );
+    assert_eq!(
+        restarted_json["fabric"]["lease"], "witnessed",
+        "unexpected restarted status: {}",
+        restarted_status.stdout
+    );
+    assert!(
+        restarted_json["fabric"]["witness_epoch"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+    let restarted_nodes = run_qz(&qz_home, &["nodes", "--json"])?;
+    assert!(restarted_nodes.success, "{}", restarted_nodes.stderr);
+
+    // 7. `qz pair start` 打印短码与 X-Wing HPKE 收件人公钥 bundle。
     let start = run_qz(
         &qz_home,
         &["pair", "start", "--hub", &hub.https_url, "--json"],
@@ -737,7 +777,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     assert!(start_text.stdout.contains("short_code:"));
     assert!(start_text.stdout.contains("xwing_hpke_recipient_bundle:"));
 
-    // 7. 错误短码必须类型化失败且不污染会话（随后正确短码仍可加入）。
+    // 8. 错误短码必须类型化失败且不污染会话（随后正确短码仍可加入）。
     let mut bad_code_chars: Vec<char> = short_code.chars().collect();
     if let Some(last) = bad_code_chars.last_mut() {
         *last = if *last == 'Z' { 'Y' } else { 'Z' };
@@ -773,7 +813,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
         bad_approve.stderr
     );
 
-    // 8. `qz pair join` 生成/复用待配对设备身份并完成 Hub 侧加入。
+    // 9. `qz pair join` 生成/复用待配对设备身份并完成 Hub 侧加入。
     let join = run_qz(
         &qz_home,
         &[
@@ -802,7 +842,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
         "join 必须安全落盘待配对设备身份"
     );
 
-    // 9. `qz pair approve` 在已授权设备上完成根签名 + Slot 2 X-Wing HPKE 封装。
+    // 10. `qz pair approve` 在已授权设备上完成根签名 + Slot 2 X-Wing HPKE 封装。
     let approve = run_qz(
         &qz_home,
         &[
@@ -846,7 +886,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
             .contains("qr_pairing_hpke")
     );
 
-    // 10. 错误 PIN 必须类型化拒绝（放在最后，避免 Hub 侧尝试次数锁定影响上面正常流程）。
+    // 11. 错误 PIN 必须类型化拒绝（放在最后，避免 Hub 侧尝试次数锁定影响上面正常流程）。
     let wrong_pin = run_qz(
         &qz_home,
         &["login", "--hub", &hub.https_url, "--pin", "000000"],
@@ -859,7 +899,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     );
     assert!(!wrong_pin.stderr.contains("Ack"));
 
-    // 11. 会话令牌绝不能出现在任何 CLI 输出中。
+    // 12. 会话令牌绝不能出现在任何 CLI 输出中。
     let token = quetzalcoatl_daemon::load_persisted_session(&qz_home)
         .ok_or("登录后必须持久化 Hub 会话")?
         .session_token;
@@ -869,36 +909,6 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
 
     let _ = runtime_info;
     daemon.shutdown()?;
-
-    // 12. 重启续用：不再传任何 --hub，守护进程必须从 `fabric/hub_session.json` 自动恢复并重新取得 witness_epoch。
-    let restarted_cfg = DaemonConfig::new_with_witness_mode(
-        qz_home.clone(),
-        quetzalcoatl_daemon::registry_lease::WitnessMode::LegacyHub,
-    );
-    let restarted_fabric = restarted_cfg
-        .fabric
-        .clone()
-        .ok_or("重启后必须从持久化会话自动启用 fabric")?;
-    assert_eq!(restarted_fabric.hub_url, hub.https_url);
-    let mut restarted = QuetzalcoatlDaemon::start(restarted_cfg)?;
-    let restarted_status = run_qz(&qz_home, &["status", "--json"])?;
-    assert!(
-        restarted_status.success,
-        "重启后 qz status 失败: {}",
-        restarted_status.stderr
-    );
-    let restarted_json: serde_json::Value = serde_json::from_str(&restarted_status.stdout)?;
-    assert_eq!(restarted_json["fabric"]["logged_in"], true);
-    assert_eq!(restarted_json["fabric"]["lease"], "witnessed");
-    assert!(
-        restarted_json["fabric"]["witness_epoch"]
-            .as_u64()
-            .unwrap_or(0)
-            >= 1
-    );
-    let restarted_nodes = run_qz(&qz_home, &["nodes", "--json"])?;
-    assert!(restarted_nodes.success, "{}", restarted_nodes.stderr);
-    restarted.shutdown()?;
 
     Ok(())
 }
