@@ -154,7 +154,7 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
     let kernel_a = build_kernel(&home_a, agent_id, &device_a, &ring)?;
     let kernel_b = build_kernel(&home_b, agent_id, &device_b, &ring)?;
 
-    let node_a = FabricNode::bind(
+    let node_a = FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id,
             device: device_a.clone(),
@@ -169,9 +169,10 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
             local_capabilities: None,
         },
         None,
+        true,
     )
     .await?;
-    let node_b = FabricNode::bind(
+    let node_b = FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id,
             device: device_b.clone(),
@@ -188,6 +189,7 @@ async fn peer_only_staged_sync_works_without_any_hub_relay() -> TestResult {
         Some(Arc::new(IngestHandler {
             kernel: Arc::clone(&kernel_b),
         })),
+        true,
     )
     .await?;
 
