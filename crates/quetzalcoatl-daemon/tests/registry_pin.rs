@@ -35,6 +35,35 @@ fn independent_pin_and_monotonic_floor_survive_reopen() -> Result<(), Box<dyn st
 }
 
 #[test]
+fn sqlite_height_boundary_rejects_overflow_and_negative_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let agent = AgentId::new_v4();
+    let home = std::env::temp_dir().join(format!("registry-height-{agent}"));
+    let pins = LocalPins::at(&home);
+    let sub = [7; 32];
+    let root = [8; 32];
+    let max = Checkpoint {
+        height: u64::try_from(i64::MAX)?,
+        tip: "ab".repeat(32),
+    };
+    let overflow = Checkpoint {
+        height: max.height + 1,
+        tip: "cd".repeat(32),
+    };
+    assert!(pins.confirm(&sub, agent, &root, &overflow).is_err());
+    pins.confirm(&sub, agent, &root, &Checkpoint::default())?;
+    pins.advance(&sub, agent, &root, &Checkpoint::default(), &max)?;
+    assert!(pins.advance(&sub, agent, &root, &max, &overflow).is_err());
+    assert_eq!(pins.load(&sub, agent)?, (root, max));
+    let db = rusqlite::Connection::open(home.join("fabric/registry-trust.sqlite3"))?;
+    assert_eq!(db.execute("UPDATE pins SET height = -1", [])?, 1);
+    assert!(pins.load(&sub, agent).is_err());
+    drop(db);
+    std::fs::remove_dir_all(home)?;
+    Ok(())
+}
+
+#[test]
 fn legacy_requires_a_separate_explicit_mode() {
     assert_eq!(WitnessMode::parse(None), WitnessMode::Disabled);
     assert_eq!(
