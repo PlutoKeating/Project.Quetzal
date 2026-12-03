@@ -4,7 +4,7 @@ import { isRouteErrorResponse, Link, Links, Meta, Outlet, Scripts, ScrollRestora
 import sora400 from "@design/fonts/sora-latin-400-normal.woff2?url";
 import sora500 from "@design/fonts/sora-latin-500-normal.woff2?url";
 import opticsSrc from "@design/scripts/optics.js?url&no-inline";
-import themeSrc from "@design/scripts/theme.js?url&no-inline";
+import themeSrc from "./theme.js?url&no-inline";
 import systemHref from "@design/styles.css?url";
 import { OpticalLayers, SiteShell } from "./components/SiteShell";
 import { HTML_LANG, SITE_ORIGIN, alternatePath, chrome, langFromPath, localized } from "./i18n/core";

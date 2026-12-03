@@ -163,11 +163,11 @@ describe("site map", () => {
 });
 
 describe("page shell", () => {
-  it("exposes a labelled Morning preference on every localized page", () => {
+  it("exposes one labelled light-theme button on every localized page", () => {
     for (const page of pages) {
       const header = page.html.split("</header>")[0] ?? "";
-      expect(header).toContain(`role="switch" aria-label="${page.lang === "en" ? "Morning theme" : "晨光主题"}" data-gleanit-morning`);
-      expect(count(header, '<svg class="site-theme-')).toBe(2);
+      expect(header).toContain(`type="button" class="site-theme" aria-label="${page.lang === "en" ? "Light theme" : "浅色主题"}" aria-pressed="false"`);
+      expect(count(header, 'class="site-theme-glyph"')).toBe(1);
       expect(header).toContain(`href="${localized(page.lang, "/#highlights")}"`);
       const footer = page.html.split("<footer")[1] ?? "";
       expect([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]])).toEqual([

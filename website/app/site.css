@@ -57,16 +57,19 @@ html {
 .site-header-links { gap: clamp(8px, 2vw, 28px); }
 .site-header-row .site-brand-icon { width: 24px; height: 24px; }
 .site-theme {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   position: relative;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
 }
-.site-theme input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.site-theme:focus-within { outline: 1px solid var(--qz-focus); }
-.site-theme-moon, [data-theme="morning"] .site-theme-sun { display: none; }
-[data-theme="morning"] .site-theme-moon { display: block; }
+html[data-theme="light"] .site-theme-glyph { d: path("M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z"); }
 .site-footer { border-top: 1px solid var(--qz-hairline); padding-block: 32px; }
 .site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; font-size: 1rem; }
 .site-footer-links a:hover { text-decoration: underline; }

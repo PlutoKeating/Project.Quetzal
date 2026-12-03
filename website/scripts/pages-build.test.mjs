@@ -6,6 +6,21 @@ const output = new URL('../pages-build/client/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, output), 'utf8');
 const canonical = 'https://gleanit.plutokeating.beer';
 
+test('the shipped styles contain only the explicit light palette and glyph override', () => {
+  const css = readdirSync(new URL('assets/', output)).filter(f => f.endsWith('.css')).map(f => read(`assets/${f}`)).join('\n');
+  assert.doesNotMatch(css, /morning|prefers-color-scheme/i);
+  const rules = [...css.matchAll(/([^{}]*\[data-theme[^{}]*)\{([^{}]*)\}/g)];
+  assert.ok(rules.length >= 2);
+  for (const [, selector, declarations] of rules) {
+    assert.match(selector.trim(), /^html\[data-theme=["']?light["']?\](?: \.site-theme-glyph)?$/);
+    for (const declaration of declarations.split(';').filter(Boolean)) {
+      // Lightning CSS emits these two inert sentinels for color-scheme:light.
+      if (!selector.includes('glyph') && /^--lightningcss-(?:light:initial|dark: )$/.test(declaration)) continue;
+      assert.match(declaration, selector.includes('glyph') ? /^d:/ : /^(?:color-scheme|--qz-(?:ink|void|line|glass|stage-glass|fill|surface|well|inline-code|hairline|border|ice|amber|focus|selection|scroll-thumb)[\w-]*):/);
+    }
+  }
+});
+
 test('footer destinations and highlights exist in the static output in both languages', () => {
   for (const prefix of ['', 'en/']) {
     const home = read(`${prefix}index.html`);

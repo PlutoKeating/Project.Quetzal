@@ -24,7 +24,7 @@ GleanIt 的静态官网与发布镜像。Pages 官网独立构建；现有发布
 
 唯一的视觉语言是 `../packages/design-system`（「五彩斑斓的黑」）。官网不另存副本：
 
-所有页面共用页首的亮点、下载、语言直链和晨光开关。无偏好时为深色；中英文页面共享同源选择。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
+所有页面共用页首的亮点、下载、语言直链和日/月按钮。官网默认深色，按钮原地切换深浅色；中英文页面共享同源选择，旧 `morning` 存储在首次读取时迁移为 `light`。`vite.config.ts` 仅取共享浅色样式的调色变量，保留深色版式及光效结构，不影响其他应用。页脚的 About Us、Terms & Conditions、Privacy Policy 分别指向本语言的 `/about`、`/terms`、`/privacy` 页面。
 
 - 样式：`app/root.tsx` 直接引入设计系统的 `styles.css`（tokens 与全部 `.qz-*` 组件）。
 - 字体与光学脚本：构建时由 Vite 从设计系统目录取进产物，`postbuild` 逐字节比对。
@@ -56,6 +56,8 @@ npm run build      # 输出到 build/client
 npm run preview    # wrangler dev（本地 Worker + 静态资源）
 npm run check      # typecheck + test + build
 ```
+
+深浅色回归：在安装了 Playwright Chromium 的 QA 环境运行 `node scripts/theme-browser.cjs <站点来源> <证据目录>`（Playwright 不在生产构建依赖中）。它逐页比较两种宽度的元素边框盒、布局、字形样式与前后伪元素，保存整页截图和正文/代码样本，并验证偏好迁移及导航、焦点、草稿与滚动位置。
 
 ## 部署
 

@@ -15,17 +15,13 @@ export function OpticalLayers({ reading }: { reading: boolean }) {
 
 function ThemeSwitch({ label }: { label: string }) {
   return (
-    <label className="site-theme">
-      <input type="checkbox" role="switch" aria-label={label} data-gleanit-morning="" ref={(el) => {
-        if (el) el.checked = document.documentElement.dataset.theme === "morning";
-      }} />
-      <svg className="site-theme-sun" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-        <circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+    <button type="button" className="site-theme" aria-label={label} aria-pressed={false} suppressHydrationWarning ref={el => {
+      if (el) el.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'light'));
+    }}>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path className="site-theme-glyph" d="M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
       </svg>
-      <svg className="site-theme-moon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-        <path d="M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z" />
-      </svg>
-    </label>
+    </button>
   );
 }
 
@@ -51,7 +47,7 @@ function SiteNav() {
             {t.nav.download}
           </Link>
           <Link to={alternate} hrefLang={HTML_LANG[other]} lang={HTML_LANG[other]}>{chrome[other].langShort}</Link>
-          <ThemeSwitch label={lang === "zh" ? "晨光主题" : "Morning theme"} />
+          <ThemeSwitch label={lang === "zh" ? "浅色主题" : "Light theme"} />
         </nav>
       </div>
     </header>
