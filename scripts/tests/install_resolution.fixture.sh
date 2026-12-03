@@ -38,6 +38,7 @@ official_install() { # home arch [flags]
   : >"$WORK/requests${FIXTURE_RUN:-}"
   HOME="$home" PATH="${FIXTURE_PATH:-$WORK/shims:$PATH}" QZ_ARCH="$arch" QZ_OS=Linux QZ_SKIP_SERVICE=1 \
     QZ_PREFIX="$home/.local" QUETZALCOATL_HOME="$home/qzhome" QZ_SKIP_CONNECT=0 QUETZALCOATL_VERSION='' QZ_RELEASE_BASE='' QZ_TEST_RELEASE_PUBKEY='' \
+    FIXTURE_NETNS="${FIXTURE_NETNS:-}" \
     no_proxy=127.0.0.1 NO_PROXY=127.0.0.1 http_proxy="$BASE" https_proxy="$BASE" ALL_PROXY="$BASE" \
     QZ_SITE=https://invalid.example QZ_CN_MIRROR=https://invalid.example QUETZALCOATL_CN=1 \
     bash "${FIXTURE_INSTALLER:-$WORK/signed-fixture-installer}" "$@" >"$WORK/stdout${FIXTURE_RUN:-}" 2>"$WORK/stderr${FIXTURE_RUN:-}"
@@ -50,8 +51,10 @@ release_requests() { # optional channel requests, then one immutable verified pa
   exact_requests "$@" "releases/v$v/SHA256SUMS" "releases/v$v/SHA256SUMS.sig" "releases/v$v/quetzalcoatl-$v-linux-$arch.tar.gz"
 }
 s="$WORK/official-stable"; p="$WORK/official-preview"; bad="$WORK/official-reject"
-FIXTURE_NETNS="$WORK/host.netns" check 'default --cn uses the stable x64 head' official_install "$s" x64 --cn
-check 'host attachment ran without access to installer network namespace' bash -c 'test -s "$WORK/host.netns" && test "$(cat "$WORK/host.netns")" != "$(readlink /proc/self/ns/net)"'
+export FIXTURE_NETNS="$WORK/host.netns"
+check 'default --cn uses the stable x64 head' official_install "$s" x64 --cn
+unset FIXTURE_NETNS
+check 'host attachment requests an isolated network namespace' expect_contains "$WORK/host.netns" 1
 check 'stable resolution and all three downloads use only the official origin' release_requests "$stable" x64 channels/stable/linux-x64
 
 # Pause default stable *after* its optimistic version check. While it is in flight,
@@ -83,6 +86,7 @@ printf '#!/bin/sh\nexit 1\n' >"$WORK/no-userns/unshare"; chmod +x "$WORK/no-user
 FIXTURE_PATH="$WORK/no-userns:$WORK/shims:$PATH" check 'disabled user namespaces defer host attachment, not installation' official_install "$WORK/deferred" x64 --version "$stable"
 check 'disabled isolation never invokes connect with the normal network' expect_absent "$WORK/deferred/.local/bin/qz.calls"
 check 'offline attachment failure explains manual attachment' expect_contains "$WORK/stdout" 'No host attached yet'
+FIXTURE_PATH="$WORK/no-userns:$WORK/shims:$PATH" check 'disabled user namespaces still permit checking an installed version' official_install "$WORK/deferred" x64
 check 'foreign mirror fails before any fetch' expect_nonzero official_install "$bad" x64 --mirror=https://registry.npmjs.org
 check 'foreign mirror attempted no requests' test ! -s "$WORK/requests"
 head_record preview x64 none

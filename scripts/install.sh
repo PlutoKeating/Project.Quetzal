@@ -85,6 +85,7 @@ advise_missing() { # what apt-pkg dnf-pkg pacman-pkg apk-pkg brew-pkg
 
 require_tools() {
   have flock || die 'flock (util-linux) is required to serialize installs into this prefix'
+  have timeout || die 'timeout (coreutils) is required to bound executable health checks'
   if ! have curl && ! have wget; then
     advise_missing "curl or wget" curl curl curl curl curl
     die "cannot download the release without curl or wget"
@@ -295,7 +296,7 @@ guard_downgrade() {
     current=$(cat "$STATE_DIR/installed-version" 2>/dev/null) && valid_version "$current" || die 'installed version unknown; use --version to replace explicitly'
     # Receipts in older installations are shared across --prefix values. Check the target
     # itself before trusting the receipt; never let an older prefix authorize a downgrade.
-    banner=$(timeout 5 unshare --user --map-current-user --net -- "$PREFIX/bin/qz" --version 2>>"$LOG") &&
+    banner=$(timeout -k 1 5 "$PREFIX/bin/qz" --version 2>>"$LOG") &&
       version_banner_matches "$current" "$banner" || die 'cannot confirm installed version for this prefix; use --version to replace explicitly'
     if version_is_older "$VERSION" "$current"; then die "keeping installed v$current; use --version $VERSION to downgrade explicitly"; fi
   fi
@@ -655,18 +656,10 @@ version_banner_matches() {
 }
 
 health_check() {
-  local out rc pid watcher
+  local out
   [ -x "$PREFIX/bin/qz" ] || return 1
   out="$TMP/health.out"
-  "$PREFIX/bin/qz" --version >"$out" 2>>"$LOG" &
-  pid=$!
-  ( sleep 30; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
-  watcher=$!
-  wait "$pid"
-  rc=$?
-  kill "$watcher" 2>/dev/null
-  wait "$watcher" 2>/dev/null
-  [ $rc -eq 0 ] || return 1
+  timeout -k 1 30 "$PREFIX/bin/qz" --version >"$out" 2>>"$LOG" || return 1
   # 精确版本令牌：允许 `qz 2.0.0` / `qz (GleanIt CLI) 2.0.0` / `v2.0.0`，
   # 但 `2.0.0-alpha.1` 不得冒充 `2.0.0`（发布 tag 与二进制必须完全一致）。
   version_banner_matches "$VERSION" "$(cat "$out")"

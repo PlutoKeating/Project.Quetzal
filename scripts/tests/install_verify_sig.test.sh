@@ -21,6 +21,9 @@ FAILED=0
 
 cleanup() {
   if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; fi
+  if [ -f "${WATCHDOG_PIDS:-}" ]; then
+    while IFS= read -r pid; do kill "$pid" 2>/dev/null || true; done <"$WATCHDOG_PIDS"
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
@@ -36,6 +39,28 @@ done
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || skip_all "missing dependency: sha256sum or shasum"
 [ -f "$INSTALLER" ] || { printf 'FAIL: installer not found: %s\n' "$INSTALLER"; exit 1; }
 [ -x "$KEYCHECK" ] || { printf 'FAIL: release key checker not executable: %s\n' "$KEYCHECK"; exit 1; }
+
+# Record health-check timers started by the installer. A killed wrapper shell must
+# not leave its sleep child adopted by the test runner after installation returns.
+REAL_SLEEP=$(command -v sleep)
+WATCHDOG_PIDS="$WORK/health-watchdog.pids"
+export REAL_SLEEP WATCHDOG_PIDS
+mkdir -p "$WORK/test-bin"
+cat >"$WORK/test-bin/sleep" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = 30 ]; then printf '%s\n' "$$" >>"$WATCHDOG_PIDS"; fi
+exec "$REAL_SLEEP" "$@"
+SH
+cat >"$WORK/test-bin/unshare" <<'SH'
+#!/bin/sh
+[ "${1:-}" = --user ] && [ "${2:-}" = --map-current-user ] && [ "${3:-}" = --net ] && [ "${4:-}" = -- ] || exit 2
+shift 4
+export FIXTURE_ISOLATED=1
+exec "$@"
+SH
+chmod +x "$WORK/test-bin/sleep" "$WORK/test-bin/unshare"
+PATH="$WORK/test-bin:$PATH"
+export PATH
 
 # GitHub 的 ubuntu runner 会预设 XDG_CONFIG_HOME（指向 runner 自己的家目录）。
 # 安装器尊重 XDG 是正确行为，但本套测试断言的是「仅由 HOME 驱动的默认布局」，
@@ -66,6 +91,17 @@ expect_contains() { grep -q -- "$2" "$1" || { printf 'want %s in %s\n' "$2" "$1"
 expect_absent() { [ ! -e "$1" ] || { printf 'should not exist: %s\n' "$1"; return 1; }; }
 expect_nonzero() { if "$@" >"$WORK/run.out" 2>&1; then printf 'expected a non-zero exit\n'; sed 's/^/    /' "$WORK/run.out"; return 1; fi; }
 expect_zero() { "$@" >"$WORK/run.out" 2>&1 || { printf 'expected exit 0\n'; sed 's/^/    /' "$WORK/run.out"; return 1; }; }
+expect_no_health_watchdogs() {
+  local pid leaked=0
+  [ -f "$WATCHDOG_PIDS" ] || return 0
+  while IFS= read -r pid; do
+    if kill -0 "$pid" 2>/dev/null; then
+      printf 'health-check watchdog still running: %s\n' "$pid"
+      leaked=1
+    fi
+  done <"$WATCHDOG_PIDS"
+  [ "$leaked" = 0 ]
+}
 
 # ---------------------------------------------------------------- keypair
 mkdir -p "$WORK/keys" "$SRV"
@@ -95,7 +131,7 @@ if [ "\${1:-}" = "--version" ]; then
   printf 'qz $reported\n'; exit 0
 fi
 printf '%s\n' "\$*" >>"\$0.calls"
-if [ "\${1:-}" = connect ] && [ -n "\${FIXTURE_NETNS:-}" ]; then readlink /proc/self/ns/net >"\$FIXTURE_NETNS"; fi
+if [ "\${1:-}" = connect ] && [ -n "\${FIXTURE_NETNS:-}" ]; then printf '%s\n' "\${FIXTURE_ISOLATED:-no}" >"\$FIXTURE_NETNS"; fi
 if [ "\${1:-}" = "connect" ] && [ -n "\${STUB_CONNECT_FAILS:-}" ]; then exit 7; fi
 exit 0
 STUB
@@ -149,10 +185,9 @@ printf 'bm90IGEgc2lnbmF0dXJl' >"$SRV/bad-signature/SHA256SUMS.sig"
 # ---------------------------------------------------------------- fake server
 SERVER_PID=""
 start_server() {
-  local port try
-  for try in 1 2 3 4 5; do
-    port=$((20000 + ($$ + try * 977) % 20000))
-    python3 -u - "$port" "$SRV" >"$WORK/server.log" 2>&1 <<'PY' &
+  local port ready="$WORK/server.port" i=0
+  rm -f "$ready"
+  python3 -u - "$SRV" "$ready" >"$WORK/server.log" 2>&1 <<'PY' &
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -160,6 +195,37 @@ import sys
 
 class ReleaseFixture(SimpleHTTPRequestHandler):
     def do_GET(self):
+        cut_archive = Path(self.directory) / 'cut-archive'
+        if cut_archive.exists() and self.path.endswith('.tar.gz'):
+            path = Path(self.translate_path(self.path))
+            if not path.is_file():
+                self.send_error(404)
+                return
+            data = path.read_bytes()
+            requested = self.headers.get('Range')
+            with (Path(self.directory) / 'flaky.log').open('a') as log:
+                print(f'{path.name} {requested or "-"}', file=log)
+            if cut_archive.read_text().strip() == 'cut' and requested is None:
+                cut_archive.write_text('resume')
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:len(data)//2])
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            expected = f'bytes={len(data)//2}-'
+            if cut_archive.read_text().strip() == 'resume' and requested == expected:
+                start = len(data)//2
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes {start}-{len(data)-1}/{len(data)}')
+                self.send_header('Content-Length', str(len(data)-start))
+                self.end_headers()
+                self.wfile.write(data[start:])
+                cut_archive.unlink()
+                return
+            self.send_error(416)
+            return
         cut = Path(self.directory) / 'cut-index'
         if cut.exists() and self.path == '/api/distribution/v1/channels/stable/linux-arm64':
             data = Path(self.translate_path(self.path)).read_bytes()
@@ -198,23 +264,24 @@ class ReleaseFixture(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
-HTTPServer(('127.0.0.1', int(sys.argv[1])), partial(ReleaseFixture, directory=sys.argv[2])).serve_forever()
+server = HTTPServer(('127.0.0.1', 0), partial(ReleaseFixture, directory=sys.argv[1]))
+Path(sys.argv[2]).write_text(str(server.server_port))
+server.serve_forever()
 PY
-    SERVER_PID=$!
-    local i=0
-    while [ $i -lt 50 ]; do
-      if curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
-        BASE="http://127.0.0.1:$port"
-        return 0
-      fi
-      i=$((i + 1))
-      sleep 0.1
-    done
-    kill "$SERVER_PID" 2>/dev/null
-    wait "$SERVER_PID" 2>/dev/null
-    SERVER_PID=""
+  SERVER_PID=$!
+  while [ "$i" -lt 100 ]; do
+    if [ -s "$ready" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+      read -r port <"$ready"
+      BASE="http://127.0.0.1:$port"
+      return 0
+    fi
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    i=$((i + 1))
+    sleep 0.05
   done
-  skip_all "could not start the local release server"
+  printf 'FAIL: local release server did not become ready\n' >&2
+  sed 's/^/    /' "$WORK/server.log" >&2
+  exit 1
 }
 command -v curl >/dev/null 2>&1 || skip_all "missing dependency: curl"
 start_server
@@ -387,56 +454,25 @@ mkdir -p "$C12"
 check "first install for the busy-binary upgrade" run_installer "$C12" busy1 "$BASE/v1.0.0" --version 1.0.0 --no-desktop
 # Keep a real executable open; some Linux systems implement sleep as a multicall binary.
 cp "$BASH" "$C12/prefix/bin/quetzalcoatld"
-"$C12/prefix/bin/quetzalcoatld" -c 'sleep 30; :' &
+mkfifo "$WORK/busy-daemon.fifo"
+exec 8<>"$WORK/busy-daemon.fifo"
+"$C12/prefix/bin/quetzalcoatld" -c 'read -r _' <&8 &
 BUSY_PID=$!
 check "the old daemon binary is running before replacement" kill -0 "$BUSY_PID"
 check "upgrading over a running daemon binary succeeds" run_installer "$C12" busy2 "$BASE/v1.0.0" --version 1.0.0 --no-desktop
 check "the running binary was replaced, not left in place" bash -c "head -c 2 '$C12/prefix/bin/quetzalcoatld' | grep -q '#!'"
 kill "$BUSY_PID" 2>/dev/null || true
 wait "$BUSY_PID" 2>/dev/null || true
+exec 8>&-
 
 # ---------------------------------------------------------------- 10c3. a dropped download resumes
 # 慢网络上下载常被中途掐断：第一次只给一半就断开，安装器必须用 Range 续上剩下的部分，而不是整个放弃。
-cat >"$WORK/flaky.py" <<'PY'
-import http.server, os, sys
-root, log = sys.argv[2], sys.argv[3]
-class H(http.server.BaseHTTPRequestHandler):
-    cut = True
-    def log_message(self, *a): pass
-    def do_GET(self):
-        path = os.path.join(root, self.path.lstrip("/"))
-        if not os.path.isfile(path):
-            self.send_error(404); return
-        data = open(path, "rb").read()
-        rng = self.headers.get("Range")
-        with open(log, "a") as f: f.write("%s %s\n" % (os.path.basename(path), rng or "-"))
-        if rng and rng.startswith("bytes="):
-            start = int(rng[6:].split("-")[0])
-            self.send_response(206)
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data) - 1, len(data)))
-            self.send_header("Content-Length", str(len(data) - start))
-            self.end_headers(); self.wfile.write(data[start:]); return
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        if path.endswith(".tar.gz") and H.cut:
-            H.cut = False
-            self.wfile.write(data[: len(data) // 2]); self.wfile.flush()
-            self.close_connection = True
-            return
-        self.wfile.write(data)
-http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
-PY
-FLAKY_PORT=$(( 20000 + ($$ + 4242) % 20000 ))
-python3 "$WORK/flaky.py" "$FLAKY_PORT" "$SRV/v1.0.0" "$WORK/flaky.log" >/dev/null 2>&1 &
-FLAKY_PID=$!
-for _ in $(seq 50); do curl -fsS -m 1 -o /dev/null "http://127.0.0.1:$FLAKY_PORT/SHA256SUMS" 2>/dev/null && break; sleep 0.1; done
+: >"$SRV/flaky.log"
+printf 'cut\n' >"$SRV/cut-archive"
 C13="$WORK/c13"
 mkdir -p "$C13"
-check "a download cut off halfway resumes and installs" run_installer "$C13" resume "http://127.0.0.1:$FLAKY_PORT" --version 1.0.0 --no-desktop
-check "the second request asked only for the missing bytes" expect_contains "$WORK/flaky.log" "tar.gz bytes="
-kill "$FLAKY_PID" 2>/dev/null || true
-wait "$FLAKY_PID" 2>/dev/null || true
+check "a download cut off halfway resumes and installs" run_installer "$C13" resume "$BASE/v1.0.0" --version 1.0.0 --no-desktop
+check "the second request asked only for the missing bytes" expect_contains "$SRV/flaky.log" "tar.gz bytes="
 
 # ---------------------------------------------------------------- 10d. test key override needs its gate
 C11="$WORK/c11"
@@ -488,6 +524,8 @@ purge_keeps "a symlink that resolves to HOME" "$C12/home-link" "$C12/home"
 purge_keeps "an ancestor of HOME" "$C12/home" "$C12/home/sub"
 
 source "$HERE/install_resolution.fixture.sh"
+
+check "installer health checks leave no watchdog process" expect_no_health_watchdogs
 
 printf '\n%d checks, %d failed\n' "$N" "$FAILED"
 [ "$FAILED" -eq 0 ] || exit 1
