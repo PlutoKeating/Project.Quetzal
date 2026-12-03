@@ -64,7 +64,7 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
     )?;
     let packs = kernel.spine_mut().seal_checkpoint(None, now + 2)?;
     assert!(!packs.is_empty());
-    let node = FabricNode::bind(
+    let node = FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id,
             device: a.clone(),
@@ -81,6 +81,7 @@ async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
             }),
         },
         None,
+        true,
     )
     .await?;
     let relay: iroh::RelayUrl = hub.https_url.parse()?;
@@ -810,7 +811,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
         max_workers: 4,
     };
 
-    let node_a = FabricNode::bind(
+    let node_a = FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id,
             device: device_a.clone(),
@@ -827,10 +828,11 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
             hub_client: hub_a.clone(),
             worker_pool: Arc::clone(&pool_a),
         })),
+        true,
     )
     .await?;
 
-    let node_b = FabricNode::bind(
+    let node_b = FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id,
             device: device_b.clone(),
@@ -847,6 +849,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
             hub_client: hub_b.clone(),
             worker_pool: Arc::clone(&pool_b),
         })),
+        true,
     )
     .await?;
 
