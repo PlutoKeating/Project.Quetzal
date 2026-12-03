@@ -97,6 +97,11 @@ struct Grant {
     store: iroh_blobs::store::mem::MemStore,
 }
 
+#[cfg(feature = "direct-objects")]
+type GrantKey = (EndpointId, u64, [u8; 32]);
+#[cfg(feature = "direct-objects")]
+type ScopedGrantRegistry = Arc<Mutex<BTreeMap<GrantKey, Grant>>>;
+
 #[derive(Clone)]
 pub(super) struct ObjectPlane {
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
@@ -106,7 +111,7 @@ pub(super) struct ObjectPlane {
     #[cfg(feature = "direct-objects")]
     agent: AgentId,
     #[cfg(feature = "direct-objects")]
-    grants: Arc<Mutex<BTreeMap<(EndpointId, u64, [u8; 32]), Grant>>>,
+    grants: ScopedGrantRegistry,
 }
 impl ObjectPlane {
     pub(super) fn enabled(&self) -> bool {
