@@ -2312,8 +2312,12 @@ fn history_page_from_store(
     let mut bytes = 0usize;
     while let Some(row) = rows.next().map_err(db_err)? {
         let device: String = row.get(1).map_err(db_err)?;
-        let first: u64 = row.get(2).map_err(db_err)?;
-        let last: u64 = row.get(3).map_err(db_err)?;
+        let seq = |column: usize| {
+            u64::try_from(row.get::<_, i64>(column).map_err(db_err)?)
+                .map_err(|_| history_error("negative pack sequence"))
+        };
+        let first = seq(2)?;
+        let last = seq(3)?;
         if range
             .as_ref()
             .is_some_and(|(d, end)| d != &device || first > *end)

@@ -4,7 +4,9 @@ use super::*;
 pub(super) const ALPN: &[u8] = b"/quetzalcoatl/scoped-pack/2";
 const MAX_REFS: usize = 256;
 const MAX_BATCH: u64 = 64 << 20;
+#[cfg(feature = "direct-objects")]
 const CHUNK_BYTES: usize = 1 << 20;
+#[cfg(feature = "direct-objects")]
 const HEADER_BYTES: usize = 64 << 10;
 
 pub(super) fn enabled() -> bool {
@@ -258,8 +260,13 @@ impl ObjectPlane {
                 if !list.is_empty() {
                     return Err(refused());
                 } // Never accept inline packs on v2 wire.
+                #[cfg(not(feature = "direct-objects"))]
+                if !wire.objects.is_empty() {
+                    return Err(refused());
+                }
                 #[cfg(feature = "direct-objects")]
                 let mut pending: Option<SealedPackfile> = None;
+                #[cfg(feature = "direct-objects")]
                 for object in wire.objects {
                     if object.epoch != epoch
                         || !(33..=(CHUNK_BYTES as u64 + 32)).contains(&object.bytes)
@@ -271,35 +278,29 @@ impl ObjectPlane {
                     {
                         return Err(refused());
                     }
-                    #[cfg(not(feature = "direct-objects"))]
-                    return Err(refused());
-                    #[cfg(feature = "direct-objects")]
-                    {
-                        if object.header == pending.is_some() {
+                    if object.header == pending.is_some() {
+                        return Err(refused());
+                    }
+                    let mut metadata = Vec::new();
+                    let output = match pending.as_mut() {
+                        Some(pack) => &mut pack.ciphertext,
+                        None => &mut metadata,
+                    };
+                    tokio::time::timeout(
+                        Duration::from_secs(30),
+                        self.fetch(conn, &object, output),
+                    )
+                    .await
+                    .map_err(|_| refused())??;
+                    if object.header {
+                        pending = Some(self.decode_header(&metadata)?);
+                    }
+                    if object.end {
+                        let pack = pending.take().ok_or_else(refused)?;
+                        if pack.pack_id.as_bytes() != blake3::hash(&pack.ciphertext).as_bytes() {
                             return Err(refused());
                         }
-                        let mut metadata = Vec::new();
-                        let output = match pending.as_mut() {
-                            Some(pack) => &mut pack.ciphertext,
-                            None => &mut metadata,
-                        };
-                        tokio::time::timeout(
-                            Duration::from_secs(30),
-                            self.fetch(conn, &object, output),
-                        )
-                        .await
-                        .map_err(|_| refused())??;
-                        if object.header {
-                            pending = Some(self.decode_header(&metadata)?);
-                        }
-                        if object.end {
-                            let pack = pending.take().ok_or_else(refused)?;
-                            if pack.pack_id.as_bytes() != blake3::hash(&pack.ciphertext).as_bytes()
-                            {
-                                return Err(refused());
-                            }
-                            list.push(pack);
-                        }
+                        list.push(pack);
                     }
                 }
                 #[cfg(feature = "direct-objects")]

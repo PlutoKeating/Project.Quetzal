@@ -501,8 +501,13 @@ describe("worker: install scripts and headers", () => {
     }
     expect(body).toContain('BRAND="quetzalcoatl"');
     expect(body).toContain("quetzalcoatld.service");
-    expect(body).toContain('REPO="PlutoKeating/Project.Quetzal"');
-    expect(body).toContain("https://github.com/$REPO/releases/download/$TAG");
+    expect(body).toContain('SITE="https://gleanit.plutokeating.beer"');
+    expect(body).toContain('RELEASE_API="$SITE/api/distribution/v1"');
+    expect(body).toContain('base=${QZ_RELEASE_BASE:-$RELEASE_API/releases/$TAG}');
+    expect(body).not.toContain("github.com/");
+    expect(body).toContain('verify_signature "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" || die');
+    expect(body).toContain('expected=$(sums_hash "$TMP/SHA256SUMS" "$ASSET" "$TAG") || die');
+    expect(body).toContain('[ "$got" = "$expected" ] || die');
   });
 
   it("sets CSP, HSTS, nosniff, Referrer-Policy and Permissions-Policy on every route it owns", async () => {

@@ -46,10 +46,12 @@ pub trait RegistryPinStore: Send + Sync {
     ) -> Result<()>;
 }
 
+type ExpiringRoster = (Instant, Arc<VerifiedRosterPrefix>);
+
 /// A short-lived read-only view of a pinned, replayed roster. A lease grant alone
 /// never authorizes payload, and a standby device need not acquire the writer lease.
 #[derive(Clone, Default)]
-pub struct VerifiedPeers(Arc<RwLock<Option<(Instant, Arc<VerifiedRosterPrefix>)>>>);
+pub struct VerifiedPeers(Arc<RwLock<Option<ExpiringRoster>>>);
 
 impl VerifiedPeers {
     pub(crate) fn current(&self) -> Option<Arc<VerifiedRosterPrefix>> {
