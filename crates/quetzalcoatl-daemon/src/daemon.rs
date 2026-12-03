@@ -3363,7 +3363,8 @@ impl QuetzalcoatlDaemon {
             .as_ref()
             .filter(|_| quetzalcoatl_fabric::FabricNode::direct_objects_configured())
             .and_then(|lease| {
-                match crate::fabric::RegistryDirect::start(&shared_core, lease.peers.clone()) {
+                match crate::fabric::RegistryDirect::start(&shared_core, Arc::clone(&lease.client))
+                {
                     Ok((direct, runtime)) => {
                         let _ = shared_core.direct.set(direct);
                         Some(runtime)

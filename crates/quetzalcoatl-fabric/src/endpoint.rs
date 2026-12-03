@@ -49,6 +49,8 @@ use crate::worker_pool::{
 pub const FABRIC_ALPN: &[u8] = b"/quetzalcoatl/fabric/data/2";
 #[path = "pack_store.rs"]
 mod pack_store;
+#[path = "rendezvous.rs"]
+mod rendezvous;
 use pack_store::{ObjectPlane, Wire};
 const BOOTSTRAP_ALPN: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
 

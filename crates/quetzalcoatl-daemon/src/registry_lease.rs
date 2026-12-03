@@ -20,6 +20,9 @@ fn denied(s: &str) -> QuetzalcoatlError {
 fn db_err(_: rusqlite::Error) -> QuetzalcoatlError {
     denied("registry trust database unavailable or binding already exists")
 }
+fn sql_height(height: u64) -> Result<i64> {
+    i64::try_from(height).map_err(|_| denied("checkpoint height exceeds SQLite INTEGER range"))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WitnessMode {
@@ -87,7 +90,7 @@ impl LocalPins {
                 hex_encode(sub),
                 agent.to_string(),
                 hex_encode(root),
-                floor.height,
+                sql_height(floor.height)?,
                 floor.tip
             ],
         )
@@ -100,23 +103,19 @@ impl LocalPins {
 }
 impl RegistryPinStore for LocalPins {
     fn load(&self, sub: &[u8; 32], agent: AgentId) -> Result<([u8; 32], Checkpoint)> {
-        let (key, cp): (String, Checkpoint) = self
+        let (key, height, tip): (String, i64, String) = self
             .open()?
             .query_row(
                 "SELECT root,height,tip FROM pins WHERE sub=? AND agent=?",
                 params![hex_encode(sub), agent.to_string()],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        Checkpoint {
-                            height: r.get(1)?,
-                            tip: r.get(2)?,
-                        },
-                    ))
-                },
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(db_err)?;
-        Ok((hex_decode_fixed("registry root", &key)?, cp))
+        let height = u64::try_from(height).map_err(|_| denied("negative checkpoint height"))?;
+        Ok((
+            hex_decode_fixed("registry root", &key)?,
+            Checkpoint { height, tip },
+        ))
     }
     fn advance(
         &self,
@@ -129,7 +128,10 @@ impl RegistryPinStore for LocalPins {
         if new.height < old.height || (new.height == old.height && new != old) {
             return Err(denied("registry rollback or fork"));
         }
-        let n=self.open()?.execute("UPDATE pins SET height=?, tip=? WHERE sub=? AND agent=? AND root=? AND height=? AND tip=?",params![new.height,new.tip,hex_encode(sub),agent.to_string(),hex_encode(root),old.height,old.tip]).map_err(db_err)?;
+        let n = self.open()?.execute(
+            "UPDATE pins SET height=?, tip=? WHERE sub=? AND agent=? AND root=? AND height=? AND tip=?",
+            params![sql_height(new.height)?, new.tip, hex_encode(sub), agent.to_string(), hex_encode(root), sql_height(old.height)?, old.tip],
+        ).map_err(db_err)?;
         if n != 1 {
             return Err(denied("registry checkpoint changed"));
         }
@@ -161,7 +163,7 @@ impl RegistryView {
     }
 }
 pub(crate) struct RegistryLease {
-    pub(crate) peers: quetzalcoatl_fabric::registry_witness::VerifiedPeers,
+    pub(crate) client: Arc<RegistryWitness>,
     live: Arc<Mutex<Option<Live>>>,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<thread::JoinHandle<()>>,
@@ -208,7 +210,8 @@ impl RegistryLease {
             token.trim().to_owned(),
             Arc::new(LocalPins::at(home)),
         )?;
-        let peers = client.verified_peers();
+        let shared_client = Arc::new(client);
+        let client = Arc::clone(&shared_client);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -256,7 +259,7 @@ impl RegistryLease {
             })
             .map_err(|_| denied("cannot start registry thread"))?;
         Ok(Self {
-            peers,
+            client: shared_client,
             live,
             stop: Some(stop),
             thread: Some(thread),

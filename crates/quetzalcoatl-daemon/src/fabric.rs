@@ -2347,6 +2347,7 @@ fn history_page_from_store(
 /// Registry data plane has no Hub config, session, client, or lease coordinator.
 pub(crate) struct RegistryDirect {
     node: FabricNode,
+    cloud_discovery: bool,
     expected_peers: AtomicUsize,
     last_ok: AtomicU64,
     complete: AtomicBool,
@@ -2355,7 +2356,7 @@ pub(crate) struct RegistryDirect {
 impl RegistryDirect {
     pub(crate) fn start(
         core: &Arc<SharedDaemonCore>,
-        peers: quetzalcoatl_fabric::registry_witness::VerifiedPeers,
+        registry: Arc<quetzalcoatl_fabric::registry_witness::RegistryWitness>,
     ) -> Result<(Arc<Self>, tokio::runtime::Runtime)> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -2389,15 +2390,25 @@ impl RegistryDirect {
             .block_on(async {
                 tokio::time::timeout(
                     Duration::from_secs(2),
-                    FabricNode::bind_with_membership(config, Some(handler), Some(peers)),
+                    FabricNode::bind_with_membership(
+                        config,
+                        Some(handler),
+                        Some(registry.verified_peers()),
+                    ),
                 )
                 .await
             })
             .map_err(|_| QuetzalcoatlError::StorageError {
                 detail: "direct endpoint bind timeout".into(),
             })??;
+        let cloud_discovery =
+            std::env::var("QUETZALCOATL_REGISTRY_DISCOVERY").as_deref() == Ok("local-acceptance");
+        if cloud_discovery {
+            rt.spawn(node.clone().coordinate_direct(registry));
+        }
         let direct = Arc::new(Self {
             node,
+            cloud_discovery,
             expected_peers: AtomicUsize::new(expected_peers),
             last_ok: AtomicU64::new(0),
             complete: AtomicBool::new(false),
@@ -2487,8 +2498,6 @@ impl RegistryDirect {
         if !self.node.direct_objects_enabled() {
             return Ok(false);
         }
-        // Only local discovery for now. A future coordinator may supply signed
-        // data-socket candidates, never additional membership or a cloud data route.
         let expected = {
             let state = lock_or_storage(&core.state)?;
             let ring = state.kernel.spine().epoch_ring();
@@ -2496,7 +2505,13 @@ impl RegistryDirect {
             ring.active_devices().len().saturating_sub(1)
         };
         self.expected_peers.store(expected, Ordering::SeqCst);
-        let targets = self.node.mesh_targets(&[])?;
+        // A cloud round only attempts a handshake. Never bypass its wait/backoff by
+        // asking the payload actor to dial unresolved hints on its own.
+        let targets = if self.cloud_discovery {
+            self.node.peer_endpoint_addrs()
+        } else {
+            self.node.mesh_targets(&[])?
+        };
         if targets.is_empty() {
             return Ok(false);
         }

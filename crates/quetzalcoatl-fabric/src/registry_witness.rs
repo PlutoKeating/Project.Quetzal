@@ -1,4 +1,5 @@
 //! Registry-only client. No Hub, spine store, pack transport or root secret is accepted here.
+pub mod discovery;
 use crate::{LeaseWitnessBackend, LeaseWitnessRecord};
 use quetzalcoatl_crypto::{
     DeviceIdentity, hex_encode,
@@ -23,7 +24,7 @@ fn unavailable() -> QuetzalcoatlError {
         detail: "registry unavailable".into(),
     }
 }
-fn now() -> Result<u64> {
+pub(crate) fn now() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -48,9 +49,14 @@ pub trait RegistryPinStore: Send + Sync {
 /// A short-lived read-only view of a pinned, replayed roster. A lease grant alone
 /// never authorizes payload, and a standby device need not acquire the writer lease.
 #[derive(Clone, Default)]
-pub struct VerifiedPeers(Arc<RwLock<Option<(Instant, VerifiedRosterPrefix)>>>);
+pub struct VerifiedPeers(Arc<RwLock<Option<(Instant, Arc<VerifiedRosterPrefix>)>>>);
 
 impl VerifiedPeers {
+    pub(crate) fn current(&self) -> Option<Arc<VerifiedRosterPrefix>> {
+        let guard = self.0.read().ok()?;
+        let (until, roster) = guard.as_ref()?;
+        (Instant::now() < *until).then(|| Arc::clone(roster))
+    }
     pub(crate) fn permits(
         &self,
         epoch: u64,
@@ -245,7 +251,7 @@ impl RegistryWitness {
         };
         let checkpoint = verified.checkpoint.clone();
         *self.peers.0.write().map_err(|_| unavailable())? =
-            Some((start + Duration::from_secs(20), verified));
+            Some((start + Duration::from_secs(20), Arc::new(verified)));
         if expected.is_some_and(|e| e != witness) {
             return Err(denied("lease fence changed"));
         }
@@ -318,6 +324,7 @@ impl LeaseWitnessBackend for RegistryWitness {
 
 #[cfg(test)]
 mod tests {
+    mod discovery_client;
     use super::*;
     use quetzalcoatl_crypto::{
         AccountRootKey, MemberOperation, hex_decode_fixed, verify_ed25519_signature,

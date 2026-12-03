@@ -171,6 +171,113 @@ describe("workerd + D1 账号删除", () => {
     expect((await call("roster", fork)).status).toBe(409);
     expect((await call("roster", { ...add, payload: "canary" })).status).toBe(400);
     expect((await call("roster", add)).status).toBe(200);
+    const tip = revoke.parent;
+    const ids = [genesis.change.device_id, add.change.device_id];
+    const sign = (n: number, values: unknown[]) => bytesToHex(ed25519.sign(
+      utf8ToBytes(JSON.stringify(values)), seed("device" + (n + 1))));
+    const beat = (n: number, issued_at = Date.now(), port = 7842) => {
+      const device_id = ids[n]!;
+      const nonce = crypto.randomUUID();
+      const candidates = [`192.0.2.10:${port}`, `[2001:db8::1]:${port}`];
+      const nat = "unknown",
+        relay = true;
+      return {
+        device_id,
+        tip,
+        issued_at,
+        nonce,
+        candidates,
+        nat,
+        relay,
+        signature: sign(n, [
+          "gleanit/presence/v1",
+          vector.sub_hash,
+          vector.agent_id,
+          device_id,
+          tip,
+          issued_at,
+          nonce,
+          candidates,
+          nat,
+          relay,
+        ]),
+      };
+    };
+    const a = beat(0),
+      b = beat(1);
+    const meet = (n: number, now = Date.now()) => {
+      const device_id = ids[n]!,
+        peer = ids[1 - n]!,
+        nonce = n === 0 ? a.nonce : b.nonce;
+      const slot = Math.floor(now / 10000);
+      return {
+        device_id,
+        peer,
+        tip,
+        slot,
+        nonce,
+        signature: sign(n, [
+          "gleanit/meet/v1",
+          vector.sub_hash,
+          vector.agent_id,
+          device_id,
+          peer,
+          tip,
+          slot,
+          nonce,
+        ]),
+      };
+    };
+    expect((await call("discovery", { ...a, payload: "discovery-secret-canary" })).status).toBe(400);
+    expect((await call("discovery", { ...a, candidates: Array(9).fill("192.0.2.1:123") })).status).toBe(
+      400,
+    );
+    expect((await call("discovery", { ...a, padding: "x".repeat(4096) })).status).toBe(413);
+    expect(
+      (await call("discovery", a, await fake.signAccess("fixture-user", ["gleanit.devices.read"])))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call("discovery", { ...a, candidates: ["https://invalid.example/body"] })).status,
+    ).toBe(400);
+    for (const socket of [
+      "0.0.0.0:1",
+      "127.0.0.1:1",
+      "239.1.1.1:1",
+      "[::1]:1",
+      "[::ffff:7f00:1]:1",
+      "[ff02::1]:1",
+    ])
+      expect((await call("discovery", { ...a, candidates: [socket] })).status).toBe(400);
+    expect((await call("discovery", { ...a, relay: false })).status).toBe(403);
+    for (const [owner, agent] of [["ff".repeat(32),vector.agent_id],[vector.sub_hash,crypto.randomUUID()]]) {
+      const signature = sign(0,["gleanit/presence/v1",owner,agent,a.device_id,tip,
+        a.issued_at,a.nonce,a.candidates,a.nat,a.relay]);
+      expect((await call("discovery", {...a, signature})).status).toBe(403);
+    }
+    expect((await call("discovery", beat(0, Date.now() - 61000))).status).toBe(409);
+    expect((await call("discovery", a, await fake.signAccess("other-user"))).status).toBe(403);
+    for (const p of [a, a, b]) expect((await call("discovery", p)).status).toBe(200);
+    expect((await call("discovery", beat(0, a.issued_at))).status).toBe(409);
+    expect((await call("rendezvous", meet(1, Date.now() - 20000))).status).toBe(409);
+    // Keep both real HTTP calls inside the same UTC slot, including slow CI.
+    if (Date.now() % 10000 > 8000) await new Promise((r) => setTimeout(r, 10005 - (Date.now() % 10000)));
+    const query = meet(0),
+      other = meet(1);
+    const response = await call("rendezvous", query);
+    expect(response.status).toBe(200);
+    const round = await response.json();
+    expect(JSON.stringify(round)).not.toContain("discovery-secret-canary");
+    expect(round).toMatchObject({
+      slot: query.slot,
+      punch_at: (query.slot + 1) * 10000,
+      members: [a, b].sort((x, y) => x.device_id.localeCompare(y.device_id)),
+    });
+    expect(await (await call("rendezvous", other)).json()).toEqual(round);
+    expect(await (await call("rendezvous", query)).json()).toEqual(round);
+    expect((await call("discovery", beat(0, Date.now(), 7843))).status).toBe(200);
+    expect((await call("rendezvous", other)).status).toBe(409);
+    expect((await call("discovery", a)).status).toBe(409);
     const claim = (d: number, tip: string, expected_witness: number, expires_at = Date.now() + 25000) => {
       const device_id = d === 1 ? genesis.change.device_id : add.change.device_id;
       const msg = utf8ToBytes(
@@ -206,6 +313,8 @@ describe("workerd + D1 账号删除", () => {
     const renewalEnd = first.expires_at + 2000;
     expect((await call("lease", claim(1, revoke.parent, 1, renewalEnd))).status).toBe(200);
     expect((await call("roster", revoke)).status).toBe(200);
+    expect((await call("discovery", a)).status).toBe(403);
+    expect((await call("rendezvous", other)).status).toBe(403);
     expect((await call("lease", claim(1, vector.tip, 2))).status).toBe(403);
     expect((await call("roster")).status).toBe(200);
     const log = await (await call("roster")).json();
@@ -268,6 +377,10 @@ describe("workerd + D1 账号删除", () => {
     await pin();
     expect(await (await call("roster")).json()).toMatchObject({ height: 0, entries: [], witness_epoch: 0 });
     expect((await call("roster", genesis)).status).toBe(200);
+    expect((await call("roster", add)).status).toBe(200);
+    expect((await call("rendezvous", meet(1))).status).toBe(409);
+    // Same issued_at but a new nonce would conflict if presence survived purge.
+    expect((await call("discovery", beat(1, b.issued_at))).status).toBe(200);
   }, 60_000);
 
   it("删除只清受影响 sub 的设备；墓碑/回执完成；重复事件不刷新时间；其他账号保留", async () => {
