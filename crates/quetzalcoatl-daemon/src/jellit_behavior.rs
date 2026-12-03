@@ -1,13 +1,15 @@
 //! Local, observation-only source ledger; nothing is fed to the graph, a host or a model.
 use std::{collections::BTreeMap, fs, path::Path};
 
-use quetzalcoatl_fabric::jellit::{BehaviorClient, Reply, deletion_capability};
+use quetzalcoatl_fabric::jellit::{
+    BehaviorClient, Consent, READER_CLIENT, Reply, deletion_capability,
+};
 use quetzalcoatl_types::{AgentId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 const V1: &str = "jellit.behavior.v1";
-pub const READ_SCOPE: &str = "jellit.behavior.read";
+pub use quetzalcoatl_fabric::jellit::READ_SCOPE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
@@ -73,6 +75,7 @@ impl AuthorizedRead<'_> {
         #[derive(Deserialize)]
         struct Claims {
             sub: String,
+            client_id: String,
             scp: Option<Vec<String>>,
             scope: Option<String>,
         }
@@ -87,24 +90,19 @@ impl AuthorizedRead<'_> {
         };
         let bytes = URL_SAFE_NO_PAD.decode(payload).map_err(|_| rejected())?;
         let claims: Claims = serde_json::from_slice(&bytes).map_err(|_| rejected())?;
-        let scopes = claims.scp.unwrap_or_else(|| {
-            claims
+        if claims.client_id != READER_CLIENT
+            || (claims.scp.is_none() && claims.scope.is_none())
+            || claims
+                .scp
+                .as_ref()
+                .is_some_and(|scp| scp.len() != 1 || scp[0] != READ_SCOPE)
+            || claims
                 .scope
-                .as_deref()
-                .unwrap_or_default()
-                .split_ascii_whitespace()
-                .map(str::to_owned)
-                .collect()
-        });
-        let mut read = false;
-        for scope in scopes {
-            match scope.as_str() {
-                READ_SCOPE => read = true,
-                "openid" | "profile" | "email" => (),
-                _ => return Err(rejected()),
-            }
-        }
-        if !read || self.owner_sub.is_empty() || self.owner_sub != claims.sub {
+                .as_ref()
+                .is_some_and(|s| !s.split_ascii_whitespace().eq([READ_SCOPE]))
+            || self.owner_sub.is_empty()
+            || self.owner_sub != claims.sub
+        {
             return Err(rejected());
         }
         Ok(deletion_capability(self.owner_sub))
@@ -482,6 +480,7 @@ impl LocalConnections {
         home: &Path,
         binding: Binding,
         cmd: Command,
+        owner_hash: Option<&str>,
     ) -> Result<String> {
         let id = binding.connection_id;
         let prior = load(&ledger_path(home, binding), binding)?;
@@ -519,7 +518,10 @@ impl LocalConnections {
                 }
                 let client = BehaviorClient::new()?;
                 let subject = client.owner_subject(&owner).await?;
-                let token = client.redeem(&behavior).await?;
+                if owner_hash != Some(deletion_capability(&subject).as_str()) {
+                    return Err(rejected());
+                }
+                let token = client.redeem(Consent::Reader, &behavior).await?;
                 let grant = AuthorizedRead {
                     owner_sub: &subject,
                     access_token: &token,
@@ -546,6 +548,9 @@ impl LocalConnections {
                         detail: "NeedsReauth: use qz jellit reauthorize".into(),
                     });
                 };
+                if owner_hash != Some(deletion_capability(subject).as_str()) {
+                    return Err(rejected());
+                }
                 run(
                     home,
                     binding,
@@ -782,11 +787,29 @@ mod tests {
     fn grant_checks_claims_from_the_presented_token() {
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         for (claims, permitted) in [
-            (json!({"sub":"A","scp":[READ_SCOPE]}), true),
-            (json!({"sub":"B","scope":READ_SCOPE}), false),
-            (json!({"sub":"A","scope":"jellit.items.read"}), false),
             (
-                json!({"sub":"A","scope":"jellit.behavior.read jellit.behavior.write"}),
+                json!({"sub":"A","client_id":READER_CLIENT,"scp":[READ_SCOPE]}),
+                true,
+            ),
+            (
+                json!({"sub":"A","client_id":READER_CLIENT,"scope":READ_SCOPE}),
+                true,
+            ),
+            (json!({"sub":"A","scp":[READ_SCOPE]}), false),
+            (
+                json!({"sub":"A","client_id":"gleanit-runtime","scope":READ_SCOPE}),
+                false,
+            ),
+            (
+                json!({"sub":"B","client_id":READER_CLIENT,"scope":READ_SCOPE}),
+                false,
+            ),
+            (
+                json!({"sub":"A","client_id":READER_CLIENT,"scope":"jellit.items.read"}),
+                false,
+            ),
+            (
+                json!({"sub":"A","client_id":READER_CLIENT,"scp":[READ_SCOPE],"scope":"jellit.behavior.read jellit.behavior.write"}),
                 false,
             ),
         ] {

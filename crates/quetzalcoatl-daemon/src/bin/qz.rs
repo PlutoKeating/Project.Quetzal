@@ -2385,7 +2385,10 @@ fn run_domain(args: &[String]) -> Result<()> {
     }
 }
 
-fn jellit_code(scope: &str, purpose: &str) -> Result<quetzalcoatl_fabric::jellit::CodeProof> {
+fn jellit_code(
+    consent: quetzalcoatl_fabric::jellit::Consent,
+    purpose: &str,
+) -> Result<quetzalcoatl_fabric::jellit::CodeProof> {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use rand_core::{OsRng, RngCore};
     use sha2::{Digest, Sha256};
@@ -2394,7 +2397,7 @@ fn jellit_code(scope: &str, purpose: &str) -> Result<quetzalcoatl_fabric::jellit
     let verifier = URL_SAFE_NO_PAD.encode(entropy);
     let state = uuid::Uuid::new_v4().to_string();
     let url = quetzalcoatl_fabric::jellit::consent_url(
-        scope,
+        consent,
         &URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
         &state,
     )?;
@@ -2406,7 +2409,8 @@ fn jellit_code(scope: &str, purpose: &str) -> Result<quetzalcoatl_fabric::jellit
 }
 
 fn run_jellit(args: &[String]) -> Result<()> {
-    use quetzalcoatl_daemon::jellit_behavior::{Binding, Command, READ_SCOPE};
+    use quetzalcoatl_daemon::jellit_behavior::{Binding, Command};
+    use quetzalcoatl_fabric::jellit::Consent;
     let usage = || {
         QuetzalcoatlError::invalid_id(
             "qz jellit",
@@ -2463,8 +2467,8 @@ fn run_jellit(args: &[String]) -> Result<()> {
                 }
             );
             Command::Authorize {
-                owner: jellit_code("openid", "确认本机绑定的 GleanIt 所有者身份")?,
-                behavior: jellit_code(READ_SCOPE, "向同一账号单独请求 JellIt 行为只读权限")?,
+                owner: jellit_code(Consent::Owner, "确认本机绑定的 GleanIt 所有者身份")?,
+                behavior: jellit_code(Consent::Reader, "向同一账号单独请求 JellIt 行为只读权限")?,
                 renew: action == "reauthorize",
                 history,
             }

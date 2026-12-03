@@ -7,7 +7,23 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 pub struct BehaviorClient(reqwest::Client);
 
-const CLIENT: &str = "gleanit-runtime";
+pub const READER_CLIENT: &str = "gleanit-jellit-reader";
+pub const READ_SCOPE: &str = "jellit.behavior.read";
+
+#[derive(Clone, Copy)]
+pub enum Consent {
+    Owner,
+    Reader,
+}
+
+impl Consent {
+    fn client(self) -> &'static str {
+        match self {
+            Self::Owner => "gleanit-runtime",
+            Self::Reader => READER_CLIENT,
+        }
+    }
+}
 const CALLBACK: &str = "xyz.causally.gleanit://auth";
 const AUTHORIZE: &str = "https://id.causally.xyz/oauth2/auth";
 const TOKEN: &str = "https://id.causally.xyz/oauth2/token";
@@ -24,10 +40,17 @@ impl std::fmt::Debug for CodeProof {
     }
 }
 
-pub fn consent_url(scope: &str, challenge: &str, state: &str) -> Result<String> {
+pub fn consent_url(consent: Consent, challenge: &str, state: &str) -> Result<String> {
     let mut url = reqwest::Url::parse(AUTHORIZE).map_err(|_| failure("invalid issuer endpoint"))?;
+    let scope = match consent {
+        Consent::Owner => "openid",
+        Consent::Reader => {
+            url.query_pairs_mut().append_pair("prompt", "consent");
+            READ_SCOPE
+        }
+    };
     url.query_pairs_mut().extend_pairs([
-        ("client_id", CLIENT),
+        ("client_id", consent.client()),
         ("response_type", "code"),
         ("redirect_uri", CALLBACK),
         ("scope", scope),
@@ -77,10 +100,14 @@ pub fn callback_proof(raw: &str, state: &str, verifier: String) -> Result<CodePr
 
 impl BehaviorClient {
     /// Standard authorization_code redemption only; no RFC 8693 exchange, refresh, or client secret.
-    pub async fn redeem(&self, proof: &CodeProof) -> Result<zeroize::Zeroizing<String>> {
+    pub async fn redeem(
+        &self,
+        consent: Consent,
+        proof: &CodeProof,
+    ) -> Result<zeroize::Zeroizing<String>> {
         let mut form = reqwest::Url::parse(TOKEN).map_err(|_| failure("invalid token endpoint"))?;
         form.query_pairs_mut().extend_pairs([
-            ("client_id", CLIENT),
+            ("client_id", consent.client()),
             ("grant_type", "authorization_code"),
             ("redirect_uri", CALLBACK),
             ("code", &proof.code),
@@ -101,8 +128,12 @@ impl BehaviorClient {
         struct Tokens {
             access_token: String,
             token_type: String,
+            refresh_token: Option<serde::de::IgnoredAny>,
         }
         let tokens: Tokens = r.json().await.map_err(|_| failure("Luwu 令牌响应无效"))?;
+        if matches!(consent, Consent::Reader) && tokens.refresh_token.is_some() {
+            return Err(failure("行为只读客户端不允许刷新授权"));
+        }
         if !tokens.token_type.eq_ignore_ascii_case("bearer") || tokens.access_token.is_empty() {
             return Err(failure("Luwu 未返回 bearer"));
         }
@@ -110,7 +141,7 @@ impl BehaviorClient {
     }
 
     pub async fn owner_subject(&self, proof: &CodeProof) -> Result<String> {
-        let token = self.redeem(proof).await?;
+        let token = self.redeem(Consent::Owner, proof).await?;
         let r = self
             .0
             .get("https://id.causally.xyz/userinfo")

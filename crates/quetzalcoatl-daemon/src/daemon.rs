@@ -1921,6 +1921,26 @@ impl SharedDaemonCore {
                     });
                 }
                 let result = (|| {
+                    let owner_hash = match &command {
+                        crate::jellit_behavior::Command::Authorize { .. }
+                        | crate::jellit_behavior::Command::Pull => {
+                            let root = self
+                                .state
+                                .lock()
+                                .map_err(|_| QuetzalcoatlError::StorageError {
+                                    detail: "无法读取本机 Agent 身份".into(),
+                                })?
+                                .persisted
+                                .root_pubkey()?;
+                            Some(
+                                crate::registry_lease::LocalPins::at(
+                                    &self.config.quetzalcoatl_home,
+                                )
+                                .owner_hash(binding.agent_id, &root)?,
+                            )
+                        }
+                        _ => None,
+                    };
                     let mut connections =
                         self.jellit
                             .lock()
@@ -1937,6 +1957,7 @@ impl SharedDaemonCore {
                         &self.config.quetzalcoatl_home,
                         binding,
                         command,
+                        owner_hash.as_deref(),
                     ))
                 })();
                 match result {

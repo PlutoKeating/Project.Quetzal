@@ -42,6 +42,20 @@ impl LocalPins {
     pub fn at(home: &Path) -> Self {
         Self(home.join("fabric/registry-trust.sqlite3"))
     }
+
+    /// Read the unique offline-confirmed owner for this local agent and signing root.
+    /// No trust on first use and no registry network or token access.
+    pub(crate) fn owner_hash(&self, agent: AgentId, root: &[u8; 32]) -> Result<String> {
+        Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT min(sub) FROM pins WHERE agent=? AND root=? HAVING count(*)=1",
+                    params![agent.to_string(), hex_encode(root)],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(|_| denied("本机没有此 Agent 与签名根唯一确认的账号；拒绝 JellIt 授权"))
+    }
     /// Offline only. Reconfirming, replacing, or resetting an existing row is not supported.
     pub fn confirm(
         &self,
