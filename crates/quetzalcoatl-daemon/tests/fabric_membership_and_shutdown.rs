@@ -911,17 +911,33 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
 
     let daemon_addr = relay_addr(&daemon_endpoint_id_hex(&client)?, &hub)?;
     joiner_node.register_peer_addr(daemon_addr.clone());
-    // 让 daemon 侧记录到在线对等连接
-    for _ in 0..3 {
-        let _ = rt.block_on(joiner_node.send_rpc(
+    // 让 daemon 侧记录到一条已认证的在线对等连接；瞬态连接失败时重拨，但必须实际收到 Pong。
+    let mut connected = false;
+    let mut last_error = None;
+    for attempt in 0..20 {
+        match rt.block_on(joiner_node.send_rpc(
             daemon_addr.clone(),
             &FabricRpcRequest::Ping {
                 agent_id: identity.agent_id,
                 sender_device_id: joiner.device_id(),
             },
-        ))?;
-        thread::sleep(Duration::from_millis(120));
+        )) {
+            Ok(FabricRpcResponse::Pong { .. }) => {
+                connected = true;
+                break;
+            }
+            Ok(other) => last_error = Some(format!("unexpected response: {other:?}")),
+            Err(error) => last_error = Some(error.to_string()),
+        }
+        if attempt < 19 {
+            thread::sleep(Duration::from_millis(250));
+        }
     }
+    assert!(
+        connected,
+        "优雅退出前必须先建立已认证直连: {}",
+        last_error.unwrap_or_else(|| String::from("unknown"))
+    );
 
     // 优雅退出必须向在线对等节点发起 VoluntaryLeaseHandoff。
     daemon.shutdown()?;
