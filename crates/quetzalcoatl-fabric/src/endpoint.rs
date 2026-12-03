@@ -690,10 +690,27 @@ impl FabricNode {
         Self::bind_with_membership(config, rpc_handler, None).await
     }
 
+    pub async fn bind_with_direct_objects(
+        config: FabricNodeConfig,
+        rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
+        enable_direct_objects: bool,
+    ) -> Result<Self> {
+        Self::bind_configured(config, rpc_handler, None, enable_direct_objects).await
+    }
+
     pub async fn bind_with_membership(
         config: FabricNodeConfig,
         rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
         registry: Option<crate::registry_witness::VerifiedPeers>,
+    ) -> Result<Self> {
+        Self::bind_configured(config, rpc_handler, registry, pack_store::enabled()).await
+    }
+
+    async fn bind_configured(
+        config: FabricNodeConfig,
+        rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
+        registry: Option<crate::registry_witness::VerifiedPeers>,
+        enable_direct_objects: bool,
     ) -> Result<Self> {
         if config.epoch_ring.agent_id() != config.agent_id {
             return Err(QuetzalcoatlError::IntegrityViolation {
@@ -708,7 +725,7 @@ impl FabricNode {
         let weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>> =
             Arc::new(Mutex::new(BTreeMap::new()));
 
-        let objects_enabled = pack_store::enabled();
+        let objects_enabled = enable_direct_objects && cfg!(feature = "direct-objects");
         let auth_hook = SovereignAuthHook {
             alpn: FABRIC_ALPN,
             objects: objects_enabled,

@@ -47,6 +47,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 hmac.workspace = true
+quetzalcoatl-fabric = { workspace = true, features = ["direct-objects"] }
 rustls.workspace = true
 iroh.workspace = true
 rcgen.workspace = true

@@ -451,6 +451,7 @@ fn fabric_config(qz_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> DaemonCon
         relay_url: hub.https_url.clone(),
         qad_port: hub.qad_port,
         enable_mdns: false,
+        enable_direct_objects: true,
         tick_interval_ms: 500,
     });
     cfg.discovery_search_paths = Some(Vec::new());
@@ -621,6 +622,7 @@ fn unreachable_hub_keeps_daemon_status_responsive_while_tick_is_in_flight() -> T
         relay_url: blackhole_url,
         qad_port: 7842,
         enable_mdns: false,
+        enable_direct_objects: false,
         tick_interval_ms: 300,
     });
     cfg.discovery_search_paths = Some(Vec::new());
@@ -887,7 +889,7 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let joiner_node = rt.block_on(FabricNode::bind(
+    let joiner_node = rt.block_on(FabricNode::bind_with_direct_objects(
         FabricNodeConfig {
             agent_id: identity.agent_id,
             device: joiner.clone(),
@@ -904,6 +906,7 @@ fn graceful_shutdown_hands_lease_off_to_online_peer() -> TestResult {
             local_device: joiner.device_id(),
             accepted_epoch: 99,
         })),
+        true,
     ))?;
 
     let daemon_addr = relay_addr(&daemon_endpoint_id_hex(&client)?, &hub)?;
@@ -1372,6 +1375,7 @@ fn channel_send_under_partition_local_queues_outbox_and_refuses_public_send() ->
         relay_url: blackhole_url,
         qad_port: 7842,
         enable_mdns: false,
+        enable_direct_objects: false,
         tick_interval_ms: 250,
     });
     cfg.discovery_search_paths = Some(Vec::new());
@@ -1470,6 +1474,7 @@ fn qz_env(
         .env("QUETZALCOATL_FABRIC_HUB_CA_FILE", ca_pem)
         .env("QUETZALCOATL_FABRIC_QAD_PORT", hub.qad_port.to_string())
         .env("QUETZALCOATL_FABRIC_MDNS", "0")
+        .env("QUETZALCOATL_DIRECT_OBJECTS", "local-acceptance")
         .env("QUETZALCOATL_FABRIC_TICK_MS", "400")
         .env("QUETZALCOATL_HUB_URL", &hub.https_url)
         .env("QUETZALCOATL_REFLECT", "0")
@@ -1582,6 +1587,7 @@ fn a_paired_device_becomes_the_same_agent_and_an_erase_reaches_it() -> TestResul
             .env("QUETZALCOATL_FABRIC_HUB_CA_FILE", &join_ca)
             .env("QUETZALCOATL_FABRIC_QAD_PORT", qad.to_string())
             .env("QUETZALCOATL_FABRIC_MDNS", "0")
+            .env("QUETZALCOATL_DIRECT_OBJECTS", "local-acceptance")
             .env("QUETZALCOATL_FABRIC_TICK_MS", "400")
             .env("QUETZALCOATL_REFLECT", "0")
             .args(["pair", "join", "--code", &join_code])

@@ -56,6 +56,8 @@ pub struct DaemonFabricConfig {
     pub relay_url: String,
     pub qad_port: u16,
     pub enable_mdns: bool,
+    /// 本地验收专用：显式开启直连对象传输；默认与持久化会话恢复均关闭。
+    pub enable_direct_objects: bool,
     /// 心跳周期（毫秒），生产默认 5000；测试可调低以缩短收敛等待。
     pub tick_interval_ms: u64,
 }
@@ -100,12 +102,16 @@ impl DaemonFabricConfig {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|v| *v >= 100)
             .unwrap_or(5_000);
+        let enable_direct_objects = map
+            .get("QUETZALCOATL_DIRECT_OBJECTS")
+            .is_some_and(|v| v.trim() == "local-acceptance");
         Some(Self {
             hub_url,
             hub_ca_file,
             relay_url,
             qad_port,
             enable_mdns,
+            enable_direct_objects,
             tick_interval_ms,
         })
     }
@@ -125,6 +131,7 @@ impl DaemonFabricConfig {
             relay_url: session.relay_url.clone(),
             qad_port: session.qad_port,
             enable_mdns: true,
+            enable_direct_objects: false,
             tick_interval_ms: 5_000,
         }
     }
@@ -819,7 +826,11 @@ impl DaemonFabricRuntime {
         let node = match rt.block_on(async {
             tokio::time::timeout(
                 std::time::Duration::from_secs(2),
-                FabricNode::bind(node_config, Some(handler)),
+                FabricNode::bind_with_direct_objects(
+                    node_config,
+                    Some(handler),
+                    input.config.enable_direct_objects,
+                ),
             )
             .await
         }) {
@@ -882,6 +893,7 @@ impl DaemonFabricRuntime {
                 relay_url: String::new(),
                 qad_port: DEFAULT_QAD_PORT,
                 enable_mdns: false,
+                enable_direct_objects: false,
                 tick_interval_ms: 5_000,
             },
         }

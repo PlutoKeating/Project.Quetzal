@@ -584,6 +584,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
         relay_url: hub.https_url.clone(),
         qad_port: hub.qad_port,
         enable_mdns: false,
+        enable_direct_objects: false,
         tick_interval_ms: 500,
     });
     cfg.discovery_search_paths = Some(Vec::new());
@@ -941,6 +942,7 @@ fn group_fabric_config(qz_home: &Path, hub: &RunningGoHub, ca_pem: &Path) -> Dae
         relay_url: hub.https_url.clone(),
         qad_port: hub.qad_port,
         enable_mdns: false,
+        enable_direct_objects: false,
         tick_interval_ms: 1_000,
     });
     cfg.discovery_search_paths = Some(Vec::new());
