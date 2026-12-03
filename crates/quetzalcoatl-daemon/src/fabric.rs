@@ -1723,7 +1723,7 @@ impl DaemonFabricRuntime {
             )?,
             xwing_pubkey: hex_decode("new_device_xwing_pk_hex", &status.new_device_xwing_pk_hex)?,
         };
-        let (ring_snapshot, local_device, epoch_keys) = {
+        let (ring_snapshot, local_device, bootstrap_secrets) = {
             let core = self.core().ok_or_else(|| QuetzalcoatlError::StorageError {
                 detail: String::from("fabric 运行时尚未绑定守护进程内核"),
             })?;
@@ -1741,21 +1741,31 @@ impl DaemonFabricRuntime {
                 .store_mut()
                 .register_device_pubkey(joiner_record.device_id, &joiner_record.ed25519_pubkey)?;
             let ring_snapshot = state.kernel.spine().epoch_ring().clone();
-            let epoch_keys = (1..=ring_snapshot.current_epoch().get())
-                .filter_map(|epoch| {
-                    ring_snapshot
-                        .epoch_key(Epoch::new(epoch))
-                        .map(|key| (epoch, hex_encode(key.as_bytes())))
-                })
-                .collect::<Vec<_>>();
-            (ring_snapshot, local_device, epoch_keys)
+            let mut bootstrap_secrets = crate::sea_archive::collect_entry_keys(
+                state.kernel.spine().store(),
+                &state.conscience,
+            )?;
+            bootstrap_secrets.extend((1..=ring_snapshot.current_epoch().get()).filter_map(
+                |epoch| {
+                    ring_snapshot.epoch_key(Epoch::new(epoch)).map(|key| {
+                        (
+                            format!("{EPOCH_KEY_PREFIX}{epoch}"),
+                            hex_encode(key.as_bytes()),
+                        )
+                    })
+                },
+            ));
+            (ring_snapshot, local_device, bootstrap_secrets)
         };
         persist_membership(qz_home, &ring_snapshot, local_device)?;
         self.node.sync_membership(&ring_snapshot);
-        for (epoch, key_hex) in epoch_keys {
-            let name = format!("{EPOCH_KEY_PREFIX}{epoch}");
-            let sealed =
-                seal_for_device(session.agent_id, &joiner_record, &name, key_hex.as_bytes())?;
+        for (name, secret_hex) in bootstrap_secrets {
+            let sealed = seal_for_device(
+                session.agent_id,
+                &joiner_record,
+                &name,
+                secret_hex.as_bytes(),
+            )?;
             self.rt.block_on(client.put_sealed_key(
                 session.agent_id,
                 joiner_record.device_id,

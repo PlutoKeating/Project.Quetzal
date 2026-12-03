@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use quetzalcoatl_crypto::{DevicePublicRecord, hex_encode, open_for_device};
+use quetzalcoatl_spine::MaterializedStore;
 use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,9 @@ pub struct PairAdoption {
     pub xwing_seed_hex: String,
     /// 纪元 → 纪元钥匙（十六进制）。
     pub epoch_keys: BTreeMap<u64, String>,
+    /// 当前海中仍有效的条目钥匙；只接收 `sea.entry-key/*` 命名空间。
+    #[serde(default)]
+    pub entry_keys: BTreeMap<String, String>,
     pub peers: Vec<DevicePublicRecord>,
     pub hub_url: String,
     pub hub_ca_file: Option<std::path::PathBuf>,
@@ -86,6 +90,7 @@ impl crate::fabric::DaemonFabricRuntime {
                     ed25519_seed_hex: hex_encode(joiner.ed25519_seed()),
                     xwing_seed_hex: hex_encode(joiner.xwing_seed()),
                     epoch_keys: BTreeMap::new(),
+                    entry_keys: BTreeMap::new(),
                     peers: Vec::new(),
                     hub_url: config.hub_url.clone(),
                     hub_ca_file: config.hub_ca_file.clone(),
@@ -105,16 +110,21 @@ impl crate::fabric::DaemonFabricRuntime {
             .block_on(client.list_sealed_keys(adoption.agent_id, adoption.device_id))
             .unwrap_or_default();
         for (name, sealed) in incoming {
-            let Some(epoch) = name
+            if let Some(epoch) = name
                 .strip_prefix(EPOCH_KEY_PREFIX)
                 .and_then(|e| e.parse::<u64>().ok())
-            else {
-                continue;
-            };
-            if let Ok(raw) = open_for_device(adoption.agent_id, &joiner, &name, &sealed) {
+            {
+                if let Ok(raw) = open_for_device(adoption.agent_id, &joiner, &name, &sealed) {
+                    adoption
+                        .epoch_keys
+                        .insert(epoch, String::from_utf8_lossy(&raw).into_owned());
+                }
+            } else if name.starts_with("sea.entry-key/")
+                && let Ok(raw) = open_for_device(adoption.agent_id, &joiner, &name, &sealed)
+            {
                 adoption
-                    .epoch_keys
-                    .insert(epoch, String::from_utf8_lossy(&raw).into_owned());
+                    .entry_keys
+                    .insert(name, String::from_utf8_lossy(&raw).into_owned());
             }
         }
         adoption.peers = self
@@ -166,6 +176,12 @@ pub fn adopt_paired_identity(qz_home: &Path) -> Result<AgentId> {
         &qz_home.join("fabric/membership_state.json"),
         membership.to_string().as_bytes(),
     )?;
+    {
+        let (mut spine, _) = crate::daemon::open_restored_spine(qz_home)?;
+        for (name, value) in &adoption.entry_keys {
+            spine.store_mut().put_private_blob(name, value)?;
+        }
+    }
     let session = serde_json::json!({
         "hub_url": adoption.hub_url,
         "hub_ca_file": adoption.hub_ca_file,
