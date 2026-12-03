@@ -6,7 +6,7 @@ GleanIt 唯一的自有界面在浏览器里的落地。它只做两件事：**�
 
 TypeScript（`strict`、`noUncheckedIndexedAccess`、无裸 `any`），原生 DOM，无框架，无远程依赖。页面由本机 `quetzalcoatld` 同源托管，`qz open` 打开。
 
-导航旁的「晨光主题」只保存在本机治理面的浏览器来源下，和官网互不影响；首屏脚本 `assets/theme.js` 在样式前恢复选择。字体、许可与光效随包离线提供。
+导航旁的日月图标按钮在原页切换深色与浅色，只保存在本机治理面的浏览器来源下，和官网互不影响；首屏脚本 `assets/theme.js` 在样式前恢复选择，并把旧 `morning` 偏好迁移为 `light`。浅色只替换调色变量，版式与控件几何保持不变。字体、许可与光效随包离线提供。
 
 ## 构建与测试
 
@@ -19,7 +19,7 @@ npm --prefix surfaces/web run build       # → dist/
 npm --prefix surfaces/web run preview     # 构建并起假守护进程：http://127.0.0.1:43117
 ```
 
-- `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`；`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。产物是纯静态文件，无内联脚本、无内联样式。
+- `build`：esbuild 打出 `dist/assets/app.js`；设计系统的 `styles.css` 连同字体打成 `dist/assets/styles.css` 与 `dist/assets/fonts/*`，构建时只从 `morning` token 提取浅色调色变量并改用 `light` 合同；`scripts/optics.js` 原样复制为 `dist/assets/optics.js`。产物是纯静态文件，无内联脚本、无内联样式。
 - `test:e2e` 的 `e2e/global-setup.ts` 会构建 `dist`，并以临时 `QUETZALCOATL_HOME` 启动**真实**的 `quetzalcoatld`（`target/debug/quetzalcoatld`，或 `QUETZALCOATL_DAEMON_BIN` 指定的二进制；都没有时现场 `cargo build`）。启动不了时测试直接失败，不跳过。
 - `preview` 可加 `-- --scenario fresh` 看刚装好、什么都没有的样子。
 

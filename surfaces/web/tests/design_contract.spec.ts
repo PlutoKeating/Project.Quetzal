@@ -46,12 +46,13 @@ describe("页面骨架按设计系统的规范", () => {
     expect(page.body.children).toHaveLength(3);
   });
 
-  it("首屏默认深色，晨光只由显式选择开启", () => {
+  it("首屏默认深色，浅色只由显式选择开启", () => {
     expect(page.documentElement.dataset.theme).toBe("dark");
     expect(page.querySelector('meta[name="color-scheme"]')?.getAttribute("content")).toBe("dark light");
-    const morning = read(join(DESIGN, "tokens/morning.css"));
-    expect(morning).toContain('html[data-theme="morning"]');
-    expect(morning).not.toContain("prefers-color-scheme");
+    const build = read(join(WEB, "build.mjs"));
+    expect(build).toContain('html[data-theme="light"]');
+    expect(build).toContain('tokens/morning.css');
+    expect(build).not.toContain("prefers-color-scheme");
   });
 
   it("没有内联脚本、内联样式和远程依赖", () => {
@@ -103,6 +104,7 @@ describe("治理面自己不带样式，也不重述数值", () => {
     expect(build).toContain("../../packages/design-system");
     expect(build).toContain('join(design, "styles.css")');
     expect(build).toContain('join(design, "scripts/optics.js")');
+    expect(build).toContain('join(here, "theme.js")');
     expect(build).toContain('".woff2": "file"');
     // 设计系统的入口确实在那里。
     expect(read(join(DESIGN, "styles.css"))).toContain("components/components.css");

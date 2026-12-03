@@ -36,6 +36,26 @@ export interface AppOptions {
 
 const DEFAULT_RETRY_MS = 4000;
 const TITLE = "GleanIt";
+const SUN_PATH = "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5";
+const MOON_PATH = "M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z";
+
+function themeIcon(light: boolean): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "20");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.dataset["role"] = "theme-glyph";
+  path.setAttribute("d", light ? MOON_PATH : SUN_PATH);
+  svg.append(path);
+  return svg;
+}
 
 interface NavSignal {
   /** 入口旁显示的数字；没有数字时只有一个点。 */
@@ -142,8 +162,19 @@ export class GovernanceApp {
   }
 
   async start(): Promise<void> {
-    const morning = h("input", { type: "checkbox", "data-role": "morning-theme", "data-gleanit-morning": "" });
-    morning.checked = document.documentElement.dataset.theme === "morning";
+    const light = document.documentElement.dataset.theme === "light";
+    const theme = h(
+      "button",
+      {
+        type: "button",
+        class: "qz-theme-choice qz-btn-text",
+        "aria-label": "浅色主题",
+        "aria-pressed": light,
+        "data-role": "theme-toggle",
+        "data-gleanit-theme": "",
+      },
+      themeIcon(light),
+    );
     this.#root.replaceChildren(
       h("a", { class: "qz-skip-link", href: "#sea-main", "data-role": "skip-link" }, "跳到正文"),
       h(
@@ -158,7 +189,7 @@ export class GovernanceApp {
             { class: "qz-app-bar" },
             h("div", { class: "qz-app-brand" }, this.#brand),
             h("nav", { class: "qz-sidenav", "aria-label": "页面" }, this.#navList),
-            h("label", { class: "qz-theme-choice" }, morning, "晨光主题"),
+            theme,
           ),
         ),
       ),

@@ -327,7 +327,6 @@ describe("产品不变量", () => {
     "sign-passphrase-repeat",
     "dialog-passphrase",
     "focus-scale",
-    "morning-theme",
   ]);
 
   it("没有任何地方可以输入一句话发给他", async () => {
@@ -335,9 +334,12 @@ describe("产品不变量", () => {
     for (const hash of EVERY_HASH) {
       await ui.go(hash);
       for (const control of ui.all<HTMLElement>("input, textarea, [contenteditable]")) {
-        if (control.dataset.role === "morning-theme") expect(control.matches('input[type="checkbox"]')).toBe(true);
         expect(ALLOWED_INPUTS.has(control.dataset["role"] ?? ""), `${hash}: ${control.outerHTML}`).toBe(true);
       }
+      const theme = ui.q<HTMLButtonElement>('[data-role="theme-toggle"]');
+      expect(theme.matches('button[type="button"][aria-label="浅色主题"]')).toBe(true);
+      expect(theme.getAttribute("aria-pressed")).toMatch(/^(?:true|false)$/u);
+      expect(theme.querySelectorAll('svg [data-role="theme-glyph"]')).toHaveLength(1);
       // 没有发送按钮，没有对话记录。
       const labels = ui.all("button").map((button) => button.textContent ?? "");
       expect(labels.some((label) => /发送|发给|说一句|聊/u.test(label)), hash).toBe(false);

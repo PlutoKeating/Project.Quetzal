@@ -2,7 +2,7 @@
 // 视觉语言只有一份：样式、字体与光学脚本都在构建时取自 packages/design-system，这里不另存副本。
 // 产出纯静态资源，无内联脚本、无内联样式、无远程依赖，由 quetzalcoatld 同源托管。
 import { build } from "esbuild";
-import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,8 +46,38 @@ await build({
   logLevel: "info",
 });
 
+function themeDeclarations(source) {
+  const block = source.match(/html\[data-theme="morning"\]\s*\{([\s\S]*?)\}/u)?.[1];
+  if (!block) throw new Error("设计系统缺少 morning 调色板");
+  return block
+    .split(";")
+    .map((declaration) => declaration.trim())
+    .filter(Boolean)
+    .filter((declaration) => {
+      const property = declaration.split(":", 1)[0]?.trim() ?? "";
+      return property === "color-scheme" || /^--qz-(?:void|ink|glass|fill|line|surface|well|hairline|border|ice|amber|focus|link-hover|inline-code|selection)[\w-]*$/u.test(property);
+    })
+    .map((declaration) =>
+      declaration.startsWith("--qz-stage-glass:")
+        ? "--qz-stage-glass:linear-gradient(180deg,var(--qz-glass-control) 0%,var(--qz-surface) 65%,transparent 100%)"
+        : declaration,
+    );
+}
+
+const morning = await readFile(join(design, "tokens/morning.css"), "utf8");
+const product = await readFile(join(design, "tokens/product.css"), "utf8");
+const lightPalette = `html[data-theme="light"]{${[
+  ...themeDeclarations(morning),
+  ...themeDeclarations(product),
+].join(";")}}`;
+const stylesPath = join(assets, "styles.css");
+const styles = await readFile(stylesPath, "utf8");
+const withoutMorning = styles.replace(/[^{}]*\[data-theme=morning\][^{}]*\{[^{}]*\}/gu, "");
+await writeFile(stylesPath, withoutMorning, "utf8");
+await appendFile(stylesPath, lightPalette, "utf8");
+
 await copyFile(join(design, "scripts/optics.js"), join(assets, "optics.js"));
-await copyFile(join(design, "scripts/theme.js"), join(assets, "theme.js"));
+await copyFile(join(here, "theme.js"), join(assets, "theme.js"));
 
 // 字体以 SIL OFL 1.1 分发：许可文本跟着字体走。
 for (const name of await readdir(join(design, "fonts"))) {

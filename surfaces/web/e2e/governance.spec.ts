@@ -798,7 +798,6 @@ test.describe("状态", () => {
 test.describe("产品不变量与设计系统的硬规则", () => {
   /** 全站仅有的文本输入：往事搜索、改一条时的文本、底线短句、口令。 */
   const ALLOWED = [
-    "morning-theme",
     "memory-search",
     "entry-edit-text",
     "directive-title",
