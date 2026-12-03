@@ -8,18 +8,19 @@
 //! `qz recover` 在新机器上：用登录口令向 Hub 登录、取回恢复包、用应急码打开，写出身份与钥匙，
 //! 再像配对接管那样等同步把他的海拉回来。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use quetzalcoatl_crypto::{hex_encode, open_with_passphrase, seal_with_passphrase};
+use quetzalcoatl_crypto::{SealedPackfile, hex_encode, open_with_passphrase, seal_with_passphrase};
 use quetzalcoatl_fabric::{HubClient, HubClientConfig};
-use quetzalcoatl_types::{AgentId, QuetzalcoatlError, Result};
+use quetzalcoatl_types::{AgentId, DeviceId, Epoch, QuetzalcoatlError, Result};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use quetzalcoatl_spine::MaterializedStore;
 
-use crate::daemon::{SharedDaemonCore, write_private_file};
+use crate::daemon::{SharedDaemonCore, now_unix_ms, write_private_file};
 
 const CODE_FILE: &str = "recovery/code.json";
 const KIT_PURPOSE: &str = "quetzalcoatl-recovery-kit-v1";
@@ -192,12 +193,16 @@ impl SharedDaemonCore {
             return Ok(false);
         };
         let (agent_id, plaintext) = {
-            let guard = self
+            let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| QuetzalcoatlError::StorageError {
                     detail: String::from("守护进程状态锁中毒"),
                 })?;
+            guard
+                .kernel
+                .spine_mut()
+                .seal_checkpoint(None, now_unix_ms())?;
             let payload = crate::daemon::recovery_payload(
                 &home,
                 (
@@ -316,6 +321,30 @@ pub fn recover(
     }
     {
         let (mut spine, _) = crate::daemon::open_restored_spine(qz_home)?;
+        let mut pack_groups = BTreeMap::<(DeviceId, Epoch), Vec<SealedPackfile>>::new();
+        for pack in &payload.spine_packs {
+            pack_groups
+                .entry((pack.aad.device_id, Epoch::new(pack.aad.epoch)))
+                .or_default()
+                .push(pack.clone());
+        }
+        for ((device_id, epoch), packs) in pack_groups {
+            let epoch_key = spine
+                .epoch_ring()
+                .epoch_key(epoch)
+                .cloned()
+                .ok_or_else(|| QuetzalcoatlError::IntegrityViolation {
+                    detail: format!("恢复包缺少 EpochKey[{}]", epoch.get()),
+                })?;
+            let sender_key = spine
+                .epoch_ring()
+                .active_device_pubkey(device_id)
+                .copied()
+                .ok_or_else(|| QuetzalcoatlError::IntegrityViolation {
+                    detail: format!("恢复包缺少设备 {device_id} 的签名公钥"),
+                })?;
+            spine.ingest_remote_packfiles(&packs, &epoch_key, &sender_key, now_unix_ms())?;
+        }
         for (name, value) in &payload.entry_keys {
             spine.store_mut().put_private_blob(name, value)?;
         }

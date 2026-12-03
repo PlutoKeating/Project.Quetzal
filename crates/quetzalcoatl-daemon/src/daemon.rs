@@ -1000,6 +1000,7 @@ pub(crate) fn recovery_payload(
         epoch1_key_hex: persisted.epoch1_key_hex.clone(),
         membership_state_json: crate::sea_archive::read_membership_state(qz_home),
         entry_keys: crate::sea_archive::collect_entry_keys(spine.store(), conscience)?,
+        spine_packs: spine.store().list_packfiles()?,
         graph_json_v2: graph.to_json_v2()?,
     })
 }

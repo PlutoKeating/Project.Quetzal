@@ -12,7 +12,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use quetzalcoatl_crypto::{PassphraseSealed, open_with_passphrase, seal_with_passphrase};
+use quetzalcoatl_crypto::{
+    PassphraseSealed, SealedPackfile, open_with_passphrase, seal_with_passphrase,
+};
 use quetzalcoatl_ewave::journal::{self, SeaLayer, entry_key_blob_name};
 use quetzalcoatl_ewave::{Authority, Conscience};
 use quetzalcoatl_spine::{MaterializedStore, read_archive_entry};
@@ -41,6 +43,9 @@ pub(crate) struct RecoveryPayload {
     pub membership_state_json: Option<String>,
     /// 每个条目的钥匙：私有状态块的名字与内容。
     pub entry_keys: Vec<(String, String)>,
+    /// 应急找回所需的签名密文历史；旧恢复包没有此字段时保持兼容。
+    #[serde(default)]
+    pub spine_packs: Vec<SealedPackfile>,
     /// 本机的检索索引。
     pub graph_json_v2: String,
 }
