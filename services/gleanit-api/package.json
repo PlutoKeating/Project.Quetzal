@@ -10,8 +10,8 @@
   },
   "scripts": {
     "dev": "wrangler dev --var APP_ENV:development --var CORS_ORIGINS:http://localhost:5173",
-    "deploy": "wrangler deploy",
-    "build:worker": "npm test && npm run typecheck && wrangler deploy --dry-run",
+    "deploy": "wrangler deploy -c wrangler.production.jsonc",
+    "build:worker": "npm test && npm run typecheck && wrangler deploy -c wrangler.production.jsonc --dry-run",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev:devices": "wrangler dev --local -c wrangler.devices.example.jsonc --var APP_ENV:development",

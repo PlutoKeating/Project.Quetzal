@@ -1,6 +1,6 @@
 # services/gleanit-api
 
-GleanIt 的云端元数据与发行读取 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本候选提供官方域的 R2 读取合同；未绑定生产桶或 Route。
+GleanIt 的云端元数据与发行 Worker。静态官网、文档与 `/install` 属于 Git Pages `gleanit-site`。本发布分支从 `7633aaa1` 构建；正式配置为 `wrangler.production.jsonc`，`npm run deploy` 和构建 dry-run 均显式使用该文件。仅 HTTPS 正式域的 `/health`、`/api/*`、`/dl/*` 接入同一 Worker；绑定私有桶 `gleanit-releases`、D1 `gleanit` 和 SQLite `DeviceRegistry`。没有发行索引或凭据时不提供相应读写能力。下述阶段模板用于本地演练。
 
 同一 Worker 的窄写路由、生产者命令、独立撤回/清理、初始化和最终验收见 [release writer v1](RELEASE_WRITER.md)。
 
@@ -11,7 +11,7 @@ GleanIt 的云端元数据与发行读取 Worker。静态官网、文档与 `/in
 
 ## 边界与已完成切片
 
-ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。此候选新增元数据 DO 的本地实现；未开放生产 Route，未验收完整 P2P。
+ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约与管理元数据。绑定元数据 DO 不代表完整 P2P 已验收。
 
 - D1 保存 CausallyID `sub` 的 sha256（`sub_hash`）、账号/设备登记、根锚、删除墓碑、回执与撤销指纹。签名名册、租约及短效连接提示由账号 DO 单写。
 - 不存 conscience、长期记忆、关系、聊天、同步 payload 或加密 Packfile，也不把这些写进日志。
@@ -49,7 +49,7 @@ ADR-019 把 GleanIt 云端收缩为账号、设备登记、签名名册、租约
 令牌缺失/无效时 401。公开的发布代理不要求登录，但同样受 Host allowlist 约束。
 
 Host allowlist 按 `host[:port]` 精确匹配：生产只接受 `ALLOWED_HOSTS` 中的
-`gleanit.plutokeating.beer` 与过渡期的 `quetzal.plutokeating.beer`；`localhost` / `127.0.0.1`
+`gleanit.plutokeating.beer`；`localhost` / `127.0.0.1`
 **仅在 `APP_ENV` 显式为 `development` 时**放行，缺失/空串/staging 都按生产处理。CORS 只放行 `CORS_ORIGINS`。
 
 `wrangler.jsonc` 显式关闭 `workers_dev` 与 `preview_urls`：除同域 Worker Route 外没有可直接访问的
@@ -180,10 +180,10 @@ npm run dev:devices
 | Root directory | `services/gleanit-api` |
 | Node | 24（含 `node:sqlite`） |
 | Build command | `npm ci && npm run build:worker`（使用本目录 `package-lock.json`，执行测试、类型检查与 Wrangler dry-run） |
-| Deploy command | `npm run deploy`（只在获准发布时启用；本目录 `wrangler.jsonc` 的目标为 `gleanit-api`） |
+| Deploy command | `npm run deploy`（本目录 `wrangler.production.jsonc` 的目标为 `gleanit-api`） |
 
 保留整个仓库 checkout：测试默认读取本次集成的 `scripts/install.sh`。Worker 单独构建不依赖官网；[发行联合验收](../../docs/RELEASE.md#发行联合验收)将 `GLEANIT_INSTALLER` 指向同一提交的 Pages 产物，从实际分发文件进入测试。
 
-**仅发行路由**：生产切换须另获授权。先完成整版上传与验签，绑定独立发行桶，清理旧缓存，才在 `gleanit.plutokeating.beer` 绑定 `/api/distribution/v1/*`、`/api/releases`、`/api/releases/latest`、`/dl/*` 并验收。不要绑定 `/api/*`。官网与安装器候选应一起切换；不要发布基线中的旧脚本。
+正式发布使用上文的联合配置，仅正式域可访问。独立的发行与设备阶段示例不能替代生产配置。
 
 **账号与设备另验**：发布镜像不读 D1，不需执行数据迁移。开放任何元数据 API 前另验 schema、真实令牌、根锚、名册、租约、撤销、发现与删除。不要因镜像可下载而开放这些端点。
