@@ -57,12 +57,30 @@ python3 scripts/release_writer.py gc v2.1.6          # 不需 CI artifact/发布
 
    合成用例在临时 producer/Worker 替换公钥，使用真实签名脚本、plan CLI、runner、workerd 和 R2。测试钥不通过 Worker 配置注入。涵盖三版及两普通 tag 的轮转、签名/commit 不符、缺件、跨权、并发提交、重试、撤回和 GC。
 
-2. 真包：取 `v2.1.5`、`v2.1.6` **全部原件**和原始签名。按真实 tag/commit/run/artifact ID 分别生成 A、B plan。不重新构建或签名。用 `wrangler.releases.example.jsonc` 在独立本地持久化目录创建空测试桶、初始化上面的索引并设置临时独立能力，通过 `wrangler dev --local` 启动未替换公钥的 Worker。设 `GLEANIT_WRITER_ORIGIN=http://127.0.0.1:<本地端口>`、`GLEANIT_PUBLISH_TOKEN`，执行：
+2. 真包：从公开 GitHub Release 取 `v2.1.5`、`v2.1.6` **全部原件**和原始签名，按真实 tag/commit/run/artifact ID 生成 A、B plan；不重新构建或签名，也不需要 GitHub token。先执行：
 
    ```sh
-   python3 scripts/tests/release_writer_archives.py "$A_PLAN" "$A_DIST" "$B_PLAN" "$B_DIST"
+   bash scripts/tests/official_release_final.sh public "$WORK/public-releases"
+   ```
+
+   再用 `wrangler.releases.example.jsonc` 在独立本地持久化目录创建空测试桶、初始化上面的索引并设置临时独立能力，通过 `wrangler dev --local` 启动未替换公钥的 Worker。设 `GLEANIT_WRITER_ORIGIN=http://127.0.0.1:<本地端口>`、`GLEANIT_PUBLISH_TOKEN`，执行：
+
+   ```sh
+   python3 scripts/tests/release_writer_archives.py \
+     "$WORK/public-releases/v2.1.5.json" "$WORK/public-releases/v2.1.5" \
+     "$WORK/public-releases/v2.1.6.json" "$WORK/public-releases/v2.1.6"
    ```
 
    脚本拒绝非回环入口；它经真实 runner 导入，核对两槽顺序并逐件下载全部 30 个对象验证 SHA/字节数。随后按仓库 `docs/RELEASE.md` 从同一 Pages `/install` 做两架构安装。实包不可得、原始 artifact 身份不可核实、原生架构不可运行时记录阻塞，不以合成结果替代。
 
 3. 生产切换前另行授权绑定独立桶与窄路由、配置 secrets 与受保护 job；核对最大实际单包能通过账号的 Worker HTTP body 上限，R2 create-only/ETag/原生校验与撤回缓存行为符合隔离环境实测。单请求超限必须停发，本协议未实现 multipart。未修改默认部署配置、生产桶或 Route。
+
+## 控制面待办（均需维护者另行授权）
+
+仓库内 `wrangler.production.jsonc` 已声明私有 `gleanit-releases` 的 `RELEASES` 绑定及正式域 `/api/*`、`/dl/*` Route；本地代码不补做线上配置。上线前按下列顺序操作：
+
+1. 在 Cloudflare R2 确认 `gleanit-releases` 是 GleanIt 独立发行桶且没有未知对象；在发布能力尚未配置、没有并发 writer 时，仅一次写入“初始化、轮转与失败恢复”中的 genesis `channels.json`，随后回读逐字节核对。已有对象或索引时停止，不覆盖、不重置代数。
+2. 分别生成三个独立的 32 字节 base64url 能力（`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`，每次单独执行），在 `gleanit-api` Worker Secrets 中设置 `RELEASE_PUBLISH_TOKEN`、`RELEASE_WITHDRAW_TOKEN`、`RELEASE_GC_TOKEN`。三值不得相同，不写入 Wrangler vars、文件或命令历史。
+3. 在 GitHub → Settings → Environments 新建 `gleanit-official-release`：Required reviewers 只选维护者；Deployment branches and tags 设为 Selected branches and tags，并仅允许 `v*` tag；关闭管理员绕过。该 environment 只设置 `GLEANIT_PUBLISH_TOKEN`，值与 Worker 的 `RELEASE_PUBLISH_TOKEN` 相同。撤回与 GC 能力不进入 GitHub Actions。
+4. 先执行 `npm ci && npm run build:worker`；经维护者授权后才运行 `npm run deploy` 部署 `gleanit-api`。部署后从正式域确认 writer 未带令牌返回 401、空索引的 `/api/releases/latest` 返回 404、频道端点返回签名合同规定的 `none`，不用生产令牌做探测。
+5. 未来新 tag 的 `publish-github` 可独立完成 GitHub 留档；`publish-r2` 必须等待 environment 人工批准，并按 tag 顺序一次放行一个。只重试原 run 的失败目标 job。撤回、GC 分别在运维终端注入对应能力后执行，互不复用。

@@ -280,6 +280,7 @@ it.skipIf(
             QZ_OS: "Linux",
             QZ_SKIP_SERVICE: "1",
             QZ_SKIP_CONNECT: "1",
+            TMPDIR: process.env.TMPDIR ?? tmpdir(),
             REAL_CURL: curl,
             REQUESTS: requests,
             LOCAL: (await mf.ready).origin,

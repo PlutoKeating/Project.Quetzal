@@ -80,8 +80,11 @@ for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     await bucket.put(fileKey, file); // same bytes but NO native SHA-256; immutable collision
     expect((await upload(Uint8Array.from(file))).status).toBe(409);
     await bucket.delete(fileKey);
-    await A.run(); await B.run(); await B.run();
     const idx = async () => (await bucket.get("channels.json"))!.json();
+    await A.run();
+    expect(await idx()).toMatchObject({generation:2,lastSequence:1,stable:null,
+      preview:{version:a,sequence:1}}); // an ordinary tag first occupies preview
+    await B.run(); await B.run();
     expect(await idx()).toMatchObject({generation:3,lastSequence:2,stable:{version:a,sequence:1},preview:{version:b,sequence:2}});
     expect((await post("gc",a,gc)).status).toBe(409);
     const canary = `files/${a}/not-a-release-asset`;
@@ -107,6 +110,11 @@ for r in ROLES: (pathlib.Path(sys.argv[2])/('quetzalcoatl-'+sys.argv[3][1:]+'-'+
     await Promise.all([X.begin(),Y.begin()]);
     const race = await Promise.allSettled([X.run(),Y.run()]);
     expect(race.filter(r=>r.status === "fulfilled")).toHaveLength(1);
-    expect(await idx()).toMatchObject({generation:6,lastSequence:4});
+    const current = await idx() as {preview:{version:string};generation:number;lastSequence:number};
+    expect(current).toMatchObject({generation:6,lastSequence:4});
+    const late = current.preview.version === "v3.0.0" ? Y : X;
+    expect((await late.begin()).status).toBe(409);
+    expect((await post("commit", current.preview.version === "v3.0.0" ? "v4.0.0" : "v3.0.0", pub)).status).toBe(409);
+    expect(await idx()).toEqual(current); // the losing generation cannot rotate or resurrect later
   } finally { await mf?.dispose(); rmSync(dir,{recursive:true,force:true}); }
 },120_000);
