@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -796,6 +796,7 @@ impl DaemonFabricRuntime {
         let handler_slot = Arc::clone(&input.core_slot);
         let handler: Arc<dyn FabricRpcHandler> = Arc::new(DaemonFabricRpcHandler {
             core_slot: handler_slot,
+            wake: None,
         });
 
         let node_config = FabricNodeConfig {
@@ -1978,6 +1979,13 @@ fn load_persisted_session_for(
 /// 守护进程内 fabric 入站 RPC 处理器（跨机 Packfile 同步、能力广播、远程 Worker 任务与租约接班）。
 struct DaemonFabricRpcHandler {
     core_slot: SharedCoreSlot,
+    wake: Option<Arc<DirectWake>>,
+}
+
+#[derive(Default)]
+struct DirectWake {
+    seen: Mutex<BTreeMap<DeviceId, (Epoch, u64)>>,
+    signal: tokio::sync::Notify,
 }
 
 impl DaemonFabricRpcHandler {
@@ -1997,6 +2005,61 @@ impl DaemonFabricRpcHandler {
 }
 
 impl FabricRpcHandler for DaemonFabricRpcHandler {
+    fn history_page(
+        &self,
+        sender: DeviceId,
+        heads: Vec<(DeviceId, u64)>,
+    ) -> Result<(Vec<SealedPackfile>, u64)> {
+        if self.wake.is_none() || heads.len() > 4096 {
+            return Err(history_error("history request outside registry scope"));
+        }
+        let core = self
+            .core()
+            .ok_or_else(|| history_error("daemon unavailable"))?;
+        let seen = {
+            let mut state = lock_or_storage(&core.state)?;
+            let spine = state.kernel.spine_mut();
+            let local = spine
+                .store()
+                .device_chain_head(spine.local_device().device_id())?
+                .map_or(0, |v| v.0);
+            if local
+                != spine
+                    .store()
+                    .latest_checkpoint()?
+                    .filter(|cp| cp.device_id == spine.local_device().device_id())
+                    .map_or(0, |cp| cp.last_seq)
+            {
+                spine.seal_checkpoint(None, now_unix_ms())?;
+            }
+            spine.store().device_chain_head(sender)?.map_or(0, |v| v.0)
+        };
+        let packs = history_page_from_store(&core.config.quetzalcoatl_home, heads)?;
+        Ok((packs, seen))
+    }
+    fn receive_notice(&self, peer: DeviceId, frame: &[u8; 72]) -> bool {
+        let (Some(core), Some(wake)) = (self.core(), &self.wake) else {
+            return false;
+        };
+        let Ok(state) = core.state.try_lock() else {
+            return false;
+        };
+        let ring = state.kernel.spine().epoch_ring();
+        let Ok(mut seen) = wake.seen.lock() else {
+            return false;
+        };
+        let epoch = ring.current_epoch();
+        let floor = seen.get(&peer).filter(|s| s.0 == epoch).map_or(0, |s| s.1);
+        let Ok(head) = quetzalcoatl_fabric::notify::verify(ring, peer, 0, frame) else {
+            return false;
+        };
+        if head <= floor {
+            return true;
+        }
+        seen.insert(peer, (epoch, head));
+        wake.signal.notify_one();
+        true
+    }
     fn handle_rpc(
         &self,
         authenticated_peer_device: DeviceId,
@@ -2014,6 +2077,9 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
                 capability: None,
             },
             FabricRpcRequest::PushPackfiles { packs, .. } => {
+                if self.wake.is_some() {
+                    return Self::error_response(&history_error("registry requires paged history"));
+                }
                 let Ok(mut state) = core.state.lock() else {
                     return FabricRpcResponse::Error {
                         code: String::from("STORAGE_ERROR"),
@@ -2032,6 +2098,9 @@ impl FabricRpcHandler for DaemonFabricRpcHandler {
                 }
             }
             FabricRpcRequest::PullPackfiles { known_heads, .. } => {
+                if self.wake.is_some() {
+                    return Self::error_response(&history_error("registry requires paged history"));
+                }
                 let Ok(state) = core.state.lock() else {
                     return FabricRpcResponse::Error {
                         code: String::from("STORAGE_ERROR"),
@@ -2212,10 +2281,73 @@ impl DaemonFabricRpcHandler {
     }
 }
 
+fn history_error(detail: &str) -> QuetzalcoatlError {
+    QuetzalcoatlError::StorageError {
+        detail: detail.into(),
+    }
+}
+
+/// Read one chain-contiguous unit, not the entire SQLite pack_json column.
+/// Core/external packs with overlapping ranges must be verified in one transaction.
+fn history_page_from_store(
+    home: &Path,
+    heads: Vec<(DeviceId, u64)>,
+) -> Result<Vec<SealedPackfile>> {
+    let db_err = |_: rusqlite::Error| history_error("history page unavailable");
+    let mut db = rusqlite::Connection::open_with_flags(
+        home.join("spine/spine.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(db_err)?;
+    let tx = db.transaction().map_err(db_err)?;
+    let heads = heads
+        .into_iter()
+        .map(|(id, seq)| (id.to_string(), seq))
+        .collect::<BTreeMap<_, _>>();
+    let json = serde_json::to_string(&heads).map_err(|_| history_error("invalid heads"))?;
+    let mut cursor = tx.prepare("SELECT p.pack_id,p.device_id,p.first_seq,p.last_seq FROM packfiles p LEFT JOIN json_each(?1) h ON p.device_id=h.key WHERE p.last_seq>COALESCE(h.value,0) ORDER BY p.device_id,p.first_seq,p.pack_id LIMIT 257").map_err(db_err)?;
+    let mut rows = cursor.query([json]).map_err(db_err)?;
+    let mut page = Vec::new();
+    let mut range: Option<(String, u64)> = None;
+    let mut bytes = 0usize;
+    while let Some(row) = rows.next().map_err(db_err)? {
+        let device: String = row.get(1).map_err(db_err)?;
+        let first: u64 = row.get(2).map_err(db_err)?;
+        let last: u64 = row.get(3).map_err(db_err)?;
+        if range
+            .as_ref()
+            .is_some_and(|(d, end)| d != &device || first > *end)
+        {
+            break;
+        }
+        let end = range.as_ref().map_or(last, |(_, end)| last.max(*end));
+        range = Some((device, end));
+        if page.len() >= 256 {
+            return Err(history_error("overlapping pack group exceeds page limit"));
+        }
+        let id: String = row.get(0).map_err(db_err)?;
+        let raw: String = tx
+            .query_row(
+                "SELECT pack_json FROM packfiles WHERE pack_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        let pack: SealedPackfile =
+            serde_json::from_str(&raw).map_err(|_| history_error("invalid stored pack"))?;
+        bytes = bytes.saturating_add(pack.ciphertext.len());
+        if bytes > 63 << 20 {
+            return Err(history_error("overlapping pack group exceeds page limit"));
+        }
+        page.push(pack);
+    }
+    Ok(page)
+}
+
 /// Registry data plane has no Hub config, session, client, or lease coordinator.
 pub(crate) struct RegistryDirect {
     node: FabricNode,
-    expected_peers: usize,
+    expected_peers: AtomicUsize,
     last_ok: AtomicU64,
     complete: AtomicBool,
 }
@@ -2248,8 +2380,10 @@ impl RegistryDirect {
         };
         let expected_peers = config.epoch_ring.active_devices().len().saturating_sub(1);
         let weak = Arc::downgrade(core);
+        let wake = Arc::new(DirectWake::default());
         let handler = Arc::new(DaemonFabricRpcHandler {
             core_slot: Arc::new(Mutex::new(Some(weak.clone()))),
+            wake: Some(wake.clone()),
         });
         let node = rt
             .block_on(async {
@@ -2264,11 +2398,71 @@ impl RegistryDirect {
             })??;
         let direct = Arc::new(Self {
             node,
-            expected_peers,
+            expected_peers: AtomicUsize::new(expected_peers),
             last_ok: AtomicU64::new(0),
             complete: AtomicBool::new(false),
         });
         let worker = Arc::clone(&direct);
+        let notifier = Arc::clone(&direct);
+        let observer = weak.clone();
+        rt.spawn(async move {
+            let mut sent = BTreeMap::new();
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Some(core) = observer.upgrade() else {
+                    break;
+                };
+                let hint = {
+                    let Ok(state) = core.state.try_lock() else {
+                        continue;
+                    };
+                    let spine = state.kernel.spine();
+                    let Some((head, _)) = spine
+                        .store()
+                        .device_chain_head(spine.local_device().device_id())
+                        .ok()
+                        .flatten()
+                    else {
+                        continue;
+                    };
+                    (spine.epoch_ring().current_epoch(), head)
+                };
+                let peers = notifier.node.peer_endpoint_addrs();
+                sent.retain(|id, _| peers.iter().any(|addr| addr.id == *id));
+                for addr in peers {
+                    if sent.get(&addr.id) == Some(&hint) {
+                        continue;
+                    }
+                    let frame = {
+                        let Ok(state) = core.state.try_lock() else {
+                            continue;
+                        };
+                        let spine = state.kernel.spine();
+                        if spine.epoch_ring().current_epoch() != hint.0 {
+                            continue;
+                        }
+                        let Ok(frame) = quetzalcoatl_fabric::notify::encode(
+                            spine.epoch_ring(),
+                            spine.local_device(),
+                            hint.1,
+                        ) else {
+                            continue;
+                        };
+                        frame
+                    };
+                    if matches!(
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            notifier.node.send_notice(addr.id, &frame)
+                        )
+                        .await,
+                        Ok(Ok(()))
+                    ) {
+                        sent.insert(addr.id, hint);
+                    }
+                }
+            }
+        });
         rt.spawn(async move {
             loop {
                 if let Some(core) = weak.upgrade() {
@@ -2280,7 +2474,10 @@ impl RegistryDirect {
                 } else {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => (),
+                    _ = wake.signal.notified() => tokio::time::sleep(Duration::from_millis(250)).await,
+                }
             }
         });
         Ok((direct, rt))
@@ -2292,34 +2489,56 @@ impl RegistryDirect {
         }
         // Only local discovery for now. A future coordinator may supply signed
         // data-socket candidates, never additional membership or a cloud data route.
+        let expected = {
+            let state = lock_or_storage(&core.state)?;
+            let ring = state.kernel.spine().epoch_ring();
+            self.node.sync_membership(ring);
+            ring.active_devices().len().saturating_sub(1)
+        };
+        self.expected_peers.store(expected, Ordering::SeqCst);
         let targets = self.node.mesh_targets(&[])?;
         if targets.is_empty() {
             return Ok(false);
         }
-        let plan = {
-            let mut state = lock_or_storage(&core.state)?;
-            state
-                .kernel
-                .spine_mut()
-                .seal_checkpoint(None, now_unix_ms())?;
-            SpineSyncActor::collect_peer_sync_plan(&state.kernel)?
-        };
-        let mut complete = targets.len() == self.expected_peers;
+        let mut complete = targets.len() == expected;
         for addr in targets {
-            let exchange = SpineSyncActor::exchange_with_peer(
-                &self.node,
-                addr,
-                self.node.agent_id(),
-                self.node.device_id(),
-                &plan,
-            );
-            let Ok(Ok(outcome)) = tokio::time::timeout(Duration::from_secs(5), exchange).await
-            else {
-                complete = false;
-                continue;
-            };
-            let mut state = lock_or_storage(&core.state)?;
-            SpineSyncActor::apply_peer_sync(&mut state.kernel, &outcome, now_unix_ms())?;
+            let mut caught_up = false;
+            for _ in 0..8 {
+                let heads = {
+                    let state = lock_or_storage(&core.state)?;
+                    let store = state.kernel.spine().store();
+                    store
+                        .list_device_pubkeys()?
+                        .into_iter()
+                        .map(|(id, _)| Ok((id, store.device_chain_head(id)?.map_or(0, |v| v.0))))
+                        .collect::<Result<Vec<_>>>()?
+                };
+                let Ok(Ok((packs, seen))) = tokio::time::timeout(
+                    Duration::from_secs(60),
+                    self.node.pull_history_page(addr.clone(), heads),
+                )
+                .await
+                else {
+                    break;
+                };
+                let mut state = lock_or_storage(&core.state)?;
+                if packs.is_empty() {
+                    caught_up = state
+                        .kernel
+                        .spine()
+                        .store()
+                        .device_chain_head(self.node.device_id())?
+                        .map_or(0, |v| v.0)
+                        == seen;
+                    break;
+                }
+                SpineSyncActor::ingest_packfiles_and_rehydrate(
+                    &mut state.kernel,
+                    &packs,
+                    now_unix_ms(),
+                )?;
+            }
+            complete &= caught_up;
         }
         core.resync_sea_from_spine()?;
         Ok(complete)
@@ -2354,7 +2573,7 @@ impl RegistryDirect {
         status.last_direct_sync_ms = (last != 0).then_some(last);
         if self.complete.load(Ordering::SeqCst)
             && !peers.is_empty()
-            && peers.len() == self.expected_peers
+            && peers.len() == self.expected_peers.load(Ordering::SeqCst)
             && peers
                 .iter()
                 .all(|p| matches!(p.path, PeerPathKind::DirectIp { .. }))

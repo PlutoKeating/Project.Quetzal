@@ -427,6 +427,10 @@ pub enum FabricRpcResponse {
     PackfilesBatch {
         packs: Vec<SealedPackfile>,
     },
+    HistoryPage {
+        packs: Vec<SealedPackfile>,
+        seen_sender_seq: u64,
+    },
     LeaseHandoffAccepted {
         new_holder_device_id: DeviceId,
         new_witness_epoch: u64,
@@ -443,6 +447,17 @@ pub enum FabricRpcResponse {
 
 /// 应用层挂载在 `FabricNode` 上的入站 RPC 处理器。
 pub trait FabricRpcHandler: Send + Sync + 'static {
+    fn history_page(
+        &self,
+        _sender: DeviceId,
+        _heads: Vec<(DeviceId, u64)>,
+    ) -> Result<(Vec<SealedPackfile>, u64)> {
+        Err(waiting_direct())
+    }
+    /// Origin-only signed hint. No forwarding or subscription interface.
+    fn receive_notice(&self, _peer: DeviceId, _frame: &[u8; 72]) -> bool {
+        false
+    }
     fn handle_rpc(
         &self,
         authenticated_peer_device: DeviceId,
@@ -895,7 +910,35 @@ impl FabricNode {
                                 return;
                             }
                             let frame_len = u32::from_be_bytes(len_buf) as usize;
-                            if frame_len == 0 || frame_len > MAX_FABRIC_RPC_BYTES {
+                            if frame_len == 0 {
+                                // A zero prefix reserves the entire rest of this stream for
+                                // one fixed frame. Require FIN; never decode as a payload RPC.
+                                let Ok(Ok(bytes)) = tokio::time::timeout(
+                                    Duration::from_secs(2),
+                                    recv.read_to_end(72),
+                                )
+                                .await
+                                else {
+                                    return;
+                                };
+                                let Ok(frame) = <[u8; 72]>::try_from(bytes) else {
+                                    return;
+                                };
+                                if require_direct(&stream_conn).is_ok()
+                                    && peers_stream
+                                        .read()
+                                        .ok()
+                                        .and_then(|p| p.authorized(remote_id.as_bytes()))
+                                        == Some(peer_device_id)
+                                    && handler_stream
+                                        .is_some_and(|h| h.receive_notice(peer_device_id, &frame))
+                                {
+                                    let _ = send.write_all(&[1]).await;
+                                    let _ = send.finish();
+                                }
+                                return;
+                            }
+                            if frame_len > MAX_FABRIC_RPC_BYTES {
                                 return;
                             }
                             let mut body = vec![0u8; frame_len];
@@ -906,6 +949,11 @@ impl FabricNode {
                             else {
                                 return;
                             };
+                            let page = wire.page;
+                            if page && !matches!(&wire.rpc, FabricRpcRequest::PullPackfiles { .. })
+                            {
+                                return;
+                            }
                             let Ok(req) = objects.decode(&stream_conn, wire).await else {
                                 return;
                             };
@@ -934,6 +982,27 @@ impl FabricNode {
                                         }
                                         (r, Some(h)) => {
                                             let res = tokio::task::spawn_blocking(move || {
+                                                if page
+                                                    && let FabricRpcRequest::PullPackfiles {
+                                                        known_heads,
+                                                        ..
+                                                    } = r
+                                                {
+                                                    return match h
+                                                        .history_page(peer_device_id, known_heads)
+                                                    {
+                                                        Ok((packs, seen_sender_seq)) => {
+                                                            FabricRpcResponse::HistoryPage {
+                                                                packs,
+                                                                seen_sender_seq,
+                                                            }
+                                                        }
+                                                        Err(e) => FabricRpcResponse::Error {
+                                                            code: e.code().as_str().into(),
+                                                            detail: e.to_string(),
+                                                        },
+                                                    };
+                                                }
                                                 h.handle_rpc(peer_device_id, r)
                                             })
                                             .await;
@@ -1040,7 +1109,7 @@ impl FabricNode {
             guard.sync_from_ring(epoch_ring, self.device_id);
             if let Ok(mut tracked) = self.weak_conns.lock() {
                 tracked.retain(|peer, handles| {
-                    if !rotated && guard.pubkey_to_device.contains_key(peer.as_bytes()) {
+                    if !rotated && guard.authorized(peer.as_bytes()).is_some() {
                         return true;
                     }
                     for conn in handles.iter().filter_map(|h| h.upgrade()) {
@@ -1222,6 +1291,7 @@ impl FabricNode {
         &self,
         conn: &Connection,
         req: &FabricRpcRequest,
+        page: bool,
     ) -> Result<FabricRpcResponse> {
         require_direct(conn)?;
         let (mut send, mut recv) =
@@ -1231,7 +1301,8 @@ impl FabricNode {
                     detail: format!("打开 iroh 双向流失败: {e}"),
                 })?;
         require_direct(conn)?;
-        let wire = self.objects.encode(conn, req.clone()).await?;
+        let mut wire = self.objects.encode(conn, req.clone()).await?;
+        wire.page = page;
         write_rpc_frame(&mut send, &wire).await?;
 
         let mut len_buf = [0u8; 4];
@@ -1276,13 +1347,62 @@ impl FabricNode {
     ) -> Result<FabricRpcResponse> {
         let remote_id = peer_addr.id;
         let conn = self.data_connection(peer_addr).await?;
-        let response = self.send_rpc_over_conn(&conn, req).await;
+        let response = self.send_rpc_over_conn(&conn, req, false).await;
         if response.is_err()
             && let Ok(mut pool) = self.pooled_conns.lock()
         {
             pool.remove(&remote_id);
         }
         response
+    }
+
+    pub async fn pull_history_page(
+        &self,
+        peer: EndpointAddr,
+        heads: Vec<(DeviceId, u64)>,
+    ) -> Result<(Vec<SealedPackfile>, u64)> {
+        let conn = self.data_connection(peer).await?;
+        let req = FabricRpcRequest::PullPackfiles {
+            agent_id: self.agent_id,
+            sender_device_id: self.device_id,
+            known_heads: heads,
+        };
+        match self.send_rpc_over_conn(&conn, &req, true).await? {
+            FabricRpcResponse::HistoryPage {
+                packs,
+                seen_sender_seq,
+            } => Ok((packs, seen_sender_seq)),
+            _ => Err(waiting_direct()),
+        }
+    }
+
+    /// Only an already established, authorized data connection may carry a wake.
+    pub async fn send_notice(&self, peer: EndpointId, frame: &[u8; 72]) -> Result<()> {
+        let conn = self
+            .pooled_conns
+            .lock()
+            .ok()
+            .and_then(|pool| pool.get(&peer).cloned())
+            .ok_or_else(waiting_direct)?;
+        let (mut tx, mut rx) = conn.open_bi().await.map_err(|_| waiting_direct())?;
+        require_direct(&conn)?;
+        if self
+            .peers
+            .read()
+            .ok()
+            .and_then(|dir| dir.authorized(peer.as_bytes()))
+            .is_none()
+        {
+            return Err(waiting_direct());
+        }
+        let mut wire = [0u8; 76];
+        wire[4..].copy_from_slice(frame);
+        tx.write_all(&wire).await.map_err(|_| waiting_direct())?;
+        tx.finish().map_err(|_| waiting_direct())?;
+        if rx.read_to_end(1).await.map_err(|_| waiting_direct())? != [1] {
+            return Err(waiting_direct());
+        }
+        Ok(())
     }
 
     /// Return only connected, authorized data peers for handoff and worker dispatch.

@@ -2,9 +2,11 @@
 
 控制与数据使用同一设备身份、不同 UDP socket 和 ALPN。`candidates/1` 只返回本机数据 socket 的有限 IP 候选集，不解析 RPC。`data/2` 使用 `presets::Minimal`、`RelayMode::Disabled`，不提供动态开启 relay 的端点句柄。所有 fabric RPC（包括 Ping、能力、pack、租约移交、远程任务及响应）都走数据端点。已有 IP 候选、控制端点的 QAD 结果和在线租约均不能授权数据流。
 
-**本地验收开关**：以下涉及数据传输的 Cargo 命令均加 `--features quetzalcoatl-fabric/direct-objects`，运行进程前 `export QUETZALCOATL_DIRECT_OBJECTS=local-acceptance`。两者缺一，数据端点不注册 `scoped-pack/1`，pack 操作拒绝且不回退到内联。`fabric.direct_objects_enabled` 只说明是否允许尝试，不表示连接或同步成功。
+**本地验收开关**：以下涉及数据传输的 Cargo 命令均加 `--features quetzalcoatl-fabric/direct-objects`，运行进程前 `export QUETZALCOATL_DIRECT_OBJECTS=local-acceptance`。两者缺一，数据端点不注册 `scoped-pack/2`，pack 操作拒绝且不回退到内联。`fabric.direct_objects_enabled` 只说明是否允许尝试，不表示连接或同步成功。
 
-启用时 RPC 只列 `{hash,bytes,epoch}` pack 引用；只向该 RPC 的 TLS 对端和已选中的数据 socket 拨号。Bao GET 只允许读取当前纪元、指定收件设备的临时授权，拒绝 Push/GetMany/Observe/集合。对象内容为键控域前缀和原始 v2 密封包的紧凑编码；接收方校验 Bao、域前缀、v2 密文 pack_id，随后脊柱照常验 AEAD 和事件签名。存量 pack_id 没有改名。当前内存批次限 64 MiB、256 个引用；脊柱仍限制单包解压后 16 MiB，**不支持或宣称 1 GiB 单包**。达到限额时失败，不写成功时间。大历史的分页仍待实现。
+启用时 RPC 列出分块引用 `{hash,bytes,epoch,header,end}`。一个密封包从独立元数据块开始，随后每块最多 1 MiB 原始密文。Bao GET 只向当前 RPC 的 TLS 对端和已选中的数据 socket 拨号，只允许读取当前纪元、指定收件设备的临时授权，拒绝 Push/GetMany/Observe/集合。每块独立验 Bao 和键控前缀，末块到齐再核原 v2 密文 pack_id，随后由脊柱验 AEAD、链和事件签名。旧对象协议不兼容，不回退。解压后单包仍限 16 MiB，不支持 1 GiB 单包。
+
+Registry 双方按各自已落库的设备链头拉取下一页，每页只读取同一作者下一组序号相交的包，跨分舱不拆开验链。单次对账每个对端最多取八页；超出后续轮继续。空页且对端已看到本机链头才记双向成功。64 MiB / 256 引用限制的是一页及在途授权，**不是历史总量**。不可拆的重叠组超过 63 MiB 密文或引用上限仍会等待；失败不会跳过该组。接收端逐块追加到原密文缓冲，仍需容纳单页数据，未实现任意大小单包的磁盘流式验证。
 
 在统一验收环境执行：
 
@@ -17,7 +19,9 @@
 
 本分支不迁移、删除或排空 Hub。新心跳不执行云端 pack、MLS 群数据、sealed keys 或恢复包交换；未实现直连替代的交换留待后续。历史 Hub 客户端、显式历史流程与测试不构成新路径的回退。混合版本不能协商数据 ALPN。生产启用、旧服务排空及退役均需单独验收和授权。
 
-**Gossip NO-GO**：`--features notice-contract` 仅编译按纪元密钥派生的 iroh-gossip topic 和 72 字节通知（8 字节链头序号、64 字节设备签名），不打开 `net`，也不注册 gossip ALPN。`iroh-gossip 0.103.0/src/proto/plumtree.rs::on_gossip` 的 Swarm 路径在应用验签前缓存并转发。即使本机只调用 `broadcast_neighbors`，已配对但发出畸形消息的对端仍可使用 Swarm 帧。不能用订阅者过滤冒充转发门禁。需要可在转发前验证签名/固定长度/纪元的接口，或经独立验收的隔离实现，才能连接 daemon 的唤醒逻辑。暂时保留原轮询，不宣称已实现通知驱动。
+**完整 iroh-gossip 继续禁用**：0.103.0 的 `net::Builder::spawn` 接受指定端点，但 `proto/plumtree.rs::on_gossip` 对 Swarm 消息校验内容散列后就缓存并转发，没有应用侧的转发前签名检查。`broadcast_neighbors` 无法约束对端。`notice-contract` 不编译网络 actor，也不注册 gossip ALPN。
+
+**单跳唤醒**：registry 在已连接的独立 DirectIp 数据端点发送 72 字节通知（8 字节本设备链头、64 字节签名；签名域绑定 agent、当前纪元密钥和发送设备）。只接受当前名册成员的固定长度、已结束帧；按发送设备与纪元去重，不转发、不触发租约。新链头唤醒本地分页对账；丢包或断线后仍轮询。它不提供 gossip 的多跳传播或集群送达保证。
 
 ## Registry 集成交接（本地，未验收）
 
@@ -28,3 +32,5 @@
 候选协调尚未接入。当前使用数据端点的 mDNS 发现；后续协调器只可将验签、有时限且绑定接收者的数据 socket 地址交给 `FabricNode::register_peer_addr`，不能增补成员，不能承载对象、密钥、任务或群消息。两个独立 NAT 的真实候选发现及跨运营商连通性均无运行证据。
 
 统一验收还须用两台持独立本机 pin 的已配对设备，分别验证有租约和无租约成员同步、缺开关、名册回滚/吊销、断 UDP 后保留旧成功时间；同时观察 registry 元数据请求，并用已留存的旧 Hub 会话作为反例，确认旧 Hub 收到零租约和零 payload 请求。生产凭据、跨网实机、旧服务退役与部署均不在此次本地提交内。
+
+**生产保持关闭**，直到候选协调合入、双 NAT 和仅 relay 的反例通过、陈旧纪元/伪签/重放不能触发对账、超过 64 MiB 的多页历史在断线重连后双端链头与 pack_id 一致，并验证在途块吊销与内存上界。极端重叠组、无新版对端或不满足授权条件时不得改走 Hub、R2、relay、内联包或 gossip。

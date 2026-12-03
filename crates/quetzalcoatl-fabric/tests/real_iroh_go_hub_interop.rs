@@ -45,7 +45,7 @@ type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
     use std::sync::atomic::{AtomicUsize, Ordering};
     const CONTROL: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
-    const SCOPED_PACK: &[u8] = b"/quetzalcoatl/scoped-pack/1";
+    const SCOPED_PACK: &[u8] = b"/quetzalcoatl/scoped-pack/2";
     let hub = RunningGoHub::spawn().await?;
     let agent_id = AgentId::new_v4();
     let a = DeviceIdentity::generate(DeviceId::new_v4())?;

@@ -1,5 +1,6 @@
-//! Offline notice contract. No listener or actor: iroh-gossip 0.103's network
-//! implementation can forward a swarm payload before application validation.
+//! Signed notice contract used on a single authenticated DirectIp hop. No gossip
+//! actor: iroh-gossip 0.103 can forward Swarm messages before application validation.
+#[cfg(feature = "notice-contract")]
 use iroh_gossip::TopicId;
 use quetzalcoatl_crypto::{DeviceIdentity, EpochKeyRing, verify_ed25519_signature};
 use quetzalcoatl_types::{DeviceId, QuetzalcoatlError, Result};
@@ -11,19 +12,24 @@ fn rejected() -> QuetzalcoatlError {
 }
 
 /// A topic name discloses neither the agent ID nor the current epoch key.
-pub fn topic(ring: &EpochKeyRing) -> Result<TopicId> {
+fn domain(ring: &EpochKeyRing) -> Result<[u8; 32]> {
     let mut hash =
         blake3::Hasher::new_keyed(ring.current_epoch_key().ok_or_else(rejected)?.as_bytes());
     hash.update(b"gleanit/gossip-topic/1");
     hash.update(ring.agent_id().as_bytes());
     hash.update(&ring.current_epoch().get().to_be_bytes());
-    Ok(TopicId::from_bytes(*hash.finalize().as_bytes()))
+    Ok(*hash.finalize().as_bytes())
 }
 
-fn signed(topic: TopicId, device: DeviceId, head: u64) -> Vec<u8> {
+#[cfg(feature = "notice-contract")]
+pub fn topic(ring: &EpochKeyRing) -> Result<TopicId> {
+    domain(ring).map(TopicId::from_bytes)
+}
+
+fn signed(topic: [u8; 32], device: DeviceId, head: u64) -> Vec<u8> {
     [
         b"gleanit/head-notice/1".as_slice(),
-        topic.as_bytes(),
+        &topic,
         device.as_bytes(),
         &head.to_be_bytes(),
     ]
@@ -38,7 +44,7 @@ pub fn encode(ring: &EpochKeyRing, device: &DeviceIdentity, head: u64) -> Result
     let mut frame = [0; 72];
     frame[..8].copy_from_slice(&head.to_be_bytes());
     frame[8..].copy_from_slice(&device.sign_bytes(&signed(
-        topic(ring)?,
+        domain(ring)?,
         device.device_id(),
         head,
     ))?);
@@ -64,7 +70,7 @@ pub fn verify(
         .ok_or_else(rejected)?;
     verify_ed25519_signature(
         key,
-        &signed(topic(ring)?, direct_peer, head),
+        &signed(domain(ring)?, direct_peer, head),
         sig.try_into().map_err(|_| rejected())?,
     )?;
     Ok(head)
@@ -82,7 +88,7 @@ mod tests {
         let b = DeviceIdentity::generate(DeviceId::new_v4())?;
         let mut ring = EpochKeyRing::new_genesis(AgentId::new_v4(), &root, a.public_record())?;
         ring.add_device(&root, b.public_record())?;
-        let old = topic(&ring)?;
+        let old = domain(&ring)?;
         let frame = encode(&ring, &a, 2)?;
         assert_eq!(verify(&ring, a.device_id(), 1, &frame)?, 2);
         assert!(verify(&ring, b.device_id(), 1, &frame).is_err());
@@ -98,7 +104,7 @@ mod tests {
         );
         let removed = encode(&ring, &b, 3)?;
         ring.revoke_device(&root, b.device_id())?;
-        assert_ne!(old, topic(&ring)?);
+        assert_ne!(old, domain(&ring)?);
         assert!(verify(&ring, a.device_id(), 1, &frame).is_err());
         assert!(verify(&ring, b.device_id(), 1, &removed).is_err());
         Ok(())
