@@ -992,7 +992,7 @@ fn loopback_tcp_broker_rejects_wildcard_bind_and_scrubs_chunked_secret_echoes() 
 #[test]
 fn regression_critical_1_workspace_at_user_home_masks_all_secrets_and_mounts_nested_broker_socket()
 -> TestResult {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let root = std::env::temp_dir();
     let short_dir = root.join(format!("c1_{}", &Uuid::new_v4().simple().to_string()[..8]));
     fs::create_dir_all(&short_dir)?;
     let tmp = TempDirGuard { path: short_dir };
