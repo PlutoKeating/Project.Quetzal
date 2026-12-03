@@ -49,6 +49,18 @@ class PublicArchiveContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "release-bundle"):
             public.select_handoff(tag, commit, runs, artifacts)
 
+    def test_rejects_an_asset_url_outside_the_exact_public_release(self):
+        tag = "v2.1.5"
+        assets = []
+        for name in sorted(public.expected_names(tag)):
+            assets.append({"name": name, "state": "uploaded", "size": 1, "digest": "sha256:" + "0" * 64,
+                           "browser_download_url": f"https://github.com/PlutoKeating/Project.Quetzal/releases/download/{tag}/{name}"})
+        release = {"tag_name": tag, "draft": False, "assets": assets}
+        self.assertEqual(len(public.release_assets(release, tag)), 15)
+        assets[0]["browser_download_url"] = "https://example.invalid/not-the-release"
+        with self.assertRaisesRegex(ValueError, "download URL"):
+            public.release_assets(release, tag)
+
 
 if __name__ == "__main__":
     unittest.main()

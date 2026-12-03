@@ -57,10 +57,13 @@ def release_assets(release, tag):
     assets = {}
     for asset in release["assets"]:
         name = asset.get("name")
+        download_url = f"https://github.com/PlutoKeating/Project.Quetzal/releases/download/{tag}/{name}"
         if (name in assets or asset.get("state") != "uploaded" or
                 not isinstance(asset.get("size"), int) or asset["size"] <= 0 or
                 not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")):
             raise ValueError(f"invalid GitHub asset metadata for {tag}: {name}")
+        if asset.get("browser_download_url") != download_url:
+            raise ValueError(f"unexpected GitHub asset download URL for {tag}: {name}")
         assets[name] = asset
     if set(assets) != expected_names(tag):
         raise ValueError(f"GitHub release {tag} is not the exact 15-file signed inventory")
