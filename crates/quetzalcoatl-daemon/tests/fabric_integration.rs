@@ -890,13 +890,15 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     // 11. 完成轮询由 CLI 控制；单次 IPC 不得把 30 秒客户端读超时耗尽。
     let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
     let complete_started = Instant::now();
-    assert!(matches!(
-        client.call(&IpcRequest::FabricPairComplete {
-            pairing_id: pairing_id.clone(),
-            short_code: short_code.clone(),
-        })?,
-        IpcResponse::FabricPairComplete { .. }
-    ));
+    match client.call(&IpcRequest::FabricPairComplete {
+        pairing_id: pairing_id.clone(),
+        short_code: short_code.clone(),
+    })? {
+        IpcResponse::FabricPairComplete { ready, .. } => {
+            assert!(ready, "旧设备批准后必须已交付接管所需的纪元钥匙");
+        }
+        other => return Err(format!("unexpected pair complete response: {other:?}").into()),
+    }
     assert!(
         complete_started.elapsed() < Duration::from_secs(5),
         "单次配对完成探测必须快速返回，由 CLI 决定何时重试"

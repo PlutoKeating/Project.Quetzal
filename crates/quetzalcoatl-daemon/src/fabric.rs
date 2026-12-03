@@ -21,7 +21,7 @@ use std::pin::Pin;
 
 use quetzalcoatl_crypto::{
     AccountRootKey, DeviceIdentity, DevicePublicRecord, EpochKey, EpochKeyRing, SealedPackfile,
-    XWING_PK_LEN, hex_decode, hex_decode_fixed, hex_encode,
+    XWING_PK_LEN, hex_decode, hex_decode_fixed, hex_encode, seal_for_device,
 };
 use quetzalcoatl_fabric::{
     FabricNode, FabricNodeConfig, FabricRelaySettings, FabricRpcHandler, FabricRpcRequest,
@@ -38,6 +38,7 @@ use quetzalcoatl_types::{AgentId, ArtifactId, DeviceId, Epoch, QuetzalcoatlError
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::{SharedDaemonCore, now_unix_ms, write_private_file};
+use crate::sea_sync::EPOCH_KEY_PREFIX;
 
 const FABRIC_SESSION_REL_PATH: &str = "fabric/hub_session.json";
 const FABRIC_JOINER_REL_PATH: &str = "fabric/pending_joiner.json";
@@ -1722,7 +1723,7 @@ impl DaemonFabricRuntime {
             )?,
             xwing_pubkey: hex_decode("new_device_xwing_pk_hex", &status.new_device_xwing_pk_hex)?,
         };
-        let (ring_snapshot, local_device) = {
+        let (ring_snapshot, local_device, epoch_keys) = {
             let core = self.core().ok_or_else(|| QuetzalcoatlError::StorageError {
                 detail: String::from("fabric 运行时尚未绑定守护进程内核"),
             })?;
@@ -1740,10 +1741,28 @@ impl DaemonFabricRuntime {
                 .store_mut()
                 .register_device_pubkey(joiner_record.device_id, &joiner_record.ed25519_pubkey)?;
             let ring_snapshot = state.kernel.spine().epoch_ring().clone();
-            (ring_snapshot, local_device)
+            let epoch_keys = (1..=ring_snapshot.current_epoch().get())
+                .filter_map(|epoch| {
+                    ring_snapshot
+                        .epoch_key(Epoch::new(epoch))
+                        .map(|key| (epoch, hex_encode(key.as_bytes())))
+                })
+                .collect::<Vec<_>>();
+            (ring_snapshot, local_device, epoch_keys)
         };
         persist_membership(qz_home, &ring_snapshot, local_device)?;
         self.node.sync_membership(&ring_snapshot);
+        for (epoch, key_hex) in epoch_keys {
+            let name = format!("{EPOCH_KEY_PREFIX}{epoch}");
+            let sealed =
+                seal_for_device(session.agent_id, &joiner_record, &name, key_hex.as_bytes())?;
+            self.rt.block_on(client.put_sealed_key(
+                session.agent_id,
+                joiner_record.device_id,
+                &name,
+                &sealed,
+            ))?;
+        }
         Ok(bundle.into())
     }
 
