@@ -39,6 +39,165 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
+/// Authorized test peer has *only* a relay transport. It offers the data ALPN as
+/// a trap: any data dial over relay is a failure, even before a byte is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn available_bootstrap_relay_cannot_carry_data_rpc() -> TestResult {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const CONTROL: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
+    const SCOPED_PACK: &[u8] = b"/quetzalcoatl/scoped-pack/1";
+    let hub = RunningGoHub::spawn().await?;
+    let agent_id = AgentId::new_v4();
+    let a = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let b = DeviceIdentity::generate(DeviceId::new_v4())?;
+    let root = AccountRootKey::generate()?;
+    let mut ring = EpochKeyRing::new_genesis(agent_id, &root, a.public_record())?;
+    ring.add_device(&root, b.public_record())?;
+    ring.insert_epoch_key(Epoch::new(1), EpochKey::generate()?);
+    let tmp = TempDirGuard::new("direct_only")?;
+    let now = now_wall_ms();
+    let mut kernel = build_test_kernel(tmp.path(), agent_id, a.clone(), ring.clone(), now)?;
+    kernel.spine_mut().append_event(
+        PackCompartment::Core,
+        r#"{"marker":"relay-negative"}"#,
+        now + 1,
+    )?;
+    let packs = kernel.spine_mut().seal_checkpoint(None, now + 2)?;
+    assert!(!packs.is_empty());
+    let node = FabricNode::bind(
+        FabricNodeConfig {
+            agent_id,
+            device: a.clone(),
+            epoch_ring: ring,
+            bind_ipv4: Some((Ipv4Addr::LOCALHOST, 0).into()),
+            enable_mdns: false,
+            discover_overlay_interfaces: false,
+            local_capabilities: None,
+            relay: Some(FabricRelaySettings {
+                relay_url: hub.https_url.clone(),
+                qad_port: hub.qad_port,
+                auth_token: None,
+                custom_ca_certs_der: vec![hub.ca_cert_der.clone()],
+            }),
+        },
+        None,
+    )
+    .await?;
+    let relay: iroh::RelayUrl = hub.https_url.parse()?;
+    let trap = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from(
+            iroh::RelayConfig::new(relay.clone(), None),
+        )))
+        .secret_key(iroh::SecretKey::from_bytes(b.ed25519_seed()))
+        .alpns(vec![
+            CONTROL.to_vec(),
+            FABRIC_ALPN.to_vec(),
+            SCOPED_PACK.to_vec(),
+        ])
+        .ca_tls_config(iroh::tls::CaTlsConfig::custom_roots([hub
+            .ca_cert_der
+            .clone()
+            .into()]))
+        .bind()
+        .await?;
+    tokio::time::timeout(Duration::from_secs(8), trap.online()).await?;
+    node.wait_online(Duration::from_secs(8)).await?;
+    assert!(
+        node.direct_objects_enabled(),
+        "negative acceptance requires the object path enabled"
+    );
+    assert_eq!(
+        node.endpoint_addr()?.relay_urls().count(),
+        0,
+        "data socket must advertise no relay"
+    );
+    let controls = Arc::new(AtomicUsize::new(0));
+    let forbidden = Arc::new(AtomicUsize::new(0));
+    let accept = tokio::spawn({
+        let ep = trap.clone();
+        let controls = controls.clone();
+        let forbidden = forbidden.clone();
+        async move {
+            while let Some(incoming) = ep.accept().await {
+                let Ok(conn) = incoming.await else { continue };
+                if conn.alpn() != CONTROL {
+                    forbidden.fetch_add(1, Ordering::SeqCst);
+                    continue;
+                }
+                controls.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let Ok(mut send) = conn.open_uni().await else {
+                        return;
+                    };
+                    if send.write_all(b"\0\0\0\x02[]").await.is_ok() && send.finish().is_ok() {
+                        let _ = send.stopped().await;
+                    }
+                });
+            }
+        }
+    });
+    let addr = EndpointAddr::new(trap.id()).with_relay_url(relay.clone());
+    let sender_device_id = a.device_id();
+    for req in [
+        FabricRpcRequest::PushPackfiles {
+            agent_id,
+            sender_device_id,
+            packs: packs.clone(),
+        },
+        FabricRpcRequest::PullPackfiles {
+            agent_id,
+            sender_device_id,
+            known_heads: vec![],
+        },
+        FabricRpcRequest::VoluntaryLeaseHandoff {
+            agent_id,
+            from_device_id: sender_device_id,
+            released_epoch: 1,
+            latest_packs: packs,
+        },
+        FabricRpcRequest::ExecuteRemoteWorkerTask {
+            agent_id,
+            requester_device_id: sender_device_id,
+            witness_epoch: 1,
+            task: RemoteWorkerTaskSpec {
+                run_id: RunId::new_v4(),
+                title: "relay-negative".into(),
+                required_tags: vec![],
+                worker_shell_script: String::new(),
+                workspace_files: BTreeMap::new(),
+                verifier_suite_files: BTreeMap::new(),
+                verifier_shell_cmd: None,
+            },
+        },
+    ] {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(8), node.send_rpc(addr.clone(), &req))
+                .await?
+                .is_err()
+        );
+    }
+    assert_eq!(
+        controls.load(Ordering::SeqCst),
+        4,
+        "negative results require a working authorized bootstrap for every attempt"
+    );
+    assert_eq!(forbidden.load(Ordering::SeqCst), 0);
+    // Reverse direction: the relay terminates on the candidates-only endpoint.
+    let inbound = EndpointAddr::new(node.endpoint_id()?).with_relay_url(relay);
+    for alpn in [FABRIC_ALPN, SCOPED_PACK] {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(8), trap.connect(inbound.clone(), alpn))
+                .await?
+                .is_err()
+        );
+    }
+    trap.close().await;
+    accept.await?;
+    node.shutdown().await;
+    Ok(())
+}
+
 struct TempDirGuard {
     path: PathBuf,
 }
@@ -513,7 +672,7 @@ impl FabricRpcHandler for NodeRuntimeHarness {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff_and_worker_pool()
 -> TestResult {
-    assert_eq!(FABRIC_ALPN, b"/quetzalcoatl/fabric/v2");
+    assert_eq!(FABRIC_ALPN, b"/quetzalcoatl/fabric/data/2");
 
     let hub = RunningGoHub::spawn().await?;
     let tmp = TempDirGuard::new("qz_fabric_interop_nodes")?;
@@ -759,7 +918,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
         EndpointAddr::new(node_b.endpoint_id()?).with_relay_url(hub.https_url.parse()?);
     node_a.register_peer_addr(relay_only_addr_b.clone());
 
-    let _conn_ab = node_a.connect_peer(relay_only_addr_b.clone()).await?;
+    node_a.connect_peer(relay_only_addr_b.clone()).await?;
     let pong = node_a
         .send_rpc(
             relay_only_addr_b.clone(),
@@ -881,9 +1040,7 @@ async fn real_iroh_go_hub_qad_holepunch_pairing_zero_plaintext_sync_fast_handoff
         let mut lca = lease_a.lock().map_err(|_| "lock lca")?;
         lca.voluntary_handoff(
             &mut ka,
-            &mut sync_a,
             &hub_a,
-            Some(&hub_a),
             Some((&node_a, node_b.endpoint_addr()?)),
             now_ms + 600,
         )

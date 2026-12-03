@@ -46,7 +46,11 @@ use crate::worker_pool::{
 };
 
 /// `quetzalcoatl-fabric` 自定义 QUIC ALPN 协议标识。
-pub const FABRIC_ALPN: &[u8] = b"/quetzalcoatl/fabric/v2";
+pub const FABRIC_ALPN: &[u8] = b"/quetzalcoatl/fabric/data/2";
+#[path = "pack_store.rs"]
+mod pack_store;
+use pack_store::{ObjectPlane, Wire};
+const BOOTSTRAP_ALPN: &[u8] = b"/quetzalcoatl/fabric/candidates/1";
 
 const MAX_FABRIC_RPC_BYTES: usize = 32 * 1024 * 1024;
 const OPAQUE_DEFAULT_CONTEXT: &[u8] = b"Quetzalcoatl-OPAQUE-Slot4-v1";
@@ -446,14 +450,27 @@ pub trait FabricRpcHandler: Send + Sync + 'static {
     ) -> FabricRpcResponse;
 }
 
-#[derive(Default, Debug)]
+#[derive(Default)]
 struct AuthorizedPeerDirectory {
+    registry: Option<crate::registry_witness::VerifiedPeers>,
+    xwing_hashes: BTreeMap<DeviceId, [u8; 32]>,
+    epoch: u64,
+    object_key: Option<quetzalcoatl_crypto::EpochKey>,
     pubkey_to_device: BTreeMap<[u8; 32], DeviceId>,
     device_to_pubkey: BTreeMap<DeviceId, [u8; 32]>,
     capabilities: BTreeMap<DeviceId, NodeCapabilityAnnouncement>,
 }
 
 impl AuthorizedPeerDirectory {
+    fn authorized(&self, pk: &[u8; 32]) -> Option<DeviceId> {
+        let dev = *self.pubkey_to_device.get(pk)?;
+        if let Some(registry) = &self.registry
+            && !registry.permits(self.epoch, dev, pk, self.xwing_hashes.get(&dev)?)
+        {
+            return None;
+        }
+        Some(dev)
+    }
     fn from_ring(ring: &EpochKeyRing, local_device_id: DeviceId) -> Self {
         let mut dir = Self::default();
         dir.sync_from_ring(ring, local_device_id);
@@ -461,13 +478,22 @@ impl AuthorizedPeerDirectory {
     }
 
     fn sync_from_ring(&mut self, ring: &EpochKeyRing, local_device_id: DeviceId) {
+        self.epoch = ring.current_epoch().get();
+        self.object_key = ring.current_epoch_key().cloned();
         self.pubkey_to_device.clear();
+        self.xwing_hashes.clear();
         self.device_to_pubkey.clear();
+        if !ring.active_devices().contains_key(&local_device_id) {
+            self.capabilities.clear();
+            return;
+        }
         for (&dev_id, rec) in ring.active_devices() {
             if dev_id == local_device_id {
                 continue;
             }
             self.pubkey_to_device.insert(rec.ed25519_pubkey, dev_id);
+            self.xwing_hashes
+                .insert(dev_id, *blake3::hash(&rec.xwing_pubkey).as_bytes());
             self.device_to_pubkey.insert(dev_id, rec.ed25519_pubkey);
         }
         self.capabilities
@@ -475,10 +501,18 @@ impl AuthorizedPeerDirectory {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct SovereignAuthHook {
+    alpn: &'static [u8],
+    objects: bool,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
+}
+
+impl std::fmt::Debug for SovereignAuthHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SovereignAuthHook").finish_non_exhaustive()
+    }
 }
 
 impl EndpointHooks for SovereignAuthHook {
@@ -487,13 +521,13 @@ impl EndpointHooks for SovereignAuthHook {
         remote_addr: &'a EndpointAddr,
         alpn: &'a [u8],
     ) -> BeforeConnectOutcome {
-        if alpn != FABRIC_ALPN {
+        if alpn != self.alpn && !(self.objects && alpn == pack_store::ALPN) {
             return BeforeConnectOutcome::Reject;
         }
         let allowed = self
             .peers
             .read()
-            .map(|g| g.pubkey_to_device.contains_key(remote_addr.id.as_bytes()))
+            .map(|g| g.authorized(remote_addr.id.as_bytes()).is_some())
             .unwrap_or(false);
         if allowed {
             BeforeConnectOutcome::Accept
@@ -503,18 +537,17 @@ impl EndpointHooks for SovereignAuthHook {
     }
 
     async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
-        if conn.alpn() != FABRIC_ALPN {
+        if conn.alpn() != self.alpn && !(self.objects && conn.alpn() == pack_store::ALPN) {
             return AfterHandshakeOutcome::Reject {
                 error_code: 400u32.into(),
                 reason: b"unsupported ALPN".to_vec(),
             };
         }
         let remote_id = conn.remote_id();
-        let allowed = self
-            .peers
-            .read()
-            .map(|g| g.pubkey_to_device.contains_key(remote_id.as_bytes()))
-            .unwrap_or(false);
+        let dir = self.peers.read().ok();
+        let allowed = dir
+            .as_ref()
+            .is_some_and(|g| g.authorized(remote_id.as_bytes()).is_some());
         if !allowed {
             return AfterHandshakeOutcome::Reject {
                 error_code: 403u32.into(),
@@ -525,33 +558,32 @@ impl EndpointHooks for SovereignAuthHook {
             let list = conns.entry(remote_id).or_default();
             list.retain(|w| w.upgrade().is_some());
             list.push(conn.weak_handle());
+        } else {
+            return AfterHandshakeOutcome::Reject {
+                error_code: 403u32.into(),
+                reason: b"session tracking unavailable".to_vec(),
+            };
         }
+        drop(dir);
         AfterHandshakeOutcome::Accept
     }
 }
 
 fn inspect_connection_best_path(conn: &Connection) -> PeerPathKind {
     let paths = conn.paths();
-    let mut best_ip: Option<(SocketAddr, u64)> = None;
-    let mut best_relay: Option<(String, u64)> = None;
-
-    for p in paths.iter() {
+    if let Some(p) = paths.iter().find(|p| p.is_selected()) {
         let rtt_ms = u64::try_from(p.stats().rtt.as_millis()).unwrap_or(0);
         match p.remote_addr() {
-            iroh::TransportAddr::Ip(sock) if p.is_selected() || best_ip.is_none() => {
-                best_ip = Some((*sock, rtt_ms));
-            }
-            iroh::TransportAddr::Relay(url) if p.is_selected() || best_relay.is_none() => {
-                best_relay = Some((url.to_string(), rtt_ms));
-            }
-            _ => {}
+            iroh::TransportAddr::Ip(addr) => PeerPathKind::DirectIp {
+                addr: *addr,
+                rtt_ms,
+            },
+            iroh::TransportAddr::Relay(url) => PeerPathKind::Relay {
+                relay_url: url.to_string(),
+                rtt_ms,
+            },
+            _ => PeerPathKind::Disconnected,
         }
-    }
-
-    if let Some((addr, rtt_ms)) = best_ip {
-        PeerPathKind::DirectIp { addr, rtt_ms }
-    } else if let Some((relay_url, rtt_ms)) = best_relay {
-        PeerPathKind::Relay { relay_url, rtt_ms }
     } else {
         PeerPathKind::Disconnected
     }
@@ -596,18 +628,40 @@ fn extract_sender_device_from_req(
     }
 }
 
+fn waiting_direct() -> QuetzalcoatlError {
+    QuetzalcoatlError::StorageError {
+        detail: String::from("waiting_direct: 等待数据端点直连"),
+    }
+}
+
+fn require_direct(conn: &Connection) -> Result<()> {
+    if (conn.alpn() == FABRIC_ALPN || conn.alpn() == pack_store::ALPN)
+        && conn.close_reason().is_none()
+        && matches!(
+            inspect_connection_best_path(conn),
+            PeerPathKind::DirectIp { .. }
+        )
+    {
+        Ok(())
+    } else {
+        Err(waiting_direct())
+    }
+}
+
 /// 真实 `iroh 1.5.0` P2P 加密平面节点。
 #[derive(Clone)]
 pub struct FabricNode {
     agent_id: AgentId,
     device_id: DeviceId,
     endpoint: Endpoint,
+    objects: ObjectPlane,
+    bootstrap: Endpoint,
     mem_lookup: MemoryLookup,
     peers: Arc<RwLock<AuthorizedPeerDirectory>>,
     weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>>,
     pooled_conns: Arc<Mutex<BTreeMap<EndpointId, Connection>>>,
     overlay_addrs: Vec<SocketAddr>,
-    relay_url: Option<String>,
+    bootstrap_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     accept_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
@@ -616,6 +670,14 @@ impl FabricNode {
         config: FabricNodeConfig,
         rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
     ) -> Result<Self> {
+        Self::bind_with_membership(config, rpc_handler, None).await
+    }
+
+    pub async fn bind_with_membership(
+        config: FabricNodeConfig,
+        rpc_handler: Option<Arc<dyn FabricRpcHandler>>,
+        registry: Option<crate::registry_witness::VerifiedPeers>,
+    ) -> Result<Self> {
         if config.epoch_ring.agent_id() != config.agent_id {
             return Err(QuetzalcoatlError::IntegrityViolation {
                 detail: String::from("FabricNodeConfig agent_id 与 EpochKeyRing 不一致"),
@@ -623,14 +685,16 @@ impl FabricNode {
         }
         let local_dev_id = config.device.device_id();
         let secret_key = SecretKey::from_bytes(config.device.ed25519_seed());
-        let peers = Arc::new(RwLock::new(AuthorizedPeerDirectory::from_ring(
-            &config.epoch_ring,
-            local_dev_id,
-        )));
+        let mut directory = AuthorizedPeerDirectory::from_ring(&config.epoch_ring, local_dev_id);
+        directory.registry = registry;
+        let peers = Arc::new(RwLock::new(directory));
         let weak_conns: Arc<Mutex<BTreeMap<EndpointId, Vec<WeakConnectionHandle>>>> =
             Arc::new(Mutex::new(BTreeMap::new()));
 
+        let objects_enabled = pack_store::enabled();
         let auth_hook = SovereignAuthHook {
+            alpn: FABRIC_ALPN,
+            objects: objects_enabled,
             peers: Arc::clone(&peers),
             weak_conns: Arc::clone(&weak_conns),
         };
@@ -641,11 +705,16 @@ impl FabricNode {
         net_rep_cfg.captive_portal_check = false;
 
         let mut builder = Endpoint::builder(presets::Minimal)
-            .secret_key(secret_key)
-            .alpns(vec![FABRIC_ALPN.to_vec()])
+            .secret_key(secret_key.clone())
+            .alpns(if auth_hook.objects {
+                vec![FABRIC_ALPN.to_vec(), pack_store::ALPN.to_vec()]
+            } else {
+                vec![FABRIC_ALPN.to_vec()]
+            })
             .portmapper_config(PortmapperConfig::Disabled)
-            .net_report_config(net_rep_cfg)
-            .hooks(auth_hook)
+            .net_report_config(net_rep_cfg.clone())
+            .relay_mode(RelayMode::Disabled)
+            .hooks(auth_hook.clone())
             .address_lookup(mem_lookup.clone());
 
         if let Some(bind_addr) = config.bind_ipv4 {
@@ -661,6 +730,24 @@ impl FabricNode {
             builder = builder.address_lookup(MdnsAddressLookup::builder());
         }
 
+        let mut bootstrap_builder = Endpoint::builder(presets::Minimal)
+            .secret_key(secret_key)
+            .alpns(vec![BOOTSTRAP_ALPN.to_vec()])
+            .portmapper_config(PortmapperConfig::Disabled)
+            .net_report_config(net_rep_cfg)
+            .hooks(SovereignAuthHook {
+                alpn: BOOTSTRAP_ALPN,
+                objects: false,
+                ..auth_hook
+            });
+        if let Some(bind_addr) = config.bind_ipv4 {
+            bootstrap_builder = bootstrap_builder
+                .clear_ip_transports()
+                .bind_addr(SocketAddr::new(bind_addr.ip(), 0))
+                .map_err(|e| QuetzalcoatlError::StorageError {
+                    detail: e.to_string(),
+                })?;
+        }
         if let Some(relay_cfg) = &config.relay {
             let relay_url = RelayUrl::from_str(&relay_cfg.relay_url).map_err(|e| {
                 QuetzalcoatlError::StorageError {
@@ -672,11 +759,11 @@ impl FabricNode {
             if let Some(tok) = &relay_cfg.auth_token {
                 rc = rc.with_auth_token(tok.clone());
             }
-            builder = builder
+            bootstrap_builder = bootstrap_builder
                 .relay_mode(RelayMode::Custom(RelayMap::from(rc)))
                 .ca_tls_config(build_ca_tls_config(&relay_cfg.custom_ca_certs_der));
         } else {
-            builder = builder.relay_mode(RelayMode::Disabled);
+            bootstrap_builder = bootstrap_builder.relay_mode(RelayMode::Disabled);
         }
 
         let endpoint = builder
@@ -686,7 +773,13 @@ impl FabricNode {
                 detail: format!("启动 iroh 1.5 Endpoint 失败: {e}"),
             })?;
 
-        let configured_relay_url = config.relay.as_ref().map(|r| r.relay_url.clone());
+        let bootstrap =
+            bootstrap_builder
+                .bind()
+                .await
+                .map_err(|e| QuetzalcoatlError::StorageError {
+                    detail: e.to_string(),
+                })?;
         let mut overlay_addrs = Vec::new();
         if config.discover_overlay_interfaces {
             let bound_v4_port = endpoint
@@ -712,6 +805,32 @@ impl FabricNode {
         };
 
         let ep_accept = endpoint.clone();
+        let objects = ObjectPlane::new(
+            endpoint.clone(),
+            peers.clone(),
+            config.agent_id,
+            objects_enabled,
+        );
+        let accept_objects = objects.clone();
+        // The control protocol only emits this node's bounded data-socket hints. It
+        // has neither an RPC decoder nor a reference to the application handler.
+        let control = bootstrap.clone();
+        let data = endpoint.clone();
+        let bootstrap_task = tokio::spawn(async move {
+            while let Some(incoming) = control.accept().await {
+                let candidates: Vec<_> = data.addr().ip_addrs().copied().take(16).collect();
+                tokio::spawn(async move {
+                    let Ok(conn) = incoming.await else { return };
+                    let Ok(mut stream) = conn.open_uni().await else {
+                        return;
+                    };
+                    if write_rpc_frame(&mut stream, &candidates).await.is_ok() {
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), stream.stopped()).await;
+                    }
+                });
+            }
+        });
         let peers_accept = Arc::clone(&peers);
         let weak_accept = Arc::clone(&weak_conns);
         let agent_id = config.agent_id;
@@ -724,6 +843,7 @@ impl FabricNode {
                 let peers_conn = Arc::clone(&peers_accept);
                 let weak_conn = Arc::clone(&weak_accept);
                 let handler_conn = rpc_handler.clone();
+                let objects = accept_objects.clone();
                 let local_cap_clone = local_cap_ann.clone();
 
                 tokio::spawn(async move {
@@ -734,7 +854,7 @@ impl FabricNode {
                     let auth_dev = peers_conn
                         .read()
                         .ok()
-                        .and_then(|g| g.pubkey_to_device.get(remote_id.as_bytes()).copied());
+                        .and_then(|g| g.authorized(remote_id.as_bytes()));
                     let Some(peer_device_id) = auth_dev else {
                         conn.close(403u32.into(), b"unauthorized device");
                         return;
@@ -742,13 +862,22 @@ impl FabricNode {
                     if let Ok(mut wc) = weak_conn.lock() {
                         wc.entry(remote_id).or_default().push(conn.weak_handle());
                     }
+                    if conn.alpn() == pack_store::ALPN {
+                        objects.serve(conn).await;
+                        return;
+                    }
 
                     while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        if require_direct(&conn).is_err() {
+                            conn.close(403u32.into(), b"waiting for DirectIp");
+                            break;
+                        }
                         // 每次收到新流前再次校验该设备未被动态吊销！
-                        let still_active =
-                            peers_conn.read().ok().and_then(|g| {
-                                g.pubkey_to_device.get(remote_id.as_bytes()).copied()
-                            }) == Some(peer_device_id);
+                        let still_active = peers_conn
+                            .read()
+                            .ok()
+                            .and_then(|g| g.authorized(remote_id.as_bytes()))
+                            == Some(peer_device_id);
                         if !still_active {
                             conn.close(403u32.into(), b"device revoked");
                             break;
@@ -757,6 +886,8 @@ impl FabricNode {
                         let peers_stream = Arc::clone(&peers_conn);
                         let handler_stream = handler_conn.clone();
                         let cap_stream = local_cap_clone.clone();
+                        let stream_conn = conn.clone();
+                        let objects = objects.clone();
 
                         tokio::spawn(async move {
                             let mut len_buf = [0u8; 4];
@@ -771,21 +902,17 @@ impl FabricNode {
                             if recv.read_exact(&mut body).await.is_err() {
                                 return;
                             }
-                            let req: FabricRpcRequest = match serde_json::from_slice(&body) {
-                                Ok(r) => r,
-                                Err(e) => {
-                                    let _ = write_rpc_frame(
-                                        &mut send,
-                                        &FabricRpcResponse::Error {
-                                            code: String::from("SERIALIZATION_ERROR"),
-                                            detail: e.to_string(),
-                                        },
-                                    )
-                                    .await;
-                                    return;
-                                }
+                            let Ok(wire) = serde_json::from_slice::<Wire<FabricRpcRequest>>(&body)
+                            else {
+                                return;
+                            };
+                            let Ok(req) = objects.decode(&stream_conn, wire).await else {
+                                return;
                             };
 
+                            if require_direct(&stream_conn).is_err() {
+                                return;
+                            }
                             let resp = match extract_sender_device_from_req(agent_id, &req) {
                                 Ok((req_agent, claimed_dev))
                                     if req_agent == agent_id && claimed_dev == peer_device_id =>
@@ -844,7 +971,9 @@ impl FabricNode {
                                 },
                             };
 
-                            let _ = write_rpc_frame(&mut send, &resp).await;
+                            if let Ok(wire) = objects.encode(&stream_conn, resp).await {
+                                let _ = write_rpc_frame(&mut send, &wire).await;
+                            }
                         });
                     }
                 });
@@ -855,18 +984,16 @@ impl FabricNode {
             agent_id: config.agent_id,
             device_id: local_dev_id,
             endpoint,
+            objects,
+            bootstrap,
             mem_lookup,
             peers,
             weak_conns,
             pooled_conns: Arc::new(Mutex::new(BTreeMap::new())),
             overlay_addrs,
-            relay_url: configured_relay_url,
+            bootstrap_task: Arc::new(Mutex::new(Some(bootstrap_task))),
             accept_task: Arc::new(Mutex::new(Some(accept_join))),
         })
-    }
-
-    pub fn endpoint(&self) -> Result<&Endpoint> {
-        Ok(&self.endpoint)
     }
 
     pub fn endpoint_id(&self) -> Result<EndpointId> {
@@ -875,6 +1002,14 @@ impl FabricNode {
 
     pub fn endpoint_addr(&self) -> Result<EndpointAddr> {
         Ok(self.endpoint.addr())
+    }
+
+    pub fn direct_objects_enabled(&self) -> bool {
+        self.objects.enabled()
+    }
+
+    pub fn direct_objects_configured() -> bool {
+        pack_store::enabled()
     }
 
     #[must_use]
@@ -893,12 +1028,27 @@ impl FabricNode {
     }
 
     pub fn register_peer_addr(&self, addr: EndpointAddr) {
-        self.mem_lookup.add_endpoint_info(EndpointInfo::from(addr));
+        let data = addr
+            .ip_addrs()
+            .fold(EndpointAddr::new(addr.id), |a, ip| a.with_ip_addr(*ip));
+        self.mem_lookup.add_endpoint_info(EndpointInfo::from(data));
     }
 
     pub fn sync_membership(&self, epoch_ring: &EpochKeyRing) {
         if let Ok(mut guard) = self.peers.write() {
+            let rotated = epoch_ring.current_epoch().get() != guard.epoch;
             guard.sync_from_ring(epoch_ring, self.device_id);
+            if let Ok(mut tracked) = self.weak_conns.lock() {
+                tracked.retain(|peer, handles| {
+                    if !rotated && guard.pubkey_to_device.contains_key(peer.as_bytes()) {
+                        return true;
+                    }
+                    for conn in handles.iter().filter_map(|h| h.upgrade()) {
+                        conn.close(403u32.into(), b"membership changed");
+                    }
+                    false
+                });
+            }
         }
     }
 
@@ -935,7 +1085,7 @@ impl FabricNode {
     }
 
     pub async fn wait_online(&self, timeout: Duration) -> Result<()> {
-        tokio::time::timeout(timeout, self.endpoint.online())
+        tokio::time::timeout(timeout, self.bootstrap.online())
             .await
             .map_err(|_| QuetzalcoatlError::StorageError {
                 detail: format!("等待 FabricNode 连接到 Go Hub 中继超时 ({timeout:?})"),
@@ -943,7 +1093,7 @@ impl FabricNode {
     }
 
     pub async fn wait_for_qad_global_v4(&self, timeout: Duration) -> Result<QadReportSnapshot> {
-        let mut watcher = self.endpoint.net_report();
+        let mut watcher = self.bootstrap.net_report();
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(rep) = watcher.get()
@@ -968,7 +1118,17 @@ impl FabricNode {
         }
     }
 
-    pub async fn connect_peer(&self, peer_addr: EndpointAddr) -> Result<Connection> {
+    pub async fn connect_peer(&self, peer_addr: EndpointAddr) -> Result<()> {
+        self.data_connection(peer_addr).await.map(|_| ())
+    }
+
+    async fn data_connection(&self, peer_addr: EndpointAddr) -> Result<Connection> {
+        tokio::time::timeout(Duration::from_secs(4), self.dial_data(peer_addr))
+            .await
+            .map_err(|_| waiting_direct())?
+    }
+
+    async fn dial_data(&self, peer_addr: EndpointAddr) -> Result<Connection> {
         let remote_id = peer_addr.id;
         if let Ok(pool) = self.pooled_conns.lock()
             && let Some(existing) = pool.get(&remote_id)
@@ -976,14 +1136,39 @@ impl FabricNode {
         {
             return Ok(existing.clone());
         }
-        self.register_peer_addr(peer_addr.clone());
+        let mut data_addr = peer_addr
+            .ip_addrs()
+            .fold(EndpointAddr::new(remote_id), |a, ip| a.with_ip_addr(*ip));
+        if data_addr.ip_addrs().next().is_none() && peer_addr.relay_urls().next().is_some() {
+            let control = self
+                .bootstrap
+                .connect(peer_addr, BOOTSTRAP_ALPN)
+                .await
+                .map_err(|_| waiting_direct())?;
+            let mut recv = control.accept_uni().await.map_err(|_| waiting_direct())?;
+            let frame = recv.read_to_end(2048).await.map_err(|_| waiting_direct())?;
+            let (len, body) = frame.split_at_checked(4).ok_or_else(waiting_direct)?;
+            let expected = u32::try_from(body.len()).map_err(|_| waiting_direct())?;
+            if len != expected.to_be_bytes() {
+                return Err(waiting_direct());
+            }
+            let hints: Vec<SocketAddr> =
+                serde_json::from_slice(body).map_err(|_| waiting_direct())?;
+            for ip in hints.into_iter().take(16) {
+                data_addr = data_addr.with_ip_addr(ip);
+            }
+        }
         let conn = self
             .endpoint
-            .connect(peer_addr, FABRIC_ALPN)
+            .connect(data_addr, FABRIC_ALPN)
             .await
-            .map_err(|e| QuetzalcoatlError::PermissionDenied {
-                detail: format!("iroh 连接对等节点 {remote_id} 失败: {e}"),
-            })?;
+            .map_err(|_| waiting_direct())?;
+        while require_direct(&conn).is_err() {
+            if conn.close_reason().is_some() {
+                return Err(waiting_direct());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         if let Ok(mut pool) = self.pooled_conns.lock() {
             pool.insert(remote_id, conn.clone());
         }
@@ -1005,26 +1190,6 @@ impl FabricNode {
                     detail: format!("等待对等节点 {peer_id} 升级为直连 QUIC IP 路径超时"),
                 });
             }
-            // 发送轻量数据包驱动 QUIC 路径探测与打洞迁移确认（严禁把 MutexGuard 跨 await 持有）
-            let probe_conn = if let Ok(pool) = self.pooled_conns.lock()
-                && let Some(conn) = pool.get(&peer_id).cloned()
-                && conn.close_reason().is_none()
-            {
-                Some(conn)
-            } else {
-                None
-            };
-            if let Some(conn) = probe_conn {
-                let _ = self
-                    .send_rpc_over_conn(
-                        &conn,
-                        &FabricRpcRequest::Ping {
-                            agent_id: self.agent_id,
-                            sender_device_id: self.device_id,
-                        },
-                    )
-                    .await;
-            }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }
@@ -1042,6 +1207,7 @@ impl FabricNode {
         {
             for h in handles {
                 if let Some(conn) = h.upgrade()
+                    && conn.alpn() == FABRIC_ALPN
                     && conn.close_reason().is_none()
                     && let PeerPathKind::DirectIp { addr, .. } = inspect_connection_best_path(&conn)
                 {
@@ -1057,13 +1223,16 @@ impl FabricNode {
         conn: &Connection,
         req: &FabricRpcRequest,
     ) -> Result<FabricRpcResponse> {
+        require_direct(conn)?;
         let (mut send, mut recv) =
             conn.open_bi()
                 .await
                 .map_err(|e| QuetzalcoatlError::StorageError {
                     detail: format!("打开 iroh 双向流失败: {e}"),
                 })?;
-        write_rpc_frame(&mut send, req).await?;
+        require_direct(conn)?;
+        let wire = self.objects.encode(conn, req.clone()).await?;
+        write_rpc_frame(&mut send, &wire).await?;
 
         let mut len_buf = [0u8; 4];
         recv.read_exact(&mut len_buf)
@@ -1083,11 +1252,13 @@ impl FabricNode {
             .map_err(|e| QuetzalcoatlError::StorageError {
                 detail: format!("读取 iroh RPC 响应载荷失败: {e}"),
             })?;
-        let resp: FabricRpcResponse = serde_json::from_slice(&resp_bytes).map_err(|e| {
+        require_direct(conn)?;
+        let wire: Wire<FabricRpcResponse> = serde_json::from_slice(&resp_bytes).map_err(|e| {
             QuetzalcoatlError::SerializationError {
                 detail: format!("解析 iroh RPC 响应 JSON 失败: {e}"),
             }
         })?;
+        let resp = self.objects.decode(conn, wire).await?;
         if let FabricRpcResponse::Error { code, detail } = &resp
             && code == "PERMISSION_DENIED"
         {
@@ -1104,46 +1275,55 @@ impl FabricNode {
         req: &FabricRpcRequest,
     ) -> Result<FabricRpcResponse> {
         let remote_id = peer_addr.id;
-        let conn = self.connect_peer(peer_addr.clone()).await?;
-        match self.send_rpc_over_conn(&conn, req).await {
-            Ok(r) => Ok(r),
-            Err(first_err) => {
-                if let Ok(mut pool) = self.pooled_conns.lock() {
-                    pool.remove(&remote_id);
-                }
-                // 若复用旧连接因已关闭报错，仅在设备仍授权时尝试重连一次
-                let still_authorized = self
-                    .peers
-                    .read()
-                    .map(|g| g.pubkey_to_device.contains_key(remote_id.as_bytes()))
-                    .unwrap_or(false);
-                if !still_authorized {
-                    return Err(first_err);
-                }
-                let fresh_conn = self.connect_peer(peer_addr).await?;
-                self.send_rpc_over_conn(&fresh_conn, req).await
-            }
+        let conn = self.data_connection(peer_addr).await?;
+        let response = self.send_rpc_over_conn(&conn, req).await;
+        if response.is_err()
+            && let Ok(mut pool) = self.pooled_conns.lock()
+        {
+            pool.remove(&remote_id);
         }
+        response
     }
 
-    /// 返回当前已连接且已授权对等节点的可拨号地址（含自建 Hub RelayUrl，供 P2P Packfile 同步与
-    /// 优雅退出 `<100ms` 租约移交使用）。
+    /// Return only connected, authorized data peers for handoff and worker dispatch.
     #[must_use]
     pub fn peer_endpoint_addrs(&self) -> Vec<EndpointAddr> {
-        let relay = self
-            .relay_url
-            .as_deref()
-            .and_then(|raw| RelayUrl::from_str(raw).ok());
         self.peer_statuses()
             .into_iter()
-            .filter(|p| p.authorized && !matches!(p.path, PeerPathKind::Disconnected))
-            .filter_map(|p| EndpointId::from_str(&p.endpoint_id_hex).ok())
-            .map(|id| {
+            .filter_map(|p| {
+                let PeerPathKind::DirectIp { addr, .. } = p.path else {
+                    return None;
+                };
+                Some(
+                    EndpointAddr::new(EndpointId::from_str(&p.endpoint_id_hex).ok()?)
+                        .with_ip_addr(addr),
+                )
+            })
+            .collect()
+    }
+
+    /// Remote discovery cannot add dial targets or change a device's authenticated key.
+    pub fn mesh_targets(&self, discovered: &[FabricPeerEndpoint]) -> Result<Vec<EndpointAddr>> {
+        self.peer_statuses()
+            .into_iter()
+            .map(|peer| {
+                let id = EndpointId::from_str(&peer.endpoint_id_hex)
+                    .map_err(|e| QuetzalcoatlError::invalid_id("EndpointId", e.to_string()))?;
                 let mut addr = EndpointAddr::new(id);
-                if let Some(relay_url) = relay.clone() {
-                    addr = addr.with_relay_url(relay_url);
+                if let PeerPathKind::DirectIp { addr: ip, .. } = peer.path {
+                    addr = addr.with_ip_addr(ip);
+                } else if let Some(relay) = discovered
+                    .iter()
+                    .find(|hint| {
+                        hint.device_id == peer.device_id
+                            && hint.endpoint_id_hex == peer.endpoint_id_hex
+                    })
+                    .and_then(|hint| hint.relay_url.as_deref())
+                    .and_then(|raw| raw.parse().ok())
+                {
+                    addr = addr.with_relay_url(relay);
                 }
-                addr
+                Ok(addr)
             })
             .collect()
     }
@@ -1155,6 +1335,9 @@ impl FabricNode {
         };
         let mut out = Vec::with_capacity(dir.device_to_pubkey.len());
         for (&dev_id, pubkey) in &dir.device_to_pubkey {
+            if dir.authorized(pubkey).is_none() {
+                continue;
+            }
             let endpoint_id_hex = hex_encode(pubkey);
             let mut path = PeerPathKind::Disconnected;
             if let Ok(ep_id) = EndpointId::from_bytes(pubkey) {
@@ -1170,6 +1353,7 @@ impl FabricNode {
                 {
                     for h in handles {
                         if let Some(conn) = h.upgrade()
+                            && conn.alpn() == FABRIC_ALPN
                             && conn.close_reason().is_none()
                         {
                             let cand = inspect_connection_best_path(&conn);
@@ -1194,6 +1378,11 @@ impl FabricNode {
     }
 
     pub async fn shutdown(&self) {
+        if let Ok(mut guard) = self.bootstrap_task.lock()
+            && let Some(h) = guard.take()
+        {
+            h.abort();
+        }
         if let Ok(mut guard) = self.accept_task.lock()
             && let Some(h) = guard.take()
         {
@@ -1204,7 +1393,7 @@ impl FabricNode {
                 conn.close(0u32.into(), b"shutdown");
             }
         }
-        self.endpoint.close().await;
+        tokio::join!(self.endpoint.close(), self.bootstrap.close());
     }
 }
 

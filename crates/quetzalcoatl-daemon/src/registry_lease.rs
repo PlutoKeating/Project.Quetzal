@@ -161,6 +161,7 @@ impl RegistryView {
     }
 }
 pub(crate) struct RegistryLease {
+    pub(crate) peers: quetzalcoatl_fabric::registry_witness::VerifiedPeers,
     live: Arc<Mutex<Option<Live>>>,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<thread::JoinHandle<()>>,
@@ -207,6 +208,7 @@ impl RegistryLease {
             token.trim().to_owned(),
             Arc::new(LocalPins::at(home)),
         )?;
+        let peers = client.verified_peers();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -254,6 +256,7 @@ impl RegistryLease {
             })
             .map_err(|_| denied("cannot start registry thread"))?;
         Ok(Self {
+            peers,
             live,
             stop: Some(stop),
             thread: Some(thread),

@@ -1256,6 +1256,7 @@ pub(crate) struct SharedDaemonCore {
     pub(crate) approvals: crate::approvals::ApprovalQueue,
     fabric: Mutex<Option<Arc<DaemonFabricRuntime>>>,
     registry: Option<crate::registry_lease::RegistryView>,
+    direct: std::sync::OnceLock<Arc<crate::fabric::RegistryDirect>>,
 }
 
 impl SharedDaemonCore {
@@ -1820,6 +1821,10 @@ impl SharedDaemonCore {
                             if self.config.witness_mode
                                 == crate::registry_lease::WitnessMode::Registry
                             {
+                                status.data_sync = "waiting_direct".into();
+                                if let Some(direct) = self.direct.get() {
+                                    direct.fill_status(&mut status);
+                                }
                                 status.witness_epoch =
                                     self.registry.as_ref().and_then(|r| r.active()).map(|g| g.0);
                                 status.lease = if status.witness_epoch.is_some() {
@@ -2267,6 +2272,9 @@ impl SharedDaemonCore {
                 if self.config.witness_mode == crate::registry_lease::WitnessMode::Registry {
                     let mut report = crate::fabric::FabricNodesReport::disabled();
                     report.local_device_id = Some(self.runtime_info.device_id);
+                    if let Some(direct) = self.direct.get() {
+                        direct.fill_nodes(&mut report);
+                    }
                     if let Some((fence, _)) = self.registry.as_ref().and_then(|r| r.active()) {
                         report.router_holder = report.local_device_id;
                         report.witness_epoch = fence;
@@ -3049,6 +3057,7 @@ fn absorb_imported_sea(
 }
 
 pub struct DaemonHandle {
+    direct_runtime: Option<tokio::runtime::Runtime>,
     registry: Option<crate::registry_lease::RegistryLease>,
     qz_home: PathBuf,
     pub(crate) runtime_info: DaemonRuntimeInfo,
@@ -3077,6 +3086,7 @@ impl DaemonHandle {
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
+        drop(self.direct_runtime.take());
         drop(self.registry.take());
         self.ipc_handle.join_all();
         self.gateway_handle.shutdown();
@@ -3346,7 +3356,24 @@ impl QuetzalcoatlDaemon {
             jellit: Mutex::default(),
             fabric: Mutex::new(fabric_runtime.clone()),
             registry: registry.as_ref().map(|lease| lease.view()),
+            direct: Default::default(),
         });
+
+        let direct_runtime = registry
+            .as_ref()
+            .filter(|_| quetzalcoatl_fabric::FabricNode::direct_objects_configured())
+            .and_then(|lease| {
+                match crate::fabric::RegistryDirect::start(&shared_core, lease.peers.clone()) {
+                    Ok((direct, runtime)) => {
+                        let _ = shared_core.direct.set(direct);
+                        Some(runtime)
+                    }
+                    Err(error) => {
+                        eprintln!("quetzalcoatld: registry direct endpoint unavailable: {error}");
+                        None
+                    }
+                }
+            });
 
         if let Ok(mut guard) = core_holder.lock() {
             *guard = Some(Arc::clone(&shared_core));
@@ -3412,6 +3439,7 @@ impl QuetzalcoatlDaemon {
         write_private_file(&run_dir.join("daemon.json"), &info_bytes)?;
 
         Ok(DaemonHandle {
+            direct_runtime,
             registry,
             qz_home,
             runtime_info,

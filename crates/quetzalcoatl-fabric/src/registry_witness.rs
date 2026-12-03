@@ -2,14 +2,14 @@
 use crate::{LeaseWitnessBackend, LeaseWitnessRecord};
 use quetzalcoatl_crypto::{
     DeviceIdentity, hex_encode,
-    roster::{Checkpoint, RosterEntry, verify_prefix},
+    roster::{Checkpoint, RosterEntry, VerifiedRosterPrefix, verify_prefix},
 };
 use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     future::Future,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -45,7 +45,34 @@ pub trait RegistryPinStore: Send + Sync {
     ) -> Result<()>;
 }
 
+/// A short-lived read-only view of a pinned, replayed roster. A lease grant alone
+/// never authorizes payload, and a standby device need not acquire the writer lease.
+#[derive(Clone, Default)]
+pub struct VerifiedPeers(Arc<RwLock<Option<(Instant, VerifiedRosterPrefix)>>>);
+
+impl VerifiedPeers {
+    pub(crate) fn permits(
+        &self,
+        epoch: u64,
+        device: DeviceId,
+        signing: &[u8; 32],
+        xwing_hash: &[u8; 32],
+    ) -> bool {
+        self.0.read().ok().is_some_and(|guard| {
+            guard.as_ref().is_some_and(|(until, roster)| {
+                Instant::now() < *until
+                    && roster.epoch.get() == epoch
+                    && roster.active.get(&device).is_some_and(|keys| {
+                        &keys.ed25519_pubkey == signing
+                            && keys.xwing_pubkey_blake3.as_bytes() == xwing_hash
+                    })
+            })
+        })
+    }
+}
+
 pub struct RegistryWitness {
+    peers: VerifiedPeers,
     http: reqwest::Client,
     base: String,
     token: zeroize::Zeroizing<String>,
@@ -93,6 +120,9 @@ async fn metadata<T: DeserializeOwned>(
 }
 
 impl RegistryWitness {
+    pub fn verified_peers(&self) -> VerifiedPeers {
+        self.peers.clone()
+    }
     pub fn new(
         sub: [u8; 32],
         agent: AgentId,
@@ -113,6 +143,7 @@ impl RegistryWitness {
             .build()
             .map_err(|_| unavailable())?;
         Ok(Self {
+            peers: VerifiedPeers::default(),
             http,
             base: format!("https://gleanit.plutokeating.beer/api/agents/{agent}"),
             token: zeroize::Zeroizing::new(token),
@@ -125,16 +156,11 @@ impl RegistryWitness {
         })
     }
 
-    async fn claim(
+    async fn read_members(
         &self,
         agent: AgentId,
         device: DeviceId,
-        expected: Option<u64>,
-        ttl: u64,
-    ) -> Result<LeaseWitnessRecord> {
-        if agent != self.agent || device != self.device.device_id() || !(1..=30000).contains(&ttl) {
-            return Err(denied("invalid lease request"));
-        }
+    ) -> Result<(VerifiedRosterPrefix, u64)> {
         let (root, old) = self.pins.load(&self.sub, agent)?;
         if root != self.local_root {
             return Err(denied("local root mismatch"));
@@ -196,6 +222,30 @@ impl RegistryWitness {
         {
             return Err(denied("device keys mismatch"));
         }
+        Ok((verified, witness))
+    }
+
+    async fn claim(
+        &self,
+        agent: AgentId,
+        device: DeviceId,
+        expected: Option<u64>,
+        ttl: u64,
+    ) -> Result<LeaseWitnessRecord> {
+        if agent != self.agent || device != self.device.device_id() || !(1..=30000).contains(&ttl) {
+            return Err(denied("invalid lease request"));
+        }
+        let start = Instant::now();
+        let (verified, witness) = match self.read_members(agent, device).await {
+            Ok(result) => result,
+            Err(error) => {
+                *self.peers.0.write().map_err(|_| unavailable())? = None;
+                return Err(error);
+            }
+        };
+        let checkpoint = verified.checkpoint.clone();
+        *self.peers.0.write().map_err(|_| unavailable())? =
+            Some((start + Duration::from_secs(20), verified));
         if expected.is_some_and(|e| e != witness) {
             return Err(denied("lease fence changed"));
         }

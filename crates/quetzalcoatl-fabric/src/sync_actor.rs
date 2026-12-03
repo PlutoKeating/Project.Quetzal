@@ -226,8 +226,16 @@ impl SpineSyncActor {
                     },
                 )
                 .await?;
-            if let FabricRpcResponse::Error { detail, .. } = push_resp {
-                return Err(QuetzalcoatlError::StorageError { detail });
+            match push_resp {
+                FabricRpcResponse::PackfilesAck { .. } => (),
+                FabricRpcResponse::Error { detail, .. } => {
+                    return Err(QuetzalcoatlError::StorageError { detail });
+                }
+                _ => {
+                    return Err(QuetzalcoatlError::SerializationError {
+                        detail: String::from("expected PackfilesAck"),
+                    });
+                }
             }
             uploaded_packs = plan.local_packs.len();
         }
@@ -249,7 +257,10 @@ impl SpineSyncActor {
             }
             other => {
                 return Err(QuetzalcoatlError::SerializationError {
-                    detail: format!("unexpected PullPackfiles response: {other:?}"),
+                    detail: format!(
+                        "unexpected PullPackfiles response: {:?}",
+                        std::mem::discriminant(&other)
+                    ),
                 });
             }
         };

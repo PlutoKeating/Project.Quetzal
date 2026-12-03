@@ -7,6 +7,8 @@
 pub mod endpoint;
 pub mod jellit;
 pub mod lease_router;
+#[cfg(feature = "notice-contract")]
+pub mod notify;
 pub mod registry_witness;
 pub mod sayit;
 pub mod sync_actor;
