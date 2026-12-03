@@ -75,6 +75,8 @@ test("旧 morning 偏好首次读取即迁移为 light", async ({ page }) => {
 test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page }) => {
   await page.goto("/#/devices");
   await page.evaluate(() => document.fonts.ready);
+  const horizon = page.locator(".qz-optical-horizon");
+  const darkHorizon = await horizon.evaluate((element) => getComputedStyle(element).backgroundImage);
   const inspect = () =>
     page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>("html, body, body *")).map((element, index) => {
@@ -88,7 +90,7 @@ test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page 
           ) {
             continue;
           }
-          stable[property] = style.getPropertyValue(property).replace(/rgba?\([^)]*\)/gu, "<color>");
+          stable[property] = style.getPropertyValue(property).replace(/\b(?:rgba?|color)\([^)]*\)/gu, "<color>");
         }
         const { x, y, width, height } = element.getBoundingClientRect();
         return {
@@ -102,4 +104,5 @@ test("深浅主题之间只改变颜色、阴影与日月 glyph", async ({ page 
   const dark = await inspect();
   await page.getByRole("button", { name: "浅色主题" }).click();
   expect(await inspect()).toEqual(dark);
+  await expect(horizon).not.toHaveCSS("background-image", darkHorizon);
 });

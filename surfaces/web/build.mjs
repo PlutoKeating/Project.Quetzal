@@ -64,8 +64,19 @@ function themeDeclarations(source) {
     );
 }
 
+function lightDusk(source) {
+  const block = source.match(/\.qz-dusk\s*\{([\s\S]*?)\}/u)?.[1];
+  const horizon = block?.match(/--qz-optical-horizon:\s*([\s\S]*?);/u)?.[1];
+  if (!horizon) throw new Error("设计系统缺少 dusk 光学调色板");
+  const tinted = horizon.replace(/#[\da-f]{6}\b/giu, (color) =>
+    `color-mix(in srgb,${color},var(--qz-void) 68%)`,
+  );
+  return `html[data-theme="light"] .qz-dusk{--qz-optical-horizon:${tinted}}`;
+}
+
 const morning = await readFile(join(design, "tokens/morning.css"), "utf8");
 const product = await readFile(join(design, "tokens/product.css"), "utf8");
+const dusk = await readFile(join(design, "tokens/dusk.css"), "utf8");
 const lightPalette = `html[data-theme="light"]{${[
   ...themeDeclarations(morning),
   ...themeDeclarations(product),
@@ -74,7 +85,7 @@ const stylesPath = join(assets, "styles.css");
 const styles = await readFile(stylesPath, "utf8");
 const withoutMorning = styles.replace(/[^{}]*\[data-theme=morning\][^{}]*\{[^{}]*\}/gu, "");
 await writeFile(stylesPath, withoutMorning, "utf8");
-await appendFile(stylesPath, lightPalette, "utf8");
+await appendFile(stylesPath, `${lightPalette}${lightDusk(dusk)}`, "utf8");
 
 await copyFile(join(design, "scripts/optics.js"), join(assets, "optics.js"));
 await copyFile(join(here, "theme.js"), join(assets, "theme.js"));
