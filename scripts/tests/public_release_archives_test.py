@@ -54,7 +54,7 @@ class PublicArchiveContractTest(unittest.TestCase):
         assets = []
         for name in sorted(public.expected_names(tag)):
             assets.append({"name": name, "state": "uploaded", "size": 1, "digest": "sha256:" + "0" * 64,
-                           "browser_download_url": f"https://github.com/PlutoKeating/Project.Quetzal/releases/download/{tag}/{name}"})
+                           "browser_download_url": f"https://github.com/PlutoKeating/Project.GleanIt/releases/download/{tag}/{name}"})
         release = {"tag_name": tag, "draft": False, "assets": assets}
         self.assertEqual(len(public.release_assets(release, tag)), 15)
         assets[0]["browser_download_url"] = "https://example.invalid/not-the-release"

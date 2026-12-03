@@ -13,7 +13,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 
-export const RELEASE_REPO = "PlutoKeating/Project.Quetzal";
+export const RELEASE_REPO = "PlutoKeating/Project.GleanIt";
 /** 与 scripts/install.sh 的 RELEASE_PUBKEY 相同（base64url，raw 32 字节）。 */
 export const RELEASE_PUBKEY = "QbWLzC1yhOWroLTHtHiAAvVWq1UtWDiQP--D9wHaLU8";
 const MAX_BYTES = 512 * 1024 * 1024;

@@ -1,4 +1,4 @@
-# AGENTS.md — Project.Quetzal
+# AGENTS.md — Project.GleanIt
 
 > 全局规范见 `.agents/AGENTS.md`。开工前先读它，再读本文件。
 

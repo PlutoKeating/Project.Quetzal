@@ -173,7 +173,7 @@ npm run dev:devices
 
 ## Workers Builds 与发布镜像验收
 
-维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.Quetzal`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `quetzalcoatl`，也不要更改 Pages 的 Git 设置。
+维护者授权后，在 Cloudflare **Workers Builds** 为 Worker `gleanit-api` 连接 GitHub `PlutoKeating/Project.GleanIt`，选择含已验收提交的远程分支。本地候选分支未推送时不能作为构建源。不要连接旧 Worker `quetzalcoatl`，也不要更改 Pages 的 Git 设置。
 
 | 构建设置 | 值 |
 |---|---|

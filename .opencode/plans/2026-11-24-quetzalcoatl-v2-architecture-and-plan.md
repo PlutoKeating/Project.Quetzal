@@ -37,7 +37,7 @@
 
 ## 1.1 V1 基座的历史资产与四大结构性瓶颈
 
-重构前的 `Project.Quetzal`（v1.11.x，共约 3.7 万行代码：`runtime/` 2.16 万行 TypeScript、`console/` 1.1 万行 Flutter/Dart、外加 `engine/`、`sync/`、`bridge/`、`cli/`、`website/`）已经验证了多项极具生命力的原创概念：双过程睡眠/昼夜节律生物钟（`heart/`）、五端无容器命令沙箱、跨设备数字孪生感知与保密传递。
+重构前的 `Project.GleanIt`（v1.11.x，共约 3.7 万行代码：`runtime/` 2.16 万行 TypeScript、`console/` 1.1 万行 Flutter/Dart、外加 `engine/`、`sync/`、`bridge/`、`cli/`、`website/`）已经验证了多项极具生命力的原创概念：双过程睡眠/昼夜节律生物钟（`heart/`）、五端无容器命令沙箱、跨设备数字孪生感知与保密传递。
 
 然而，当目标上升为**「可高度复用，且被各行各业、各专业领域、各阶层、各年龄段、各种受众充分使用的行业领先产品」**并对照 `docs/V2_GOAL.html` 的第一性原理时，V1 暴露出四大无法靠局部修补解决的结构性症结：
 

@@ -194,7 +194,7 @@
 
 - [x] **Step 1: 修改生产 Caddyfile，仅保留 V2 Hub 路由，其余路径 404；删除 V1 回退上游与旧备份**
 - [x] **Step 2: 在容器内 `caddy validate` 后 reload；验证 V2 健康与 V1 `/v1/health`、`/v1/web/session` 消失**
-- [x] **Step 3: `docker compose down --remove-orphans` 停止 V1/coturn，删除 V1 镜像、网络、卷与 `/home/pluto/Project.Quetzal/sync`**
+- [x] **Step 3: `docker compose down --remove-orphans` 停止 V1/coturn，删除 V1 镜像、网络、卷与 `/home/pluto/Project.GleanIt/sync`**
 - [x] **Step 4: 再次验证 V2 `/healthz`、`/v1/meta`、`/ping`、`/generate_204` 与 `/relay` 路由**
 
 ### Task 13: 删除旧 Release/资产/缓存与废弃 Secrets
@@ -238,7 +238,7 @@
 
 **Ruling:** Task 11 的 Step 1（四宿主注入实测）没有在 2.0.0 上重跑——本机清理在 Task 14 里已把宿主接入撤下，顺序不可逆；alpha 阶段的注入证据不能冒充 GA 证据。改为所有者装好后自测，报告里只写这条真实状态。Step 2–4 需要所有者账号/真机，记录为 ONLY-USER blocker，不伪造通过。
 
-**Evidence:** Caddyfile 改为仅 `@hub` 路由 + `handle { respond 404 }`，`caddy validate` 通过；因 `admin off` 无法热重载，改为重启 front 容器。公网 `https://sync.quetzal.plutokeating.beer`：`/healthz` 200、`/v1/meta` 200（`server_version=2.0.0`）、`/ping` 200、`/generate_204` 204、`/v1/health` 404、`/v1/web/session` 404。`docker compose -p quetzal-sync down -v --remove-orphans --rmi all` 移除两个容器、两个镜像、`quetzal-sync_internal` 网络；`/home/pluto/Project.Quetzal/sync`（含 584K 数据）已删除，alpha 期 Caddy/compose 备份一并清理。
+**Evidence:** Caddyfile 改为仅 `@hub` 路由 + `handle { respond 404 }`，`caddy validate` 通过；因 `admin off` 无法热重载，改为重启 front 容器。公网 `https://sync.quetzal.plutokeating.beer`：`/healthz` 200、`/v1/meta` 200（`server_version=2.0.0`）、`/ping` 200、`/generate_204` 204、`/v1/health` 404、`/v1/web/session` 404。`docker compose -p quetzal-sync down -v --remove-orphans --rmi all` 移除两个容器、两个镜像、`quetzal-sync_internal` 网络；`/home/pluto/Project.GleanIt/sync`（含 584K 数据）已删除，alpha 期 Caddy/compose 备份一并清理。
 
 **Evidence:** 62 个历史 Release 全部删除，`gh release list` 只剩 `v2.0.0`，源码 tag 保留；Secrets 只剩 `RELEASE_SIGNING_KEY`（`ANDROID_*` 与 `NPM_TOKEN` 已删）。Cloudflare 缓存清除被 API 拒绝（OAuth token 无 `cache purge` 权限，返回 code 10000）；实测线上响应已全部是新内容（`/api/releases/latest`、`/install`、`/download`），静态资源带内容哈希，故未再强求。
 

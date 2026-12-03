@@ -7,9 +7,9 @@ export const DEFAULT_LANG: Lang = "zh";
 export const HTML_LANG: Record<Lang, string> = { zh: "zh-CN", en: "en" };
 
 export const SITE_ORIGIN = "https://gleanit.plutokeating.beer";
-export const GITHUB_URL = "https://github.com/PlutoKeating/Project.Quetzal";
+export const GITHUB_URL = "https://github.com/PlutoKeating/Project.GleanIt";
 export const INSTALL_COMMAND = `curl -fsSL ${SITE_ORIGIN}/install | bash`;
-export const SOURCE_BUILD_COMMAND = `git clone ${GITHUB_URL} && cd Project.Quetzal && cargo build -p quetzalcoatl-daemon --release`;
+export const SOURCE_BUILD_COMMAND = `git clone ${GITHUB_URL} && cd Project.GleanIt && cargo build -p quetzalcoatl-daemon --release`;
 
 /** 把不带语言的站内路径加上语言前缀：/download → /download（zh）或 /en/download（en）。 */
 export function localized(lang: Lang, path: string): string {

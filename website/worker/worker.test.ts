@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { handle, type CacheLike, type Env } from "./index";
 
-const REPO = "PlutoKeating/Project.Quetzal";
+const REPO = "PlutoKeating/Project.GleanIt";
 const ORIGIN = "https://quetzal.example";
 
 it("官网入口复用共享发布模块", () => {

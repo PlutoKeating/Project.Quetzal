@@ -63,7 +63,7 @@ npm run check      # typecheck + test + build
 
 ### Git Pages 官网 `gleanit-site`
 
-`gleanit.plutokeating.beer` 由 `gleanit-site` 提供静态页面。Cloudflare Pages 连接 GitHub `PlutoKeating/Project.Quetzal` 的 `feature/product-family` 分支；根目录 `website`，构建命令 `npm run build:pages`，输出目录 `pages-build/client`（相对于根目录）。推送其生产分支会触发发布；本地验收只运行：
+`gleanit.plutokeating.beer` 由 `gleanit-site` 提供静态页面。Cloudflare Pages 连接 GitHub `PlutoKeating/Project.GleanIt` 的 `feature/product-family` 分支；根目录 `website`，构建命令 `npm run build:pages`，输出目录 `pages-build/client`（相对于根目录）。推送其生产分支会触发发布；本地验收只运行：
 
 ```bash
 npm ci

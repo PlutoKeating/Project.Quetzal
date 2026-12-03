@@ -9,7 +9,7 @@
 // 还必须属于**本产品品牌**（至少一个资产名以 `quetzalcoatl-` 开头）：同一仓库里 V1 的
 // `v1.11.0` 等旧发布没有这些资产，绝不能被解析成 latest。
 
-export const REPO = "PlutoKeating/Project.Quetzal";
+export const REPO = "PlutoKeating/Project.GleanIt";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO}/releases`;
 export const GITHUB_LATEST_API = `${GITHUB_RELEASES_API}/latest`;
 // npm 上发布的引导包（安装脚本 / 运行基座的版本来源）。npm 与 GitHub 上线有先后，

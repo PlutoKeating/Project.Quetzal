@@ -111,7 +111,7 @@ test("Windows 请求 windows-x64.zip，Linux arm64 请求 linux-arm64.tar.gz", a
     }) as typeof fetch;
     await bootstrap({ version: "2.1.3", env: { QUETZALCOATL_HOME: home }, platform, arch, pubkey: b64url, fetchImpl });
     const asset = requested.find((url) => url.endsWith(".zip") || url.endsWith(".tar.gz"));
-    assert.equal(asset, `https://github.com/PlutoKeating/Project.Quetzal/releases/download/v2.1.3/${expected}`);
+    assert.equal(asset, `https://github.com/PlutoKeating/Project.GleanIt/releases/download/v2.1.3/${expected}`);
   }
 });
 

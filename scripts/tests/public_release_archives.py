@@ -17,7 +17,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import release_producer as producer
 
-API = "https://api.github.com/repos/PlutoKeating/Project.Quetzal"
+API = "https://api.github.com/repos/PlutoKeating/Project.GleanIt"
 ALLOWED_DOWNLOAD_HOSTS = {"github.com", "release-assets.githubusercontent.com"}
 
 
@@ -57,7 +57,7 @@ def release_assets(release, tag):
     assets = {}
     for asset in release["assets"]:
         name = asset.get("name")
-        download_url = f"https://github.com/PlutoKeating/Project.Quetzal/releases/download/{tag}/{name}"
+        download_url = f"https://github.com/PlutoKeating/Project.GleanIt/releases/download/{tag}/{name}"
         if (name in assets or asset.get("state") != "uploaded" or
                 not isinstance(asset.get("size"), int) or asset["size"] <= 0 or
                 not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")):

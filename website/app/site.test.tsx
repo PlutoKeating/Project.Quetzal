@@ -255,7 +255,7 @@ describe("page shell", () => {
     // 品牌换成 GleanIt，但光学脚本全局名、安装入口、发布 API 与 npm 包名都是兼容契约。
     expect(INSTALL_COMMAND).toBe("curl -fsSL https://gleanit.plutokeating.beer/install | bash");
     expect(SITE_ORIGIN).toBe("https://gleanit.plutokeating.beer");
-    expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.Quetzal/releases");
+    expect(GITHUB_RELEASES_API).toBe("https://api.github.com/repos/PlutoKeating/Project.GleanIt/releases");
     expect(NPM_PACKAGE).toBe("@plutokeating/quetzalcoatl");
     expect(readFileSync(here("./root.tsx"), "utf8")).toContain("QuetzalcoatlOptics");
   });
