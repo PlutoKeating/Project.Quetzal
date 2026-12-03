@@ -28,7 +28,7 @@ public static class Program
             var queue = DispatcherQueue.GetForCurrentThread();
             var context = new DispatcherQueueSynchronizationContext(queue);
             SynchronizationContext.SetSynchronizationContext(context);
-            _ = new App();
+            new App();
         });
         return 0;
     }

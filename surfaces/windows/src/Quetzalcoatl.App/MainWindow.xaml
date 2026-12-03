@@ -15,7 +15,38 @@
             FontSize="26"
             FontWeight="Medium"
             Foreground="{ThemeResource InkBrush}" />
-        <CheckBox x:Name="Morning" Content="晨光主题" AutomationProperties.Name="晨光主题" Click="OnThemeClick" />
+        <ToggleButton
+            x:Name="ThemeToggle"
+            Width="44"
+            Height="44"
+            Padding="12"
+            HorizontalAlignment="Left"
+            AutomationProperties.Name="浅色主题"
+            Click="OnThemeClick">
+            <Viewbox Width="20" Height="20">
+                <Grid Width="24" Height="24">
+                    <Path
+                        x:Name="SunGlyph"
+                        Data="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"
+                        Fill="Transparent"
+                        Stroke="{ThemeResource InkBrush}"
+                        StrokeThickness="1.6"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round" />
+                    <Path
+                        x:Name="MoonGlyph"
+                        Data="M20.5 14.3A9 9 0 0 1 9.7 3.5a9 9 0 1 0 10.8 10.8Z"
+                        Fill="Transparent"
+                        Stroke="{ThemeResource InkBrush}"
+                        StrokeThickness="1.6"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        Visibility="Collapsed" />
+                </Grid>
+            </Viewbox>
+        </ToggleButton>
         <TextBlock
             Text="治理面在 Web 与 Linux 上；在终端运行 qz open。"
             Foreground="{ThemeResource SecondaryBrush}"
