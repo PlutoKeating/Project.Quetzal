@@ -887,7 +887,22 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
             .contains("qr_pairing_hpke")
     );
 
-    // 11. 错误 PIN 必须类型化拒绝（放在最后，避免 Hub 侧尝试次数锁定影响上面正常流程）。
+    // 11. 完成轮询由 CLI 控制；单次 IPC 不得把 30 秒客户端读超时耗尽。
+    let client = IpcClient::from_runtime_info(daemon.runtime_info(), daemon.ipc_token().to_owned());
+    let complete_started = Instant::now();
+    assert!(matches!(
+        client.call(&IpcRequest::FabricPairComplete {
+            pairing_id: pairing_id.clone(),
+            short_code: short_code.clone(),
+        })?,
+        IpcResponse::FabricPairComplete { .. }
+    ));
+    assert!(
+        complete_started.elapsed() < Duration::from_secs(5),
+        "单次配对完成探测必须快速返回，由 CLI 决定何时重试"
+    );
+
+    // 12. 错误 PIN 必须类型化拒绝（放在最后，避免 Hub 侧尝试次数锁定影响上面正常流程）。
     let wrong_pin = run_qz(
         &qz_home,
         &["login", "--hub", &hub.https_url, "--pin", "000000"],
@@ -900,7 +915,7 @@ fn qz_login_pair_nodes_and_status_against_live_go_hub_through_daemon_ipc() -> Te
     );
     assert!(!wrong_pin.stderr.contains("Ack"));
 
-    // 12. 会话令牌绝不能出现在任何 CLI 输出中。
+    // 13. 会话令牌绝不能出现在任何 CLI 输出中。
     let token = quetzalcoatl_daemon::load_persisted_session(&qz_home)
         .ok_or("登录后必须持久化 Hub 会话")?
         .session_token;

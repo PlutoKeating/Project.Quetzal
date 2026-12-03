@@ -8,7 +8,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use quetzalcoatl_crypto::{DevicePublicRecord, hex_encode, open_for_device};
 use quetzalcoatl_types::{AgentId, DeviceId, QuetzalcoatlError, Result};
@@ -100,29 +99,23 @@ impl crate::fabric::DaemonFabricRuntime {
             }
         };
         let client = self.hub_client(Some(&adoption.session_token))?;
-        // 旧设备在它下一次心跳时寄出纪元钥匙：等一小会儿。
-        for _ in 0..15 {
-            let incoming = self
-                .runtime()
-                .block_on(client.list_sealed_keys(adoption.agent_id, adoption.device_id))
-                .unwrap_or_default();
-            for (name, sealed) in incoming {
-                let Some(epoch) = name
-                    .strip_prefix(EPOCH_KEY_PREFIX)
-                    .and_then(|e| e.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                if let Ok(raw) = open_for_device(adoption.agent_id, &joiner, &name, &sealed) {
-                    adoption
-                        .epoch_keys
-                        .insert(epoch, String::from_utf8_lossy(&raw).into_owned());
-                }
+        // 单次 IPC 只探测一次；十分钟等待与重试节律由 `qz pair join` 的 CLI 循环控制。
+        let incoming = self
+            .runtime()
+            .block_on(client.list_sealed_keys(adoption.agent_id, adoption.device_id))
+            .unwrap_or_default();
+        for (name, sealed) in incoming {
+            let Some(epoch) = name
+                .strip_prefix(EPOCH_KEY_PREFIX)
+                .and_then(|e| e.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if let Ok(raw) = open_for_device(adoption.agent_id, &joiner, &name, &sealed) {
+                adoption
+                    .epoch_keys
+                    .insert(epoch, String::from_utf8_lossy(&raw).into_owned());
             }
-            if adoption.ready() {
-                break;
-            }
-            std::thread::sleep(Duration::from_secs(2));
         }
         adoption.peers = self
             .runtime()
